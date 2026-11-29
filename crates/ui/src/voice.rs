@@ -440,7 +440,8 @@ impl MessagingUi {
 			})
 			.inner;
 		let row = rect.shrink2(egui::vec2(0.0, 1.0));
-		let hovered = viewable && (response.hovered() || response.has_focus());
+		let dragging_voice = egui::DragAndDrop::has_payload_of_type::<VoiceDrag>(ui.ctx());
+		let hovered = viewable && !dragging_voice && (response.hovered() || response.has_focus());
 		if selected {
 			ui.painter().rect_filled(row, 8, colors.selected);
 		} else if hovered {
@@ -578,17 +579,71 @@ impl MessagingUi {
 				),
 			)
 		});
-		response.on_hover_text_with(|| {
-			format!(
-				"{} · View voice channel{}{}{}",
-				channel.name,
-				occupancy.map_or(String::new(), |(people, limit)| format!(
-					" · {people} of {limit} people"
-				)),
-				channel_marks::label(access),
-				if connected { " · Connected" } else { "" }
-			)
-		})
+		if dragging_voice {
+			response
+		} else {
+			response.on_hover_text_with(|| {
+				format!(
+					"{} · View voice channel{}{}{}",
+					channel.name,
+					occupancy.map_or(String::new(), |(people, limit)| format!(
+						" · {people} of {limit} people"
+					)),
+					channel_marks::label(access),
+					if connected { " · Connected" } else { "" }
+				)
+			})
+		}
+	}
+
+	pub(super) fn voice_drag_preview(
+		&mut self,
+		ctx: &egui::Context,
+		state: &State,
+		drag: &VoiceDrag,
+		pointer: egui::Pos2,
+	) {
+		let Some(entry) = state.voice.roster.iter().find(|entry| {
+			entry.guild == drag.0 && entry.channel == drag.1 && entry.participant.user == drag.2
+		}) else {
+			return;
+		};
+		let (user, name) = resolve_member(state, entry);
+		egui::Area::new(egui::Id::unique("voice-drag-preview"))
+			.order(egui::Order::Tooltip)
+			.fixed_pos(pointer + egui::vec2(14.0, -16.0))
+			.interactable(false)
+			.show(ctx, |ui| {
+				let colors = design::palette(ui);
+				egui::Frame::popup(ui.style())
+					.fill(colors.raised)
+					.stroke(egui::Stroke::new(1.0, colors.border))
+					.corner_radius(8)
+					.inner_margin(egui::Margin::symmetric(10, 6))
+					.show(ui, |ui| {
+						ui.horizontal(|ui| {
+							ui.spacing_mut().item_spacing.x = 8.0;
+							match user {
+								Some(user) => {
+									self.avatars.show_quiet(ui, user, 24.0, state.demo);
+								}
+								None => {
+									let (r, _) = ui.allocate_exact_size(
+										egui::Vec2::splat(24.0),
+										egui::Sense::hover(),
+									);
+									design::paint_avatar(ui, name, 24.0, r);
+								}
+							}
+							ui.add(
+								egui::Label::new(
+									RichText::new(name).strong().color(colors.text_strong),
+								)
+								.selectable(false),
+							);
+						});
+					});
+			});
 	}
 
 	pub(super) fn voice_participant(
@@ -626,8 +681,18 @@ impl MessagingUi {
 						entry.participant.user,
 					));
 				}
+				let dragged = egui::DragAndDrop::payload::<VoiceDrag>(ui.ctx());
+				let dragging_any = dragged.is_some();
+				let dragging_self = dragged.as_deref().is_some_and(|drag| {
+					drag.0 == entry.guild
+						&& drag.1 == entry.channel
+						&& drag.2 == entry.participant.user
+				});
+				if dragging_self {
+					ui.multiply_opacity(0.4);
+				}
 				row.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
-				let hovered = row.contains_pointer() || row.has_focus();
+				let hovered = !dragging_any && (row.contains_pointer() || row.has_focus());
 				if hovered {
 					ui.painter().rect_filled(
 						rect.shrink2(egui::vec2(0.0, 1.0)),
@@ -706,18 +771,20 @@ impl MessagingUi {
 						egui::vec2(ui.available_width(), 28.0),
 						egui::Layout::left_to_right(egui::Align::Center),
 						|ui| {
-							ui.add(
+							let label = ui.add(
 								egui::Label::new(RichText::new(name).color(name_color))
 									.truncate()
 									.show_tooltip_when_elided(false)
 									.selectable(false),
-							)
-							.on_hover_text(name);
+							);
+							if !dragging_any {
+								label.on_hover_text(name);
+							}
 						},
 					);
 				});
 				self.voice_participant_menu(&row, state, entry);
-				if entry.participant.streaming {
+				if entry.participant.streaming && !dragging_any {
 					self.stream_preview_popup(ui, &row, state, entry);
 				}
 				if let Some(user) = user {
@@ -5645,6 +5712,15 @@ mod tests {
 					.find(|e| e.participant.user == Id(2))
 					.unwrap()
 					.clone();
+				let mut peer = entry.clone();
+				peer.channel = Id(26);
+				peer.participant.user = Id(3);
+				if let Some(member) = peer.member.as_mut() {
+					member.user.id = Id(3);
+					member.user.name = "Target Peer".into();
+					member.nick = None;
+				}
+				state.voice.roster.push(peer);
 				let ctx = egui::Context::default();
 				crate::design::apply(&ctx);
 				let mut view = MessagingUi {
@@ -5669,6 +5745,7 @@ mod tests {
 							}
 						},
 					);
+					let cursor = output.platform_output.cursor_icon;
 					let text: Vec<_> = output
 						.shapes
 						.iter()
@@ -5681,7 +5758,7 @@ mod tests {
 						})
 						.collect();
 					output.drop_without_applying_deltas();
-					text
+					(text, cursor)
 				};
 				let click = |pos, button, pressed| {
 					vec![
@@ -5694,17 +5771,18 @@ mod tests {
 						},
 					]
 				};
-				let text = frame(&mut view, &mut state, vec![]);
+				let (text, _) = frame(&mut view, &mut state, vec![]);
 				if dragging {
 					let source = text
 						.iter()
 						.find(|(text, _)| text.starts_with("Robin"))
 						.expect("participant row")
 						.1;
+					// Drop onto a participant inside the destination voice channel, not only its header.
 					let target = text
 						.iter()
-						.find(|(text, _)| text == "Quiet room")
-						.expect("destination channel")
+						.find(|(text, _)| text == "Target Peer")
+						.expect("destination channel participant")
 						.1;
 					frame(
 						&mut view,
@@ -5720,10 +5798,26 @@ mod tests {
 						egui::DragAndDrop::has_payload_of_type::<super::VoiceDrag>(&ctx),
 						"participant begins voice drag"
 					);
-					frame(
+					let (hover_text, hover_cursor) = frame(
 						&mut view,
 						&mut state,
 						vec![egui::Event::PointerMoved(target)],
+					);
+					assert!(
+						hover_text
+							.iter()
+							.filter(|(text, _)| text.starts_with("Robin"))
+							.count() >= 2,
+						"floating drag preview renders dragged participant beside source row"
+					);
+					assert_eq!(
+						hover_cursor,
+						if denied {
+							egui::CursorIcon::NoDrop
+						} else {
+							egui::CursorIcon::Grabbing
+						},
+						"cursor reflects whether destination channel allows move (denied={denied})"
 					);
 					frame(
 						&mut view,
@@ -5742,7 +5836,7 @@ mod tests {
 							),
 						);
 					}
-					let text = frame(&mut view, &mut state, vec![]);
+					let (text, _) = frame(&mut view, &mut state, vec![]);
 					let submenu = text
 						.iter()
 						.find(|(text, _)| text == "Move to")
@@ -5755,7 +5849,7 @@ mod tests {
 							click(submenu, egui::PointerButton::Primary, pressed),
 						);
 					}
-					let text = frame(&mut view, &mut state, vec![]);
+					let (text, _) = frame(&mut view, &mut state, vec![]);
 					let destination = text.iter().find(|(text, _)| text == "Quiet room");
 					if denied {
 						assert!(destination.is_none(), "denied destination is excluded");
