@@ -716,7 +716,61 @@ pub fn show(
 										ui.add_space(2.0);
 									}
 									if let Some(title) = &embed.title {
-										link(ui, title, embed.url.as_deref(), opening, true);
+										ui.push_id("title", |ui| {
+											let mut font =
+												egui::TextStyle::Body.resolve(ui.style());
+											font.family = crate::design::semibold_family(ui.ctx());
+											ui.style_mut()
+												.text_styles
+												.insert(egui::TextStyle::Body, font);
+											if let Some(target) =
+												embed.url.as_deref().and_then(external_url)
+												&& !cache
+													.get_part(message.id, part + 63, title)
+													.spoilers
+											{
+												let formatted =
+													cache.get_part(message.id, part + 63, title);
+												let (job, plain) = formatted.inline_link_job(
+													ui,
+													ui.visuals().hyperlink_color,
+												);
+												let response = ui.add(
+													egui::Label::new(job)
+														.wrap()
+														.sense(egui::Sense::click()),
+												);
+												response.widget_info(|| {
+													egui::WidgetInfo::labeled(
+														egui::Role::Link,
+														ui.is_enabled(),
+														plain.as_str(),
+													)
+												});
+												if response
+													.on_hover_text(crate::i18n::translate(
+														"embeds-link-open-link",
+													))
+													.clicked()
+												{
+													*opening = Some(target);
+												}
+											} else {
+												ui.visuals_mut().override_text_color =
+													Some(colors.text_strong);
+												// Title occupies the last of this embed's 64 cache slots.
+												text(
+													ui,
+													message,
+													(part + 63, title),
+													cache,
+													opening,
+													profile,
+													card_surface,
+													(images, demo, &state.guilds, &source),
+												);
+											}
+										});
 									}
 									if let Some(description) = &embed.description {
 										text(
@@ -770,11 +824,29 @@ pub fn show(
 										// otherwise collide and clash (visible as egui's debug
 										// "used the same ID" warning in debug builds).
 										column.push_id(field + offset, |column| {
-											column.add(
-												egui::Label::new(RichText::new(&f.name).strong())
-													.wrap()
-													.selectable(true),
-											);
+											column.push_id("name", |column| {
+												let mut font =
+													egui::TextStyle::Body.resolve(column.style());
+												font.family =
+													crate::design::semibold_family(column.ctx());
+												column
+													.style_mut()
+													.text_styles
+													.insert(egui::TextStyle::Body, font);
+												column.visuals_mut().override_text_color =
+													Some(colors.text_strong);
+												// Names occupy the upper half of this embed's 64 cache slots.
+												text(
+													column,
+													message,
+													(part + 32 + (field + offset) as u16, &f.name),
+													cache,
+													opening,
+													profile,
+													card_surface,
+													(images, demo, &state.guilds, &source),
+												);
+											});
 											text(
 												column,
 												message,
@@ -1013,6 +1085,152 @@ pub fn estimated_height(embeds: &[Embed]) -> f32 {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn embed_title_and_field_names_render_markdown_while_author_and_footer_stay_plain() {
+		fn collect_shapes(
+			shape: &egui::Shape,
+			output: &mut String,
+			sections: &mut Vec<(String, egui::FontFamily, bool, egui::Pos2)>,
+		) {
+			match shape {
+				egui::Shape::Text(text) => {
+					let job = &text.galley.job;
+					output.push_str(&job.text);
+					let center = text.pos + text.galley.rect.center().to_vec2();
+					sections.extend(job.sections.iter().map(|section| {
+						(
+							job.text[section.byte_range.start.0..section.byte_range.end.0].into(),
+							section.format.font_id.family.clone(),
+							section.format.italics,
+							center,
+						)
+					}));
+				}
+				egui::Shape::Vec(shapes) => {
+					for shape in shapes {
+						collect_shapes(shape, output, sections);
+					}
+				}
+				_ => {}
+			}
+		}
+
+		let mut message = test_support::message(1, model::Id(2));
+		message.embeds = vec![
+			Embed {
+				kind: "rich".into(),
+				title: Some("**Unlinked** ***Title***".into()),
+				author: Some(model::EmbedAuthor {
+					name: "**PlainAuthor**".into(),
+					..Default::default()
+				}),
+				footer: Some(model::EmbedFooter {
+					text: "**PlainFooter**".into(),
+					..Default::default()
+				}),
+				fields: vec![model::EmbedField {
+					name: "#1 **synthetic#99999** / ***rank*** / `**literal**`".into(),
+					value: "Synthetic score".into(),
+					inline: false,
+				}],
+				..Default::default()
+			},
+			Embed {
+				kind: "rich".into(),
+				title: Some("**Linked** ***Title***".into()),
+				url: Some("https://example.org/leaderboard".into()),
+				..Default::default()
+			},
+		];
+		let ctx = egui::Context::default();
+		crate::fonts::install(&ctx);
+		let mut opening = None;
+		let frame = ctx.run_ui(egui::RawInput::default(), |ui| {
+			show(
+				ui,
+				&message,
+				&mut FormatCache::default(),
+				&mut Avatars::default(),
+				&mut opening,
+				&mut DownloadUi::default(),
+				&mut crate::profiles::ProfileSession::default(),
+				&client_core::State::default(),
+				crate::design::MessageCardSurface::Conversation,
+				false,
+			);
+		});
+		let mut rendered = String::new();
+		let mut sections = Vec::new();
+		for shape in &frame.shapes {
+			collect_shapes(&shape.shape, &mut rendered, &mut sections);
+		}
+		frame.drop_without_applying_deltas();
+
+		assert!(rendered.contains("Unlinked Title"), "{rendered}");
+		assert!(rendered.contains("Linked Title"), "{rendered}");
+		assert!(
+			rendered.contains("#1 synthetic#99999 / rank / **literal**"),
+			"{rendered}"
+		);
+		assert!(!rendered.contains("**synthetic#99999**"), "{rendered}");
+		assert!(!rendered.contains("***rank***"), "{rendered}");
+		assert!(rendered.contains("**PlainAuthor**"), "{rendered}");
+		assert!(rendered.contains("**PlainFooter**"), "{rendered}");
+
+		let semibold = crate::design::semibold_family(&ctx);
+		assert!(sections.iter().any(|(text, family, italic, _)| {
+			text.contains("synthetic#99999") && *family == semibold && !italic
+		}));
+		assert!(sections.iter().any(|(text, family, italic, _)| {
+			text.contains("rank") && *family == semibold && *italic
+		}));
+		assert!(sections.iter().any(|(text, family, _, _)| {
+			text.contains("Synthetic score") && *family == egui::FontFamily::Proportional
+		}));
+
+		let linked_pos = sections
+			.iter()
+			.find(|(text, family, _, _)| text.contains("Linked") && *family == semibold)
+			.expect("linked title rendered in semibold")
+			.3;
+		for pressed in [true, false] {
+			let click_frame = ctx.run_ui(
+				egui::RawInput {
+					events: vec![
+						egui::Event::PointerMoved(linked_pos),
+						egui::Event::PointerButton {
+							pos: linked_pos,
+							button: egui::PointerButton::Primary,
+							pressed,
+							modifiers: egui::Modifiers::NONE,
+						},
+					],
+					..Default::default()
+				},
+				|ui| {
+					show(
+						ui,
+						&message,
+						&mut FormatCache::default(),
+						&mut Avatars::default(),
+						&mut opening,
+						&mut DownloadUi::default(),
+						&mut crate::profiles::ProfileSession::default(),
+						&client_core::State::default(),
+						crate::design::MessageCardSurface::Conversation,
+						false,
+					);
+				},
+			);
+			click_frame.drop_without_applying_deltas();
+		}
+		assert_eq!(
+			opening.as_deref(),
+			Some("https://example.org/leaderboard"),
+			"clicking a Markdown-formatted linked title must still open embed.url"
+		);
+	}
 
 	/// A link that resolves to a hosted clip carries no poster; the card paints the clip.
 	#[test]
