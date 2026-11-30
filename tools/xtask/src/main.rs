@@ -513,6 +513,25 @@ fn enter_workspace() -> Result<(), String> {
 		.ok_or("Workspace manifest has no parent")?;
 	std::env::set_current_dir(root).map_err(|e| e.to_string())
 }
+fn run_workspace_tests() -> Result<(), String> {
+	if cfg!(windows) {
+		// Desktop unit tests intermittently hit STATUS_ACCESS_VIOLATION (0xc0000005)
+		// on Windows x64 when run concurrently; keep the rest of the workspace parallel
+		// and serialize only `didcord` (~6s).
+		run(&["test", "--workspace", "--exclude", "didcord", "--locked"]).and_then(|_| {
+			run(&[
+				"test",
+				"-p",
+				"didcord",
+				"--locked",
+				"--",
+				"--test-threads=1",
+			])
+		})
+	} else {
+		run(&["test", "--workspace", "--locked"])
+	}
+}
 fn main() -> ExitCode {
 	let result = enter_workspace().and_then(|()| {
 		match std::env::args().nth(1).as_deref().unwrap_or("check") {
@@ -528,7 +547,7 @@ fn main() -> ExitCode {
 						"warnings",
 					])
 				})
-				.and_then(|_| run(&["test", "--workspace", "--locked"]))
+				.and_then(|_| run_workspace_tests())
 				.and_then(|_| {
 					run(&[
 						"check",
