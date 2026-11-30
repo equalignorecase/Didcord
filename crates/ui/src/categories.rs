@@ -749,6 +749,7 @@ impl MessagingUi {
 		let previous_spacing = ui.spacing().item_spacing.y;
 		ui.spacing_mut().item_spacing.y = 0.0;
 		let mut drop_rows = Vec::new();
+		let mut voice_drop_zones: Vec<(model::Id, egui::Rect)> = Vec::new();
 		let output = self
 			.scroll
 			.attach(
@@ -864,6 +865,14 @@ impl MessagingUi {
 								ui.add_space(28.0);
 								self.voice_participant(ui, state, entry);
 							});
+							if let Some((_, zone)) = voice_drop_zones
+								.iter_mut()
+								.find(|(id, _)| *id == entry.channel)
+							{
+								*zone = zone.union(response.response.rect);
+							} else {
+								voice_drop_zones.push((entry.channel, response.response.rect));
+							}
 							paint_shelf_rule(
 								ui,
 								response.response.rect,
@@ -938,33 +947,13 @@ impl MessagingUi {
 								{
 									response.dnd_set_drag_payload(ChannelDrag(channel.id));
 								}
-								if let Some(source) =
-									response.dnd_hover_payload::<crate::voice::VoiceDrag>()
-									&& state.can_moderate_voice(
-										source.0,
-										source.1,
-										source.2,
-										model::server_admin::VoiceChange::Move(Some(channel.id)),
-									) {
-									ui.painter().rect_stroke(
-										response.rect.shrink(1.0),
-										6,
-										(2.0, colors.positive),
-										egui::StrokeKind::Inside,
-									);
-									if response
-										.dnd_release_payload::<crate::voice::VoiceDrag>()
-										.is_some()
-									{
-										self.voice_moderation = Some((
-											source.0,
-											source.1,
-											source.2,
-											model::server_admin::VoiceChange::Move(Some(
-												channel.id,
-											)),
-										));
-									}
+								if let Some((_, zone)) = voice_drop_zones
+									.iter_mut()
+									.find(|(id, _)| *id == channel.id)
+								{
+									*zone = zone.union(response.rect);
+								} else {
+									voice_drop_zones.push((channel.id, response.rect));
 								}
 								if slot == Slot::Tree && !nested {
 									drop_rows.push(DropRow {
@@ -1548,7 +1537,51 @@ impl MessagingUi {
 				));
 			}
 		}
-		if egui::DragAndDrop::payload::<ChannelDrag>(ui.ctx()).is_some()
+		if let Some(source) = egui::DragAndDrop::payload::<crate::voice::VoiceDrag>(ui.ctx())
+			&& let Some(pointer) = ui.ctx().pointer_hover_pos()
+		{
+			let hovered_zone = output
+				.inner_rect
+				.contains(pointer)
+				.then(|| {
+					voice_drop_zones
+						.iter()
+						.copied()
+						.find(|(_, rect)| rect.contains(pointer))
+				})
+				.flatten();
+			let released = ui.input(|input| input.pointer.any_released());
+			if let Some((target_channel, zone_rect)) = hovered_zone
+				&& target_channel != source.1
+			{
+				let change = model::server_admin::VoiceChange::Move(Some(target_channel));
+				if state.can_moderate_voice(source.0, source.1, source.2, change) {
+					ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+					let painter = ui.painter().with_clip_rect(output.inner_rect);
+					let target_rect = zone_rect.shrink(1.0);
+					painter.rect_filled(target_rect, 8, colors.positive.gamma_multiply(0.12));
+					painter.rect_stroke(
+						target_rect,
+						8,
+						(1.5, colors.positive),
+						egui::StrokeKind::Inside,
+					);
+					if released {
+						egui::DragAndDrop::take_payload::<crate::voice::VoiceDrag>(ui.ctx());
+						self.voice_moderation = Some((source.0, source.1, source.2, change));
+					}
+				} else {
+					ui.ctx().set_cursor_icon(egui::CursorIcon::NoDrop);
+				}
+			} else {
+				ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+			}
+			if !released {
+				self.voice_drag_preview(ui.ctx(), state, &source, pointer);
+			}
+		}
+		if (egui::DragAndDrop::payload::<ChannelDrag>(ui.ctx()).is_some()
+			|| egui::DragAndDrop::payload::<crate::voice::VoiceDrag>(ui.ctx()).is_some())
 			&& let Some(pointer) = ui.ctx().pointer_hover_pos()
 		{
 			let direction = if pointer.y < output.inner_rect.top() + 28.0 {
