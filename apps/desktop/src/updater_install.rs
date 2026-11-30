@@ -721,6 +721,49 @@ pub(super) fn unpack(
 		.map_err(|_| "Cannot clean the verified update archive.".to_owned())?;
 	Ok(())
 }
+#[derive(Debug, PartialEq, Eq)]
+enum MacSigning {
+	DeveloperId(String),
+	AdHoc,
+}
+
+fn parse_mac_identity(text: &str) -> Result<(MacSigning, String), String> {
+	let identifier = text
+		.lines()
+		.find_map(|line| line.strip_prefix("Identifier="))
+		.ok_or("The update has no bundle signing identifier.")?;
+	if let Some(team) = text
+		.lines()
+		.find_map(|line| line.strip_prefix("TeamIdentifier="))
+		.filter(|team| team.len() == 10 && team.bytes().all(|b| b.is_ascii_alphanumeric()))
+	{
+		return Ok((MacSigning::DeveloperId(team.into()), identifier.into()));
+	}
+	let adhoc = text.lines().any(|line| line == "Signature=adhoc")
+		&& text.lines().any(|line| line == "TeamIdentifier=not set");
+	if adhoc {
+		return Ok((MacSigning::AdHoc, identifier.into()));
+	}
+	Err("In-app installation requires a Developer ID or ad-hoc signed release of Didcord.".into())
+}
+
+/// Returns whether macOS Gatekeeper (`spctl`) assessment is required for this update pair.
+/// Developer ID installations never downgrade to ad-hoc or another signing team.
+fn allow_mac_update(
+	installed: &(MacSigning, String),
+	candidate: &(MacSigning, String),
+) -> Result<bool, String> {
+	if candidate.1 != "io.github.equalignorecase.didcord" || installed.1 != candidate.1 {
+		return Err("The update was not signed by this Didcord publisher.".into());
+	}
+	match (&installed.0, &candidate.0) {
+		(MacSigning::DeveloperId(old), MacSigning::DeveloperId(new)) if old == new => Ok(true),
+		(MacSigning::AdHoc, MacSigning::DeveloperId(_)) => Ok(true),
+		(MacSigning::AdHoc, MacSigning::AdHoc) => Ok(false),
+		_ => Err("The update was not signed by this Didcord publisher.".into()),
+	}
+}
+
 fn verify_mac(candidate: &Path, installed: &Path) -> Result<(), String> {
 	if !cfg!(target_os = "macos") {
 		return Ok(());
@@ -735,7 +778,7 @@ fn verify_mac(candidate: &Path, installed: &Path) -> Result<(), String> {
 	if !status.success() {
 		return Err("The update's macOS signature is invalid.".into());
 	}
-	fn identity(app: &Path) -> Result<(String, String), String> {
+	fn identity(app: &Path) -> Result<(MacSigning, String), String> {
 		let output = Command::new("/usr/bin/codesign")
 			.args(["-d", "--verbose=4"])
 			.arg(app)
@@ -744,32 +787,22 @@ fn verify_mac(candidate: &Path, installed: &Path) -> Result<(), String> {
 		if !output.status.success() || output.stderr.len() > 64 * 1024 {
 			return Err("Cannot inspect the application signing identity.".into());
 		}
-		let text = String::from_utf8_lossy(&output.stderr);
-		let team = text
-			.lines()
-			.find_map(|line| line.strip_prefix("TeamIdentifier="))
-			.filter(|team| team.len() == 10 && team.bytes().all(|b| b.is_ascii_alphanumeric()))
-			.ok_or("In-app installation requires a Developer ID signed release of Didcord.")?;
-		let identifier = text
-			.lines()
-			.find_map(|line| line.strip_prefix("Identifier="))
-			.ok_or("The update has no bundle signing identifier.")?;
-		Ok((team.into(), identifier.into()))
+		parse_mac_identity(&String::from_utf8_lossy(&output.stderr))
 	}
 	let old = identity(installed)?;
 	let new = identity(candidate)?;
-	if old != new || new.1 != "io.github.equalignorecase.didcord" {
-		return Err("The update was not signed by this Didcord publisher.".into());
-	}
-	let status = Command::new("/usr/sbin/spctl")
-		.args(["--assess", "--type", "execute"])
-		.arg(candidate)
-		.stdout(Stdio::null())
-		.stderr(Stdio::null())
-		.status()
-		.map_err(|_| "Cannot assess the update with macOS Gatekeeper.".to_owned())?;
-	if !status.success() {
-		return Err("macOS Gatekeeper did not accept the update.".into());
+	let require_spctl = allow_mac_update(&old, &new)?;
+	if require_spctl {
+		let status = Command::new("/usr/sbin/spctl")
+			.args(["--assess", "--type", "execute"])
+			.arg(candidate)
+			.stdout(Stdio::null())
+			.stderr(Stdio::null())
+			.status()
+			.map_err(|_| "Cannot assess the update with macOS Gatekeeper.".to_owned())?;
+		if !status.success() {
+			return Err("macOS Gatekeeper did not accept the update.".into());
+		}
 	}
 	Ok(())
 }
@@ -1140,8 +1173,40 @@ pub(super) fn debug_check() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+	use super::{MacSigning, allow_mac_update, parse_mac_identity};
+
 	#[test]
 	fn guarded_zip_reader_and_archive_limits() {
 		super::debug_check().unwrap();
+	}
+
+	#[test]
+	fn mac_signing_policy_allows_adhoc_upgrades_without_weakening_developer_id() {
+		let dev_a = parse_mac_identity(
+			"Identifier=io.github.equalignorecase.didcord\nTeamIdentifier=ABCDE12345\n",
+		)
+		.unwrap();
+		let dev_b = parse_mac_identity(
+			"Identifier=io.github.equalignorecase.didcord\nTeamIdentifier=ZZZZZ99999\n",
+		)
+		.unwrap();
+		let adhoc = parse_mac_identity(
+			"Identifier=io.github.equalignorecase.didcord\nSignature=adhoc\nTeamIdentifier=not set\n",
+		)
+		.unwrap();
+		let wrong_id = parse_mac_identity(
+			"Identifier=com.example.other\nSignature=adhoc\nTeamIdentifier=not set\n",
+		)
+		.unwrap();
+
+		assert_eq!(dev_a.0, MacSigning::DeveloperId("ABCDE12345".into()));
+		assert_eq!(adhoc.0, MacSigning::AdHoc);
+		assert_eq!(allow_mac_update(&dev_a, &dev_a), Ok(true));
+		assert!(allow_mac_update(&dev_a, &dev_b).is_err());
+		assert!(allow_mac_update(&dev_a, &adhoc).is_err());
+		assert_eq!(allow_mac_update(&adhoc, &adhoc), Ok(false));
+		assert_eq!(allow_mac_update(&adhoc, &dev_a), Ok(true));
+		assert!(allow_mac_update(&adhoc, &wrong_id).is_err());
+		assert!(parse_mac_identity("Identifier=io.github.equalignorecase.didcord\n").is_err());
 	}
 }
