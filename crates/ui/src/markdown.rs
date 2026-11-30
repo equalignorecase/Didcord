@@ -3479,6 +3479,32 @@ impl Formatted {
 			..Default::default()
 		}
 	}
+
+	/// Builds a wrapped layout job for an inline Markdown label whose entire surface acts as one link.
+	pub fn inline_link_job(
+		&self,
+		ui: &egui::Ui,
+		color: egui::Color32,
+	) -> (egui::text::LayoutJob, String) {
+		let mut job = egui::text::LayoutJob::default();
+		let mut plain = String::new();
+		for (span, style) in &self.spans {
+			if style.block.is_some() {
+				continue;
+			}
+			let mut format = Self::format(ui, style);
+			format.color = color;
+			if style.underline {
+				format.underline = Stroke::new(1.0, color);
+			}
+			if style.strike {
+				format.strikethrough = Stroke::new(1.0, color);
+			}
+			job.append(span, 0.0, format);
+			plain.push_str(span);
+		}
+		(job, plain)
+	}
 }
 
 #[cfg(test)]
