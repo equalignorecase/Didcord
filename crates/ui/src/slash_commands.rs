@@ -157,21 +157,25 @@ impl Menu {
 		let Some(channel) = self.channel else {
 			return;
 		};
-		if matches!(self.filter, Filter::All | Filter::Builtins) {
+		let flat = !query.is_empty();
+		let mut ranked: Vec<(u8, Pick)> = Vec::new();
+		if flat || matches!(self.filter, Filter::All | Filter::Builtins) {
 			for entry in slash_builtin::ALL {
 				if entry.command.available(state, channel)
-					&& (entry.name.contains(query)
-						|| entry.description.to_lowercase().contains(query))
+					&& let Some(rank) = match_rank(entry.name, query)
 				{
-					self.items.push(Pick {
-						id: None,
-						path: Vec::new(),
-						name: entry.name.into(),
-						description: entry.description.into(),
-						application: "Built-In".into(),
-						application_id: None,
-						icon: None,
-					});
+					ranked.push((
+						rank,
+						Pick {
+							id: None,
+							path: Vec::new(),
+							name: entry.name.into(),
+							description: entry.description.into(),
+							application: "Built-In".into(),
+							application_id: None,
+							icon: None,
+						},
+					));
 				}
 			}
 		}
@@ -180,44 +184,43 @@ impl Menu {
 				continue;
 			}
 			self.applications.insert(command.application_id);
-			if self.filter != Filter::Builtins {
-				if self.items.len() >= RESULTS
-					|| matches!(self.filter, Filter::Application(id) if id != command.application_id)
-				{
-					continue;
-				}
-				let mut leaves = Vec::new();
-				if command
-					.options
-					.iter()
-					.any(|option| matches!(option.kind, 1 | 2))
-				{
-					for option in &command.options {
-						if option.kind == 1 {
-							leaves.push((vec![option.name.clone()], option.description.as_str()));
-						} else if option.kind == 2 {
-							for child in &option.options {
-								leaves.push((
-									vec![option.name.clone(), child.name.clone()],
-									child.description.as_str(),
-								));
-							}
+			if !flat
+				&& (self.filter == Filter::Builtins
+					|| matches!(self.filter, Filter::Application(id) if id != command.application_id))
+			{
+				continue;
+			}
+			let mut leaves = Vec::new();
+			if command
+				.options
+				.iter()
+				.any(|option| matches!(option.kind, 1 | 2))
+			{
+				for option in &command.options {
+					if option.kind == 1 {
+						leaves.push((vec![option.name.clone()], option.description.as_str()));
+					} else if option.kind == 2 {
+						for child in &option.options {
+							leaves.push((
+								vec![option.name.clone(), child.name.clone()],
+								child.description.as_str(),
+							));
 						}
 					}
-				} else {
-					leaves.push((Vec::new(), command.description.as_str()));
 				}
-				for (path, description) in leaves {
-					let name = if path.is_empty() {
-						command.name.clone()
-					} else {
-						format!("{} {}", command.name, path.join(" "))
-					};
-					if [name.as_str(), description, &command.application_name]
-						.iter()
-						.any(|text| text.to_lowercase().contains(query))
-					{
-						self.items.push(Pick {
+			} else {
+				leaves.push((Vec::new(), command.description.as_str()));
+			}
+			for (path, description) in leaves {
+				let name = if path.is_empty() {
+					command.name.clone()
+				} else {
+					format!("{} {}", command.name, path.join(" "))
+				};
+				if let Some(rank) = match_rank(&name, query) {
+					ranked.push((
+						rank,
+						Pick {
 							id: Some(command.id),
 							path,
 							name,
@@ -225,28 +228,46 @@ impl Menu {
 							application: command.application_name.clone(),
 							application_id: Some(command.application_id),
 							icon: command.application_icon.clone(),
-						});
-						if self.items.len() >= RESULTS {
-							break;
-						}
-					}
+						},
+					));
 				}
 			}
 		}
-		self.items.sort_by(|a, b| {
-			(
-				a.application_id.is_none(),
-				&a.application,
-				a.application_id,
-				&a.name,
-			)
-				.cmp(&(
-					b.application_id.is_none(),
-					&b.application,
-					b.application_id,
-					&b.name,
-				))
-		});
+		if flat {
+			ranked.sort_by(|(ra, a), (rb, b)| {
+				(
+					ra,
+					a.application_id.is_none(),
+					&a.name,
+					&a.application,
+					a.application_id,
+				)
+					.cmp(&(
+						rb,
+						b.application_id.is_none(),
+						&b.name,
+						&b.application,
+						b.application_id,
+					))
+			});
+		} else {
+			ranked.sort_by(|(_, a), (_, b)| {
+				(
+					a.application_id.is_none(),
+					&a.application,
+					a.application_id,
+					&a.name,
+				)
+					.cmp(&(
+						b.application_id.is_none(),
+						&b.application,
+						b.application_id,
+						&b.name,
+					))
+			});
+		}
+		ranked.truncate(RESULTS);
+		self.items = ranked.into_iter().map(|(_, pick)| pick).collect();
 		self.selected = self.selected.min(self.items.len().saturating_sub(1));
 	}
 	pub fn visible(&self) -> bool {
@@ -1034,6 +1055,24 @@ impl Menu {
 		};
 		ui.add(egui::Label::new(egui::RichText::new(&detail).size(15.0).color(color)).truncate())
 			.on_hover_text(detail);
+	}
+}
+
+fn match_rank(name: &str, query: &str) -> Option<u8> {
+	if query.is_empty() {
+		return Some(0);
+	}
+	let lower = name.to_lowercase();
+	if lower == query {
+		Some(0)
+	} else if lower.starts_with(query) {
+		Some(1)
+	} else if lower.split_whitespace().any(|part| part.starts_with(query)) {
+		Some(2)
+	} else if lower.contains(query) {
+		Some(3)
+	} else {
+		None
 	}
 }
 
@@ -1846,5 +1885,73 @@ mod tests {
 			view.slash_commands.suspend(&state, Id(9999));
 			assert!(view.slash_commands.active.is_none());
 		}
+	}
+
+	#[test]
+	fn slash_search_matches_command_names_only_and_ranks_before_truncating() {
+		let mut state = test_support::demo_state();
+		let channel = state.selected.unwrap();
+		state.auth = client_core::auth::AuthState::Authenticated;
+		state.gateway_connected = true;
+		let mut permissions = test_support::permission_snapshot(&state);
+		for guild in &mut permissions.guilds {
+			for role in guild.roles.iter_mut().flatten() {
+				role.bits |= model::permissions::USE_APPLICATION_COMMANDS
+					| model::permissions::SEND_MESSAGES;
+			}
+		}
+		state.permissions.replace(permissions).unwrap();
+
+		let make_cmd = |id: u64, app_id: u64, app_name: &str, name: &str, description: &str| {
+			model::application_commands::Command {
+				id: Id(id),
+				version: Id(1),
+				application_id: Id(app_id),
+				guild_id: None,
+				kind: 1,
+				name: name.into(),
+				description: description.into(),
+				options: Vec::new(),
+				contexts: None,
+				integration_types: None,
+				default_member_permissions: None,
+				application_name: app_name.into(),
+				application_icon: None,
+				permissions: Default::default(),
+				application_permissions: Default::default(),
+			}
+		};
+
+		let mut cmds = Vec::new();
+		// Bot whose name and description contain "rank" with unrelated command /addfriend.
+		cmds.push(make_cmd(
+			100,
+			50,
+			"RankBot",
+			"addfriend",
+			"Add a friend to track rank",
+		));
+		// Exceed RESULTS (64) with substring matches before the exact match appears.
+		for i in 0..70u64 {
+			cmds.push(make_cmd(
+				200 + i,
+				51,
+				"AlphaBot",
+				&format!("myrank_{i:02}"),
+				"Substring match",
+			));
+		}
+		cmds.push(make_cmd(400, 52, "ZetaBot", "rankings", "Prefix match"));
+		cmds.push(make_cmd(401, 52, "ZetaBot", "rank", "Exact match"));
+		state.application_commands.scope = state.channel(channel).and_then(|c| c.guild);
+		state.application_commands.commands = cmds;
+
+		let mut menu = Menu::default();
+		menu.refresh(&state, channel, "/rank", true);
+		let names: Vec<&str> = menu.items.iter().map(|p| p.name.as_str()).collect();
+		assert!(!names.contains(&"addfriend"));
+		assert_eq!(names[0], "rank");
+		assert_eq!(names[1], "rankings");
+		assert_eq!(names.len(), RESULTS);
 	}
 }
