@@ -403,15 +403,23 @@ fn sound_card(
 		preview_tint,
 	);
 
-	let preview_clicked = preview_response.on_hover_text("Preview locally").clicked();
+	let preview_clicked = preview_response
+		.on_hover_cursor(egui::CursorIcon::PointingHand)
+		.on_hover_text("Preview locally")
+		.clicked();
 	let tooltip = if allowed {
 		format!("Play {}", sound.name)
 	} else if requires_nitro {
 		"Nitro required to play sounds from other servers".into()
 	} else if !can_use {
-		"Unmute, undeafen, and check channel permissions to use Soundboard".into()
+		"Undeafen and check channel permissions to use Soundboard".into()
 	} else {
 		"Unavailable in this channel".into()
+	};
+	let response = if allowed {
+		response.on_hover_cursor(egui::CursorIcon::PointingHand)
+	} else {
+		response
 	};
 	let send_clicked = !preview_clicked && response.on_hover_text(tooltip).clicked() && allowed;
 	(send_clicked, preview_clicked)
