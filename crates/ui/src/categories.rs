@@ -975,8 +975,6 @@ impl MessagingUi {
 								self.preload.conversation(&response, || Some(channel.id));
 								if response.clicked() {
 									selected = Some(channel.id);
-								}
-								if response.double_clicked() {
 									self.voice_join = Some(channel.id);
 								}
 								paint_shelf_rule(
@@ -2980,35 +2978,37 @@ mod tests {
 			(picked, commands)
 		};
 
-		// A single click opens the channel without touching the call.
-		let (picked, commands) = click(&mut view, &mut state, "Quiet room", 1);
-		assert_eq!(picked, Some(Id(26)));
-		assert!(commands.is_empty() && view.voice_switch.is_none());
-
-		// From another call, a double-click still waits for the switch confirmation.
-		let (picked, commands) = click(&mut view, &mut state, "Quiet room", 2);
-		assert_eq!(picked, Some(Id(26)));
-		assert!(commands.is_empty() && view.voice_switch.is_some());
-		view.voice_switch = None;
-
 		// A full room refuses before any switch would leave the current call.
 		limit(&mut state, Some(2));
-		let (_, commands) = click(&mut view, &mut state, "Quiet room", 2);
+		let (_, commands) = click(&mut view, &mut state, "Quiet room", 1);
 		assert!(commands.is_empty() && view.voice_switch.is_none());
 		limit(&mut state, None);
 
-		// Double-clicking the current call's channel is a no-op.
-		let (_, commands) = click(&mut view, &mut state, "Room 3,5", 2);
+		// Clicking the current call's channel selects it without re-joining.
+		let (_, commands) = click(&mut view, &mut state, "Room 3,5", 1);
 		assert!(commands.is_empty() && view.voice_switch.is_none());
+
+		// From another call, a single click opens the channel and immediately starts switching.
+		let (picked, commands) = click(&mut view, &mut state, "Quiet room", 1);
+		assert_eq!(picked, Some(Id(26)));
+		assert!(matches!(
+			commands.as_slice(),
+			[client_core::Command::Voice(
+				client_core::voice::Command::Leave { .. }
+			)]
+		));
+		assert!(view.voice_switch.is_some());
+		view.voice_switch = None;
 
 		// Unavailable voice never joins.
 		view.voice_available = false;
 		state.voice.active = None;
-		let (_, commands) = click(&mut view, &mut state, "Quiet room", 2);
+		let (_, commands) = click(&mut view, &mut state, "Quiet room", 1);
 		assert!(commands.is_empty() && view.voice_switch.is_none());
 
+		// When not in a call, a single click joins immediately.
 		view.voice_available = true;
-		let (_, commands) = click(&mut view, &mut state, "Quiet room", 2);
+		let (_, commands) = click(&mut view, &mut state, "Quiet room", 1);
 		assert!(matches!(
 			commands.as_slice(),
 			[client_core::Command::Voice(

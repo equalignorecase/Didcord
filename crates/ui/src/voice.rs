@@ -2292,8 +2292,8 @@ impl MessagingUi {
 
 	pub(super) fn apply_voice_join(&mut self, state: &mut State, commands: &mut Vec<Command>) {
 		if let Some(channel) = self.voice_join.take() {
-			self.request_call(state, channel, false, commands);
-			// A double-clicked row has no disabled button to explain why nothing joined.
+			let _ = self.request_call_inner(state, channel, false, None, true, commands);
+			// A clicked voice row has no disabled button to explain why nothing joined.
 			if let Some(full) = state.call_full(channel) {
 				self.toasts.push(crate::design::Level::Error, full);
 			}
@@ -2330,12 +2330,24 @@ impl MessagingUi {
 		audio: Option<(bool, bool)>,
 		commands: &mut Vec<Command>,
 	) -> Result<(), String> {
+		self.request_call_inner(state, channel, ring, audio, false, commands)
+	}
+
+	fn request_call_inner(
+		&mut self,
+		state: &mut State,
+		channel: Id,
+		ring: bool,
+		audio: Option<(bool, bool)>,
+		immediate_switch: bool,
+		commands: &mut Vec<Command>,
+	) -> Result<(), String> {
 		if let Some(reason) = self.call_unavailable(state, channel) {
 			return Err(reason.into());
 		}
 		if let Some(call) = &state.voice.active {
-			// A failed call has nothing left to keep, so it is ended without asking.
-			let failed = call.phase == Phase::Failed;
+			// A failed call or sidebar voice-row click switches immediately without asking.
+			let auto_confirm = immediate_switch || call.phase == Phase::Failed;
 			self.voice_switch = Some(CallSwitch {
 				from: (call.channel, call.request),
 				channel,
@@ -2345,7 +2357,7 @@ impl MessagingUi {
 				audio,
 				open: None,
 			});
-			if failed && let Some(command) = state.leave_call() {
+			if auto_confirm && let Some(command) = state.leave_call() {
 				self.voice_switch
 					.as_mut()
 					.expect("pending switch")
