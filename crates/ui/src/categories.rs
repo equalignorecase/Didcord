@@ -935,7 +935,7 @@ impl MessagingUi {
 								&& state.can_manage_channel(channel.id);
 							let active = state.selected == Some(channel.id);
 							if channel.kind == 2 {
-								let response = ui
+								let (response, chat_clicked) = ui
 									.push_id(slot, |ui| {
 										self.voice_channel_button(
 											ui, state, channel, active, draggable,
@@ -973,7 +973,9 @@ impl MessagingUi {
 									),
 								);
 								self.preload.conversation(&response, || Some(channel.id));
-								if response.clicked() {
+								if chat_clicked {
+									selected = Some(channel.id);
+								} else if response.clicked() {
 									selected = Some(channel.id);
 									self.voice_join = Some(channel.id);
 								}

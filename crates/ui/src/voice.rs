@@ -412,7 +412,7 @@ impl MessagingUi {
 		channel: &model::Channel,
 		selected: bool,
 		draggable: bool,
-	) -> egui::Response {
+	) -> (egui::Response, bool) {
 		let colors = design::palette(ui);
 		let call = state
 			.voice
@@ -441,7 +441,45 @@ impl MessagingUi {
 			.inner;
 		let row = rect.shrink2(egui::vec2(0.0, 1.0));
 		let dragging_voice = egui::DragAndDrop::has_payload_of_type::<VoiceDrag>(ui.ctx());
-		let hovered = viewable && !dragging_voice && (response.hovered() || response.has_focus());
+		let pointer_in_row = viewable
+			&& !dragging_voice
+			&& (response.hovered() || response.has_focus() || ui.rect_contains_pointer(row));
+		let show_chat = viewable && !dragging_voice && (pointer_in_row || selected);
+		let marks = channel_marks::trailing(access);
+		let occupancy = channel.user_limit.map(|limit| {
+			let people = state
+				.voice
+				.roster
+				.iter()
+				.filter(|r| r.channel == channel.id)
+				.count();
+			(people, limit)
+		});
+		let limit_width = if occupancy.is_some() { 56.0 } else { 0.0 };
+		let elapsed_width = if elapsed.is_some() { 64.0 } else { 0.0 };
+		let badge_width = if crate::notifications::row_activity(state, channel, viewable).1 > 0 {
+			34.0
+		} else {
+			0.0
+		};
+		let chat_width = if show_chat { 26.0 } else { 0.0 };
+		let chat_rect = egui::Rect::from_center_size(
+			row.right_center()
+				- egui::vec2(
+					15.0 + marks + limit_width + elapsed_width + badge_width,
+					0.0,
+				),
+			egui::Vec2::splat(22.0),
+		);
+		let chat_response = show_chat.then(|| {
+			ui.interact(
+				chat_rect,
+				ui.scope_id().with(("voice-chat-peek", channel.id)),
+				egui::Sense::click(),
+			)
+		});
+		let chat_hovered = chat_response.as_ref().is_some_and(egui::Response::hovered);
+		let hovered = pointer_in_row || chat_hovered;
 		if selected {
 			ui.painter().rect_filled(row, 8, colors.selected);
 		} else if hovered {
@@ -485,21 +523,9 @@ impl MessagingUi {
 			text_color,
 		);
 		channel_marks::paint(ui.painter(), access, row, glyph, text_color);
-		let marks = channel_marks::trailing(access);
-		let occupancy = channel.user_limit.map(|limit| {
-			let people = state
-				.voice
-				.roster
-				.iter()
-				.filter(|r| r.channel == channel.id)
-				.count();
-			(people, limit)
-		});
-		let limit_width = if occupancy.is_some() { 56.0 } else { 0.0 };
-		let elapsed_width = if elapsed.is_some() { 64.0 } else { 0.0 };
-		let badge_width = if count > 0 { 34.0 } else { 0.0 };
 		let name_width =
-			(row.width() - 40.0 - limit_width - elapsed_width - badge_width - marks).max(10.0);
+			(row.width() - 40.0 - limit_width - elapsed_width - badge_width - chat_width - marks)
+				.max(10.0);
 		let mut name_job = egui::text::LayoutJob::simple_singleline(
 			channel.name.clone(),
 			egui::FontId::new(15.0, design::medium_family(ui.ctx())),
@@ -579,12 +605,37 @@ impl MessagingUi {
 				),
 			)
 		});
-		if dragging_voice {
+		let chat_clicked = if let Some(chat_resp) = chat_response {
+			if chat_resp.hovered() {
+				ui.painter().rect_filled(
+					chat_rect,
+					6,
+					crate::design::row_highlight(ui, colors.hover, 1.4),
+				);
+			}
+			crate::icons::paint(
+				ui.painter(),
+				crate::icons::Icon::Forum,
+				chat_rect.shrink(4.0),
+				if chat_resp.hovered() {
+					colors.text_strong
+				} else {
+					colors.muted
+				},
+			);
+			chat_resp
+				.on_hover_cursor(egui::CursorIcon::PointingHand)
+				.on_hover_text("Open chat without joining voice")
+				.clicked()
+		} else {
+			false
+		};
+		let response = if dragging_voice || chat_hovered {
 			response
 		} else {
 			response.on_hover_text_with(|| {
 				format!(
-					"{} · View voice channel{}{}{}",
+					"{} · Join voice channel{}{}{}",
 					channel.name,
 					occupancy.map_or(String::new(), |(people, limit)| format!(
 						" · {people} of {limit} people"
@@ -593,7 +644,8 @@ impl MessagingUi {
 					if connected { " · Connected" } else { "" }
 				)
 			})
-		}
+		};
+		(response, chat_clicked)
 	}
 
 	pub(super) fn voice_drag_preview(
@@ -730,6 +782,43 @@ impl MessagingUi {
 				let locally_muted = self.voice_user_locally_muted(entry.participant.user);
 				let shown = shown_participant(state, entry);
 				inner.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+					if let Some(effect) = state.active_soundboard_effect(
+						entry.channel,
+						entry.participant.user,
+						std::time::Instant::now(),
+					) {
+						let custom = effect.emoji_id.and_then(|id| {
+							self.avatars
+								.custom_emoji(ui.ctx(), id, false, 14.0, state.demo)
+						});
+						let (pill_rect, pill_resp) =
+							ui.allocate_exact_size(egui::vec2(22.0, 18.0), egui::Sense::hover());
+						ui.painter()
+							.rect_filled(pill_rect, 6, colors.accent.gamma_multiply(0.88));
+						if let Some(image) = custom {
+							image.paint_at(
+								ui,
+								egui::Rect::from_center_size(
+									pill_rect.center(),
+									egui::Vec2::splat(14.0),
+								),
+							);
+						} else {
+							let emoji = effect.emoji_name.as_deref().unwrap_or("🔊");
+							ui.painter().text(
+								pill_rect.center(),
+								egui::Align2::CENTER_CENTER,
+								emoji,
+								egui::FontId::new(11.0, design::medium_family(ui.ctx())),
+								egui::Color32::WHITE,
+							);
+						}
+						if let Some(sound_name) = &effect.sound_name {
+							pill_resp.on_hover_text(format!("Playing {sound_name}"));
+						}
+						ui.ctx()
+							.request_repaint_after(std::time::Duration::from_millis(250));
+					}
 					let deafened = shown.deafened || shown.server_deafened;
 					let muted = shown.muted || shown.server_muted || deafened;
 					if deafened {
@@ -2028,23 +2117,51 @@ impl MessagingUi {
 			entry.participant.user,
 			std::time::Instant::now(),
 		) {
-			let emoji = effect.emoji_name.as_deref().unwrap_or("🔊");
-			let badge_text = match &effect.sound_name {
-				Some(sound_name) if !compact => format!("{emoji} {sound_name}"),
-				_ => emoji.to_owned(),
+			let icon_size = if compact { 12.0 } else { 15.0 };
+			let custom = effect.emoji_id.and_then(|id| {
+				self.avatars
+					.custom_emoji(ui.ctx(), id, false, icon_size, state.demo)
+			});
+			let badge_text = if custom.is_some() {
+				if compact {
+					String::new()
+				} else {
+					effect.sound_name.clone().unwrap_or_default()
+				}
+			} else {
+				let emoji = effect.emoji_name.as_deref().unwrap_or("🔊");
+				match &effect.sound_name {
+					Some(sound_name) if !compact => format!("{emoji} {sound_name}"),
+					_ => emoji.to_owned(),
+				}
 			};
 			let font = egui::FontId::new(
 				if compact { 10.0 } else { 11.5 },
 				design::medium_family(ui.ctx()),
 			);
-			let mut job =
-				egui::text::LayoutJob::simple_singleline(badge_text, font, egui::Color32::WHITE);
-			job.wrap = egui::text::TextWrapping::truncate_at_width((size.x * 0.55).max(32.0));
-			let galley = ui.painter().layout_job(job);
+			let galley = (!badge_text.is_empty()).then(|| {
+				let mut job = egui::text::LayoutJob::simple_singleline(
+					badge_text,
+					font,
+					egui::Color32::WHITE,
+				);
+				job.wrap = egui::text::TextWrapping::truncate_at_width((size.x * 0.55).max(32.0));
+				ui.painter().layout_job(job)
+			});
 			let pad_x = if compact { 5.0 } else { 8.0 };
 			let pad_y = if compact { 2.0 } else { 3.0 };
-			let badge_size =
-				egui::vec2(galley.size().x + pad_x * 2.0, galley.size().y + pad_y * 2.0);
+			let icon_gap = if custom.is_some() && galley.is_some() {
+				4.0
+			} else {
+				0.0
+			};
+			let icon_w = if custom.is_some() { icon_size } else { 0.0 };
+			let text_w = galley.as_ref().map_or(0.0, |g| g.size().x);
+			let text_h = galley.as_ref().map_or(0.0, |g| g.size().y);
+			let badge_size = egui::vec2(
+				icon_w + icon_gap + text_w + pad_x * 2.0,
+				text_h.max(icon_size) + pad_y * 2.0,
+			);
 			let margin = if compact { 5.0 } else { 8.0 };
 			let badge_rect = egui::Rect::from_min_size(
 				egui::pos2(rect.right() - margin - badge_size.x, rect.top() + margin),
@@ -2055,14 +2172,26 @@ impl MessagingUi {
 				egui::CornerRadius::same(10),
 				colors.accent.gamma_multiply(0.92),
 			);
-			ui.painter().galley(
-				egui::pos2(
-					badge_rect.left() + pad_x,
-					badge_rect.center().y - galley.size().y * 0.5,
-				),
-				galley,
-				egui::Color32::WHITE,
-			);
+			if let Some(image) = custom {
+				let icon_rect = egui::Rect::from_center_size(
+					egui::pos2(
+						badge_rect.left() + pad_x + icon_size * 0.5,
+						badge_rect.center().y,
+					),
+					egui::Vec2::splat(icon_size),
+				);
+				image.paint_at(ui, icon_rect);
+			}
+			if let Some(galley) = galley {
+				ui.painter().galley(
+					egui::pos2(
+						badge_rect.left() + pad_x + icon_w + icon_gap,
+						badge_rect.center().y - galley.size().y * 0.5,
+					),
+					galley,
+					egui::Color32::WHITE,
+				);
+			}
 			ui.ctx()
 				.request_repaint_after(std::time::Duration::from_millis(250));
 		}

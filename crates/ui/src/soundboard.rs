@@ -216,6 +216,8 @@ impl MessagingUi {
 													state.soundboard_requires_nitro(sound);
 												let (send, preview) = sound_card(
 													ui,
+													&mut self.avatars,
+													state.demo,
 													card_w,
 													sound,
 													allowed,
@@ -321,8 +323,11 @@ fn filter_sounds(list: &[SoundboardSound], query: &str) -> Vec<SoundboardSound> 
 		.collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sound_card(
 	ui: &mut egui::Ui,
+	avatars: &mut crate::avatars::Avatars,
+	demo: bool,
 	width: f32,
 	sound: &SoundboardSound,
 	allowed: bool,
@@ -363,22 +368,35 @@ fn sound_card(
 		egui::StrokeKind::Inside,
 	);
 
-	let emoji = sound.emoji_name.as_deref().unwrap_or("🔊");
 	let text_color = if allowed {
 		colors.text
 	} else {
 		colors.muted.gamma_multiply(0.75)
 	};
-	let label_text = format!("{emoji} {}", sound.name);
+	let custom_image = sound
+		.emoji_id
+		.and_then(|id| avatars.custom_emoji(ui.ctx(), id, false, 18.0, demo));
+	let (text_left, label_text) = if let Some(image) = custom_image {
+		let icon_rect = egui::Rect::from_center_size(
+			egui::pos2(rect.left() + 17.0, rect.center().y),
+			Vec2::splat(18.0),
+		);
+		image.paint_at(ui, icon_rect);
+		(rect.left() + 31.0, sound.name.clone())
+	} else {
+		let emoji = sound.emoji_name.as_deref().unwrap_or("🔊");
+		(rect.left() + 8.0, format!("{emoji} {}", sound.name))
+	};
+	let max_text_w = (preview_rect.left() - text_left - 4.0).max(24.0);
 	let mut job = egui::text::LayoutJob::simple_singleline(
 		label_text,
 		egui::FontId::new(12.5, design::medium_family(ui.ctx())),
 		text_color,
 	);
-	job.wrap = egui::text::TextWrapping::truncate_at_width((width - 36.0).max(24.0));
+	job.wrap = egui::text::TextWrapping::truncate_at_width(max_text_w);
 	let galley = ui.painter().layout_job(job);
 	ui.painter().galley(
-		egui::pos2(rect.left() + 8.0, rect.center().y - galley.size().y * 0.5),
+		egui::pos2(text_left, rect.center().y - galley.size().y * 0.5),
 		galley,
 		text_color,
 	);
