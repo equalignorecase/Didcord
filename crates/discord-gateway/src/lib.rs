@@ -1269,6 +1269,7 @@ async fn run_recoverable(
 	let mut owner_id = None;
 	let mut attempt = 0;
 	let mut calls = voice::Calls::default();
+	let mut soundboard_guilds: Vec<Id> = Vec::new();
 	// Survives RESUME: the service keeps delivering to lists subscribed before the drop.
 	let mut retired_lists: Vec<RetiredList> = Vec::new();
 	// Servers whose channel ranges this session may still hold; also survives RESUME.
@@ -1587,6 +1588,23 @@ async fn run_recoverable(
 						if let Some(event)=calls.confirm_session(channel,request,revision) {emit(event)?;}
 						continue;
 					}
+					if let client_core::voice::Command::RequestSoundboardSounds { guild } = command {
+						let mut failed = false;
+						if let Some(id) = guild {
+							if id.0 != 0 {
+								let packet = Frame::Text(serde_json::json!({"op":31,"d":{"guild_ids":[id.to_string()]}}).to_string().into());
+								if !matches!(timeout(Duration::from_secs(5),socket.send(packet)).await,Ok(Ok(()))) { failed = true; }
+							}
+						} else {
+							for chunk in soundboard_guilds.chunks(model::soundboard::MAX_REQUEST_GUILDS) {
+								let ids: Vec<String> = chunk.iter().map(ToString::to_string).collect();
+								let packet = Frame::Text(serde_json::json!({"op":31,"d":{"guild_ids":ids}}).to_string().into());
+								if !matches!(timeout(Duration::from_secs(5),socket.send(packet)).await,Ok(Ok(()))) { failed = true; break; }
+							}
+						}
+						if failed { break; }
+						continue;
+					}
 					let connect=if let client_core::voice::Command::Join{channel,..}=command {Some(channel)}else{None};
 					let stream=matches!(command,client_core::voice::Command::StartStream{..}|client_core::voice::Command::StopStream{..}|client_core::voice::Command::WatchStream{..}|client_core::voice::Command::StopWatching{..});
 					let packet=match if stream {calls.stream_packet(command,owner_id)} else {calls.packet(command)} {
@@ -1808,6 +1826,7 @@ async fn run_recoverable(
 										for (user,_) in friends.iter().flatten() { shared_presence.set_friend(user.id,true); }
 										for user in channels.iter().filter(|c|c.guild.is_none() && matches!(c.kind,1|3)).flat_map(|c|&c.recipients) { shared_presence.add_recipient(user.id); }
 										calls.allowed=channels.iter().filter(|c|(c.guild.is_none() && channel_events::private_call(c.kind,c.recipients.len())) || (c.guild.is_some() && c.kind==2)).map(|c|(c.id,c.guild)).collect();
+										soundboard_guilds = guilds.iter().map(|g| g.id).take(client_core::soundboard::MAX_GUILDS_CACHED).collect();
 										if was_ready { emit(Event::Resync)?; }
 										emit(Event::Interaction(client_core::interactions::Event::Session(state.session.clone().ok_or(Failure::Protocol)?)))?;
 										let notifications = ready.user_guild_settings.take().map(|snapshot| {
@@ -1885,6 +1904,26 @@ async fn run_recoverable(
 									}
 									"RESUMED" => { emit(Event::Interaction(client_core::interactions::Event::Session(state.session.clone().ok_or(Failure::Protocol)?)))?; emit(Event::Resumed)?; state.failures = 0; ready_at = Some(Instant::now()); },
 									"CALL_CREATE" | "CALL_UPDATE" | "CALL_DELETE" | "CHANNEL_INFO" | "VOICE_CHANNEL_START_TIME_UPDATE" | "VOICE_STATE_UPDATE" | "VOICE_SERVER_UPDATE" | "STREAM_CREATE" | "STREAM_SERVER_UPDATE" | "STREAM_UPDATE" | "STREAM_DELETE" => calls.dispatch(packet.t.as_deref().unwrap_or(""),packet.d.get().as_bytes(),owner_id,&emit)?,
+									"SOUNDBOARD_SOUNDS" | "GUILD_SOUNDBOARD_SOUNDS_UPDATE" => {
+										if let Ok((guild, sounds)) = discord_protocol::soundboard::guild_sounds_event(packet.d.get().as_bytes()) {
+											emit(Event::SoundboardGuildSounds { guild, sounds })?;
+										}
+									}
+									"GUILD_SOUNDBOARD_SOUND_CREATE" | "GUILD_SOUNDBOARD_SOUND_UPDATE" => {
+										if let Ok(sound) = discord_protocol::soundboard::sound_upsert_event(packet.d.get().as_bytes()) {
+											emit(Event::SoundboardSoundUpsert(sound))?;
+										}
+									}
+									"GUILD_SOUNDBOARD_SOUND_DELETE" => {
+										if let Ok((guild, sound_id)) = discord_protocol::soundboard::sound_delete_event(packet.d.get().as_bytes()) {
+											emit(Event::SoundboardSoundDelete { guild, sound_id })?;
+										}
+									}
+									"VOICE_CHANNEL_EFFECT_SEND" => {
+										if let Ok(Some(effect)) = discord_protocol::soundboard::voice_channel_effect(packet.d.get().as_bytes()) {
+											emit(Event::VoiceChannelEffect(effect))?;
+										}
+									}
 									"THREAD_MEMBER_LIST_UPDATE" => {
 										if let Some(active) = &mut active_members {
 											match active.thread_update(packet.d.get().as_bytes()) {

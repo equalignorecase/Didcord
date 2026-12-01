@@ -283,6 +283,10 @@ pub enum Command {
 	Decline {
 		channel: Id,
 	},
+	/// Request guild soundboard sounds over Gateway Op 31 (`None` = all known guilds).
+	RequestSoundboardSounds {
+		guild: Option<Id>,
+	},
 }
 pub enum Event {
 	/// Gateway accepted the current local transport candidate, scoped to its attempt.

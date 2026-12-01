@@ -56,6 +56,7 @@ mod server_settings_demo;
 mod sign_in;
 #[cfg(feature = "demo")]
 mod slash_demo;
+mod soundboard;
 mod spotify;
 mod startup;
 mod sticker_upload;
@@ -1091,6 +1092,7 @@ struct Desktop {
 	window_transparent: bool,
 	reading: reading_settings::ReadingSettings,
 	app_settings: app_settings::Settings,
+	soundboard_player: soundboard::SoundboardPlayer,
 	font_picker: Option<std::sync::mpsc::Receiver<font_import::Selected>>,
 	font_families: Option<std::sync::mpsc::Receiver<Vec<String>>>,
 	updater: updater::Updater,
@@ -1466,6 +1468,7 @@ fn demo_fetch(command: &Command) -> bool {
 		),
 		Command::StickerPacks
 		| Command::Sticker(_)
+		| Command::SoundboardDefaultSounds
 		| Command::ApplicationCommands { .. }
 		| Command::MemberSearch(_)
 		| Command::Invite { .. }
@@ -2590,6 +2593,7 @@ impl Desktop {
 			window_transparent: transparency_available || custom_title_bar,
 			reading,
 			app_settings,
+			soundboard_player: soundboard::SoundboardPlayer::default(),
 			font_picker: None,
 			font_families: None,
 			updater: updater::Updater::new(demo),
@@ -4655,6 +4659,13 @@ impl Desktop {
 					return;
 				}
 				Command::StickerPacks => Event::StickerPacks(Ok(self.state.stickers.packs.clone())),
+				Command::SoundboardDefaultSounds => {
+					Event::SoundboardDefaultSounds(Ok(self.state.soundboard.default_sounds.clone()))
+				}
+				Command::SendSoundboardSound { sound_id, .. } => Event::SoundboardSendResult {
+					sound_id,
+					result: Ok(()),
+				},
 				Command::Sticker(id) => Event::Sticker {
 					id,
 					result: self
@@ -6814,6 +6825,51 @@ impl eframe::App for Desktop {
 				self.messaging.notification_sound_status = "Could not save device notification settings. Changes apply only until restart.";
 			}
 			let mut commands = self.messaging.show(ui, &mut self.state);
+			// Soundboard: sync volume, stop on deafen/logout, fetch catalogs on open, and play queued audio.
+			self.soundboard_player
+				.set_volume(self.messaging.soundboard.volume_percent);
+			let sb_deafened = self
+				.state
+				.voice
+				.active
+				.as_ref()
+				.is_some_and(|c| c.deafened || c.server_deafened);
+			if sb_deafened || (!self.state.demo && self.state.auth != AuthState::Authenticated) {
+				self.soundboard_player.stop_all();
+			}
+			if std::mem::take(&mut self.messaging.soundboard.open_requested) {
+				if let Some(cmd) = self.state.request_default_soundboard_sounds() {
+					commands.push(cmd);
+				}
+				if let Some(cmd) = self.state.request_all_soundboard_guilds() {
+					commands.push(cmd);
+				}
+			}
+			if let Some((sound_id, sound_volume)) =
+				self.messaging.soundboard.preview_requested.take()
+				&& !self.fixture_only
+				&& !self.state.demo
+			{
+				self.soundboard_player.play(
+					sound_id,
+					sound_volume,
+					self.messaging.voice_output.clone(),
+					self.runtime.handle(),
+				);
+			}
+			for playback in self.state.take_soundboard_playback() {
+				if !sb_deafened && !self.fixture_only && !self.state.demo {
+					self.soundboard_player.play(
+						playback.sound_id,
+						playback.volume,
+						self.messaging.voice_output.clone(),
+						self.runtime.handle(),
+					);
+				}
+			}
+			self.state
+				.prune_soundboard_effects(std::time::Instant::now());
+			self.messaging.soundboard.volume_changed = false;
 			self.extensions.cancel_stale_message_events(&self.state);
 			self.choose_interaction_files(&ctx);
 			if let Some(command) = self.captcha.sync(

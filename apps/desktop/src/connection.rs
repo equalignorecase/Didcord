@@ -471,6 +471,8 @@ impl Connection {
                 let mut emoji_frecency:Option<AbortTask>=None;
                 let mut application_commands:Option<AbortTask>=None;
                 let mut sticker_packs:Option<AbortTask>=None;
+                let mut soundboard_defaults:Option<AbortTask>=None;
+                let mut soundboard_send:Option<AbortTask>=None;
                 let mut sticker_detail:Option<AbortTask>=None;
                 let mut reaction_read:Option<AbortTask>=None;
                 // A thread card's preview is a passive read; it must never wait behind sends.
@@ -609,6 +611,19 @@ impl Connection {
                                 })));
                                 continue;
                             }
+                            if matches!(command,Command::SoundboardDefaultSounds|Command::SendSoundboardSound{..}) {
+                                let task=if matches!(command,Command::SoundboardDefaultSounds) {&mut soundboard_defaults} else {&mut soundboard_send};
+                                drop(task.take());
+                                let api=api.clone();let emit=emit.clone();let finished=finished.clone();let wake=wake.clone();
+                                *task=Some(AbortTask(tokio::spawn(async move {
+                                    let event=api.execute(command).await;
+                                    let failure=match &event {Event::SoundboardDefaultSounds(Err(f))|Event::SoundboardSendResult{result:Err(f),..} if f.ends_session() && *f!=Failure::Capacity=>Some(*f),_=>None};
+                                    let error=emit(event).err().or(failure);
+                                    if let Some(error)=error {api.stop_with(error);publish_terminal(&finished, api.stop_reason().unwrap_or(error));}
+                                    wake.request_repaint();
+                                })));
+                                continue;
+                            }
                             if matches!(command,Command::StickerPacks|Command::Sticker(_)) {
                                 let task=if matches!(command,Command::StickerPacks) {&mut sticker_packs} else {&mut sticker_detail};
                                 drop(task.take());
@@ -670,6 +685,12 @@ impl Connection {
                                 })));
                                 continue;
                             }
+							if let Command::Voice(control @ client_core::voice::Command::RequestSoundboardSounds { .. }) = &command {
+								if *voice_availability.borrow() {
+									let _ = voice_send.try_send(*control);
+								}
+								continue;
+							}
 							if let Command::Voice(control @ client_core::voice::Command::Sync { channel }) = &command {
 								if *voice_availability.borrow() && dm_channels.lock().map_err(|_|Failure::Protocol)?.contains_key(channel) {
 									voice_send.try_send(*control).map_err(|_|Failure::Capacity)?;
@@ -748,7 +769,7 @@ impl Connection {
                             }
 							if let Command::Voice(control)=command {
                                 use client_core::voice::{Command as V,Event as E};
-                                let (channel,request)=match control {V::AbandonSession{channel,request}|V::ConfirmSession{channel,request,..}|V::Join{channel,request,..}|V::Ring{channel,request}|V::Leave{channel,request}|V::SetMute{channel,request,..}|V::SetCamera{channel,request,..}=>(channel,request),V::Decline{channel}=>(channel,0),V::RingRecipient{..}|V::Sync{..}|V::StartStream{..}|V::StopStream{..}|V::WatchStream{..}|V::StopWatching{..}=>unreachable!("sync and stream actions routed above")};
+                                let (channel,request)=match control {V::AbandonSession{channel,request}|V::ConfirmSession{channel,request,..}|V::Join{channel,request,..}|V::Ring{channel,request}|V::Leave{channel,request}|V::SetMute{channel,request,..}|V::SetCamera{channel,request,..}=>(channel,request),V::Decline{channel}=>(channel,0),V::RingRecipient{..}|V::Sync{..}|V::StartStream{..}|V::StopStream{..}|V::WatchStream{..}|V::StopWatching{..}|V::RequestSoundboardSounds{..}=>unreachable!("sync and stream actions routed above")};
                                 if let V::AbandonSession{channel,request}=control {
                                     let owner=voice_request.map(|(channel,request,_)|(channel,request));
                                     if voice_request.is_some_and(|(id,r,_)|id==channel && r==request) {
@@ -1933,7 +1954,8 @@ fn ring_action(
 			| V::StartStream { .. }
 			| V::StopStream { .. }
 			| V::WatchStream { .. }
-			| V::StopWatching { .. } => Ok(None),
+			| V::StopWatching { .. }
+			| V::RequestSoundboardSounds { .. } => Ok(None),
 		};
 	}
 	match control {
@@ -1967,7 +1989,8 @@ fn ring_action(
 		| V::StartStream { .. }
 		| V::StopStream { .. }
 		| V::WatchStream { .. }
-		| V::StopWatching { .. } => Ok(None),
+		| V::StopWatching { .. }
+		| V::RequestSoundboardSounds { .. } => Ok(None),
 	}
 }
 
