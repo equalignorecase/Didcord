@@ -174,7 +174,7 @@ impl Default for AppPreferences {
 			language: None,
 			notifications_enabled: true,
 			auto_update: false,
-			update_nightly: true,
+			update_nightly: false,
 			notification_options: Default::default(),
 			show_hidden_channels: false,
 			hide_nitro_emojis: false,
