@@ -132,6 +132,7 @@ mod thumbhash;
 #[cfg(feature = "demo")]
 pub use polls::debug_poll_check;
 mod moderation;
+pub mod soundboard;
 mod timeline;
 #[cfg(test)]
 mod title_bar_tests;
@@ -559,6 +560,7 @@ pub struct MessagingUi {
 	pub voice_muted: bool,
 	pub voice_deafened: bool,
 	pub voice_processing: model::voice_settings::VoiceProcessing,
+	pub soundboard: soundboard::SoundboardUi,
 	pub voice_preview_requested: bool,
 	pub voice_preview_level: Option<f32>,
 	pub voice_preview_status: &'static str,
@@ -6397,6 +6399,7 @@ impl MessagingUi {
 			self.show_steady_refresh_prompt(&ctx);
 		}
 		self.scroll.clear_if_unbound(&ctx);
+		self.show_soundboard_popover(&ctx, state, &mut commands);
 		self.scroll.paint(&ctx);
 		// Clear the title bar and channel header so a notice never sits on the chrome.
 		self.toasts

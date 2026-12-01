@@ -12,6 +12,7 @@ pub mod gifs;
 pub mod guild_creation;
 pub mod guild_folders;
 pub mod permissions;
+pub mod soundboard;
 pub mod stickers;
 pub use permissions::ChannelAccess;
 #[cfg(test)]
@@ -80,6 +81,12 @@ pub enum Command {
 	Polls(polls::Request),
 	StickerPacks,
 	Sticker(Id),
+	SoundboardDefaultSounds,
+	SendSoundboardSound {
+		channel_id: Id,
+		sound_id: Id,
+		source_guild_id: Option<Id>,
+	},
 	Interaction(interactions::Request),
 	ApplicationCommands {
 		channel: Id,
@@ -500,6 +507,21 @@ pub enum Event {
 		guild: Id,
 		stickers: Vec<model::Sticker>,
 	},
+	SoundboardDefaultSounds(Result<Vec<model::soundboard::SoundboardSound>, auth::Failure>),
+	SoundboardGuildSounds {
+		guild: Id,
+		sounds: Vec<model::soundboard::SoundboardSound>,
+	},
+	SoundboardSoundUpsert(model::soundboard::SoundboardSound),
+	SoundboardSoundDelete {
+		guild: Id,
+		sound_id: Id,
+	},
+	SoundboardSendResult {
+		sound_id: Id,
+		result: Result<(), auth::Failure>,
+	},
+	VoiceChannelEffect(model::soundboard::VoiceChannelEffect),
 	Interaction(interactions::Event),
 	ApplicationCommands {
 		channel: Id,
@@ -783,6 +805,7 @@ pub struct State {
 	/// The signed-in account's Discord `premium_type`; 0 until READY reports one.
 	pub premium_type: u8,
 	pub stickers: stickers::Stickers,
+	pub soundboard: soundboard::Soundboard,
 	pub interactions: interactions::Interactions,
 	pub application_commands: application_commands::Catalog,
 	pub game_mentions: game_mentions::Catalog,
@@ -1036,6 +1059,7 @@ impl Default for State {
 		Self {
 			premium_type: 0,
 			stickers: Default::default(),
+			soundboard: Default::default(),
 			interactions: Default::default(),
 			application_commands: Default::default(),
 			messaging_permissions: Default::default(),
@@ -1250,6 +1274,7 @@ impl State {
 	fn set_premium_type(&mut self, kind: u8) {
 		self.premium_type = kind;
 		self.stickers.external_allowed = matches!(kind, 2 | 3);
+		self.soundboard.external_allowed = matches!(kind, 2 | 3);
 	}
 	/// Longest message content Discord accepts from this account.
 	pub fn content_limit(&self) -> usize {
@@ -2183,6 +2208,15 @@ impl State {
 				self.stickers.detail_error = Some("Sticker details were not queued; try again");
 				return;
 			}
+			Command::SoundboardDefaultSounds => {
+				self.soundboard.default_loading = false;
+				self.soundboard.error = Some("Soundboard sounds were not queued; try again".into());
+				return;
+			}
+			Command::SendSoundboardSound { .. } => {
+				self.soundboard.error = Some("Soundboard send was not queued; try again".into());
+				return;
+			}
 			_ => {}
 		}
 		if let Command::Interaction(request) = command {
@@ -2752,6 +2786,7 @@ impl State {
 			}
 			self.interrupt_preloads();
 			self.interrupt_stickers();
+			self.interrupt_soundboard();
 			self.posts.clear_summaries();
 			self.interactions.reset();
 			self.application_commands.clear();
@@ -3087,6 +3122,30 @@ impl State {
 					self.guilds[index].stickers = Some(stickers);
 					self.navigation_index.bytes.set(None);
 				}
+				Ok(())
+			}
+			Event::SoundboardDefaultSounds(result) => {
+				self.apply_soundboard_defaults(result);
+				Ok(())
+			}
+			Event::SoundboardGuildSounds { guild, sounds } => {
+				self.apply_soundboard_guild(guild, sounds);
+				Ok(())
+			}
+			Event::SoundboardSoundUpsert(sound) => {
+				self.apply_soundboard_upsert(sound);
+				Ok(())
+			}
+			Event::SoundboardSoundDelete { guild, sound_id } => {
+				self.apply_soundboard_delete(guild, sound_id);
+				Ok(())
+			}
+			Event::SoundboardSendResult { result, .. } => {
+				self.apply_soundboard_send_result(result);
+				Ok(())
+			}
+			Event::VoiceChannelEffect(effect) => {
+				self.apply_voice_channel_effect(effect);
 				Ok(())
 			}
 			Event::Gifs { request, result } => {
@@ -4397,6 +4456,7 @@ impl State {
 		if failure.ends_session() {
 			self.application_commands.clear();
 			self.interrupt_stickers();
+			self.interrupt_soundboard();
 			self.interrupt_gif_favorites();
 			self.invalidate_messaging_permissions(Some(failure));
 			self.interrupt_own_profile();
@@ -4712,6 +4772,13 @@ impl Event {
 				Self::GuildStickers { stickers, .. } => sticker_bytes(stickers),
 				Self::StickerPacks(result) => result.as_ref().map_or(0, stickers::pack_bytes),
 				Self::Sticker { result, .. } => result.as_ref().map_or(0, Sticker::heap_bytes),
+				Self::SoundboardDefaultSounds(result) => result
+					.as_ref()
+					.map_or(0, |s| soundboard::sound_list_bytes(s)),
+				Self::SoundboardGuildSounds { sounds, .. } => soundboard::sound_list_bytes(sounds),
+				Self::SoundboardSoundUpsert(sound) => sound.bytes(),
+				Self::SoundboardSoundDelete { .. } | Self::SoundboardSendResult { .. } => 0,
+				Self::VoiceChannelEffect(effect) => effect.bytes(),
 				Self::GuildChanged(patch) => [&patch.name, &patch.icon, &patch.banner]
 					.into_iter()
 					.map(|value| match value {

@@ -2023,6 +2023,49 @@ impl MessagingUi {
 				egui::Color32::WHITE,
 			);
 		}
+		if let Some(effect) = state.active_soundboard_effect(
+			entry.channel,
+			entry.participant.user,
+			std::time::Instant::now(),
+		) {
+			let emoji = effect.emoji_name.as_deref().unwrap_or("🔊");
+			let badge_text = match &effect.sound_name {
+				Some(sound_name) if !compact => format!("{emoji} {sound_name}"),
+				_ => emoji.to_owned(),
+			};
+			let font = egui::FontId::new(
+				if compact { 10.0 } else { 11.5 },
+				design::medium_family(ui.ctx()),
+			);
+			let mut job =
+				egui::text::LayoutJob::simple_singleline(badge_text, font, egui::Color32::WHITE);
+			job.wrap = egui::text::TextWrapping::truncate_at_width((size.x * 0.55).max(32.0));
+			let galley = ui.painter().layout_job(job);
+			let pad_x = if compact { 5.0 } else { 8.0 };
+			let pad_y = if compact { 2.0 } else { 3.0 };
+			let badge_size =
+				egui::vec2(galley.size().x + pad_x * 2.0, galley.size().y + pad_y * 2.0);
+			let margin = if compact { 5.0 } else { 8.0 };
+			let badge_rect = egui::Rect::from_min_size(
+				egui::pos2(rect.right() - margin - badge_size.x, rect.top() + margin),
+				badge_size,
+			);
+			ui.painter().rect_filled(
+				badge_rect,
+				egui::CornerRadius::same(10),
+				colors.accent.gamma_multiply(0.92),
+			);
+			ui.painter().galley(
+				egui::pos2(
+					badge_rect.left() + pad_x,
+					badge_rect.center().y - galley.size().y * 0.5,
+				),
+				galley,
+				egui::Color32::WHITE,
+			);
+			ui.ctx()
+				.request_repaint_after(std::time::Duration::from_millis(250));
+		}
 		if compact {
 			return;
 		}
@@ -3493,8 +3536,8 @@ impl MessagingUi {
 		};
 		let bar = ui.max_rect();
 		// A narrow stage sheds secondary controls (view toggles, device chevrons, then
-		// share/more) before anything overlaps; mute, camera and hang-up always stay.
-		let actions = 2.0 * 48.0;
+		// share/soundboard/more) before anything overlaps; mute, camera and hang-up always stay.
+		let actions = 3.0 * 48.0;
 		let essential = 2.0 * 48.0 + BAR_GAP + HANG_UP;
 		let side = [watched.is_some(), focused, screen_focused]
 			.iter()
@@ -3617,6 +3660,22 @@ impl MessagingUi {
 		if actions_shown {
 			pill(&mut row, actions, |ui| {
 				self.screen_share_control(ui, state);
+				let sb_btn = control(
+					ui,
+					crate::icons::Icon::Soundboard,
+					48.0,
+					controls,
+					if self.soundboard.open {
+						colors.accent
+					} else {
+						STAGE_TEXT
+					},
+					"Open Soundboard",
+					"Open Soundboard",
+				);
+				if sb_btn.clicked() {
+					self.soundboard.toggle(sb_btn.rect);
+				}
 				let more = control(
 					ui,
 					crate::icons::Icon::More,
@@ -4360,7 +4419,7 @@ impl MessagingUi {
 				let mut share_clicked = false;
 				ui.horizontal(|ui| {
 					ui.spacing_mut().item_spacing.x = 8.0;
-					let width = ((ui.available_width() - 3.0 * 8.0 - 24.0) / 3.0).max(24.0);
+					let width = ((ui.available_width() - 4.0 * 8.0 - 24.0) / 4.0).max(24.0);
 					camera_clicked = card_action(
 						ui,
 						width,
@@ -4450,6 +4509,18 @@ impl MessagingUi {
 						} else {
 							NoiseSuppression::default()
 						};
+					}
+					let sb_card_btn = card_action(
+						ui,
+						width,
+						crate::icons::Icon::Speaker,
+						controls,
+						self.soundboard.open,
+						"Open Soundboard",
+						"Open Soundboard to play sounds in this voice channel",
+					);
+					if sb_card_btn.clicked() {
+						self.soundboard.toggle(sb_card_btn.rect);
 					}
 				});
 				if camera_clicked && let Some(command) = state.set_call_camera(!camera) {
