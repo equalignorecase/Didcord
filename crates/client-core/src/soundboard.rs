@@ -132,7 +132,8 @@ impl State {
 		if call.phase == crate::voice::Phase::Failed {
 			return false;
 		}
-		if call.self_muted() || call.deafened || call.server_muted || call.server_deafened {
+		// Discord allows sending Soundboard sounds while self-muted; only deafen or server mute blocks it.
+		if call.deafened || call.server_muted || call.server_deafened {
 			return false;
 		}
 		if call.guild.is_some()
@@ -185,14 +186,16 @@ impl State {
 			return None;
 		};
 		if !self.can_send_soundboard_sound(sound) {
-			let muted_or_deaf = self.voice.active.as_ref().is_some_and(|c| {
-				c.self_muted() || c.deafened || c.server_muted || c.server_deafened
-			});
+			let blocked_by_voice_state = self
+				.voice
+				.active
+				.as_ref()
+				.is_some_and(|c| c.deafened || c.server_muted || c.server_deafened);
 			self.soundboard.error = Some(
 				if self.soundboard_requires_nitro(sound) {
 					"Nitro is required to play sounds from other servers"
-				} else if muted_or_deaf {
-					"Unmute and undeafen to play Soundboard sounds"
+				} else if blocked_by_voice_state {
+					"Undeafen to play Soundboard sounds"
 				} else {
 					"Soundboard is unavailable in this channel"
 				}
@@ -467,6 +470,26 @@ mod tests {
 
 		state.apply_soundboard_delete(Id(10), Id(100));
 		assert!(!state.soundboard.guild_sounds.contains_key(&Id(10)));
+	}
+
+	#[test]
+	fn self_muted_allows_soundboard_but_deafen_and_server_mute_block() {
+		let mut state = connected_state();
+		let default_sound = sample_sound(1, None, "quack");
+
+		// Self-muted alone still permits sending Soundboard sounds.
+		state.voice.active.as_mut().unwrap().muted = true;
+		assert!(state.can_send_soundboard_sound(&default_sound));
+		assert!(state.prepare_soundboard_send(&default_sound).is_some());
+
+		// Deafened blocks sending.
+		state.voice.active.as_mut().unwrap().deafened = true;
+		assert!(!state.can_send_soundboard_sound(&default_sound));
+
+		// Server-muted blocks sending even when undeafened.
+		state.voice.active.as_mut().unwrap().deafened = false;
+		state.voice.active.as_mut().unwrap().server_muted = true;
+		assert!(!state.can_send_soundboard_sound(&default_sound));
 	}
 
 	#[test]
