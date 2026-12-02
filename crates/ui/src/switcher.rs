@@ -26,12 +26,23 @@ enum Kind {
 	Voice,
 	Direct,
 	Group,
+	Server,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+	All,
+	People,
+	Text,
+	Voice,
+	Server,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(super) enum Target {
 	Channel(Id),
 	Friend(Id),
+	Guild(Id),
 }
 
 struct Candidate {
@@ -40,7 +51,10 @@ struct Candidate {
 	name: String,
 	scope: String,
 	current: bool,
+	unread: bool,
+	mentions: u32,
 	user: Option<model::User>,
+	guild_icon: Option<String>,
 }
 
 impl Candidate {
@@ -49,6 +63,7 @@ impl Candidate {
 		let kind = match self.kind {
 			Kind::Text => "#",
 			Kind::Voice => "switcher-kind-voice-roster",
+			Kind::Server => "*",
 			Kind::Direct | Kind::Group => "",
 		};
 		format!(
@@ -57,6 +72,40 @@ impl Candidate {
 			self.name,
 			self.scope
 		)
+	}
+}
+
+fn parse_query(raw: &str) -> (Scope, String) {
+	let trimmed = bounded(raw);
+	let trimmed = trimmed.trim_start();
+	let (scope, rest) = match trimmed.chars().next() {
+		Some('@') => (Scope::People, &trimmed[1..]),
+		Some('#') => (Scope::Text, &trimmed[1..]),
+		Some('!') => (Scope::Voice, &trimmed[1..]),
+		Some('*') => (Scope::Server, &trimmed[1..]),
+		_ => (Scope::All, trimmed),
+	};
+	(scope, rest.trim().to_lowercase())
+}
+
+fn name_rank(name: &str, full_query: &str, words: &[&str], buf: &mut String) -> u8 {
+	if words.is_empty() {
+		return 0;
+	}
+	lowercase_bounded_into(buf, name);
+	if buf == full_query {
+		4
+	} else if buf.starts_with(full_query) {
+		3
+	} else if words.iter().all(|word| {
+		buf.split(|c: char| !c.is_alphanumeric())
+			.any(|segment| segment.starts_with(word))
+	}) {
+		2
+	} else if buf.contains(full_query) {
+		1
+	} else {
+		0
 	}
 }
 
@@ -132,25 +181,34 @@ pub(super) fn channel_matches(
 }
 
 fn candidates(state: &State, query: &str) -> Vec<Candidate> {
-	let query = bounded(query).to_lowercase();
-	let words: Vec<_> = query.split_whitespace().collect();
+	let (scope, normalized) = parse_query(query);
+	let words: Vec<_> = normalized.split_whitespace().collect();
 	// One reused buffer instead of a lowercase copy of every label per keystroke.
 	let mut label = String::new();
 	let mut matched = vec![false; words.len()];
-	let mut matches =
-		|channel: &Channel| channel_matches(state, channel, &words, &mut label, &mut matched);
-	let mut found: Vec<_> = state
-		.channels
-		.iter()
-		.filter(|c| (c.supports_text() || c.kind == 2) && state.can_view(c.id) && matches(c))
-		.collect();
-	// Current conversation first, then the most recently active ones.
-	recent_first(&mut found, RESULTS, |c| {
-		(Some(c.id) == state.selected, activity(c))
-	});
-	let mut choices: Vec<_> = found
-		.into_iter()
-		.map(|channel| {
+
+	// Rank tuple: (match_rank, current_when_empty, has_mentions, unread, current, activity)
+	type RankKey = (u8, bool, bool, bool, bool, Id);
+	let mut ranked: Vec<(RankKey, Candidate)> = Vec::new();
+
+	if scope != Scope::Server {
+		let mut matches =
+			|channel: &Channel| channel_matches(state, channel, &words, &mut label, &mut matched);
+		let found: Vec<_> = state
+			.channels
+			.iter()
+			.filter(|c| {
+				let kind_ok = match scope {
+					Scope::All => c.supports_text() || c.kind == 2,
+					Scope::People => c.guild.is_none() && c.supports_text(),
+					Scope::Text => c.guild.is_some() && c.supports_text() && c.kind != 2,
+					Scope::Voice => c.kind == 2,
+					Scope::Server => false,
+				};
+				kind_ok && state.can_view(c.id) && matches(c)
+			})
+			.collect();
+		for channel in found {
 			let name = state.conversation_name(channel);
 			let name = if name.is_empty() && channel.guild.is_none() {
 				channel.recipients.first().map_or_else(
@@ -160,7 +218,7 @@ fn candidates(state: &State, query: &str) -> Vec<Candidate> {
 			} else {
 				name.to_owned()
 			};
-			let scope = channel.guild.and_then(|id| state.guild(id)).map_or_else(
+			let scope_name = channel.guild.and_then(|id| state.guild(id)).map_or_else(
 				|| {
 					crate::i18n::translate(if channel.guild.is_some() {
 						"switcher-kind-server"
@@ -181,58 +239,126 @@ fn candidates(state: &State, query: &str) -> Vec<Candidate> {
 			} else {
 				Kind::Direct
 			};
-			Candidate {
-				target: Target::Channel(channel.id),
-				kind,
-				name: bounded(&name),
-				scope: bounded(&scope),
-				current: Some(channel.id) == state.selected,
-				user: if kind == Kind::Direct {
-					channel.recipients.first().cloned()
-				} else {
-					None
+			let current = Some(channel.id) == state.selected;
+			let mentions = state.mention_count(channel.id);
+			let unread = mentions > 0 || state.unread(channel.id).unwrap_or(false);
+			let match_score = name_rank(&name, &normalized, &words, &mut label);
+			let key: RankKey = (
+				match_score,
+				words.is_empty() && current,
+				mentions > 0,
+				unread,
+				current,
+				activity(channel),
+			);
+			ranked.push((
+				key,
+				Candidate {
+					target: Target::Channel(channel.id),
+					kind,
+					name: bounded(&name),
+					scope: bounded(&scope_name),
+					current,
+					unread,
+					mentions,
+					user: if kind == Kind::Direct {
+						channel.recipients.first().cloned()
+					} else {
+						None
+					},
+					guild_icon: None,
 				},
-			}
-		})
-		.collect();
-	if choices.len() == RESULTS {
-		return choices;
-	}
-	// Only one-to-one DMs suppress friend rows; at most the retained 4,000 friend IDs.
-	let direct_friends: HashSet<_> = state
-		.channels
-		.iter()
-		.filter(|channel| channel.guild.is_none() && channel.kind == 1)
-		.flat_map(|channel| channel.recipients.iter().take(64))
-		.filter(|user| state.friend(user.id).is_some())
-		.map(|user| user.id)
-		.collect();
-	for user in state.friends() {
-		if direct_friends.contains(&user.id) {
-			continue;
-		}
-		let labels = [
-			Some(user.name.as_str()),
-			state.friend_nickname(user.id),
-			state.friend_username(user.id),
-		]
-		.into_iter()
-		.flatten();
-		if labels_match(labels, &words, &mut label, &mut matched) {
-			choices.push(Candidate {
-				target: Target::Friend(user.id),
-				kind: Kind::Direct,
-				name: bounded(state.user_display_name(user)),
-				scope: bounded(state.friend_username(user.id).unwrap_or("Friend")),
-				current: false,
-				user: Some(user.clone()),
-			});
-			if choices.len() == RESULTS {
-				break;
-			}
+			));
 		}
 	}
-	choices
+
+	// Servers: shown with `*` prefix or whenever the user types a non-empty search query.
+	if scope == Scope::Server || (scope == Scope::All && !words.is_empty()) {
+		let current_guild = state
+			.selected
+			.and_then(|id| state.channel(id))
+			.and_then(|channel| channel.guild);
+		let server_label = crate::i18n::translate("switcher-kind-server");
+		for guild in &state.guilds {
+			if labels_match(
+				std::iter::once(guild.name.as_str()),
+				&words,
+				&mut label,
+				&mut matched,
+			) {
+				let match_score = name_rank(&guild.name, &normalized, &words, &mut label);
+				let current = current_guild == Some(guild.id);
+				let key: RankKey = (
+					match_score,
+					words.is_empty() && current,
+					false,
+					false,
+					current,
+					guild.id,
+				);
+				ranked.push((
+					key,
+					Candidate {
+						target: Target::Guild(guild.id),
+						kind: Kind::Server,
+						name: bounded(&guild.name),
+						scope: bounded(&server_label),
+						current,
+						unread: false,
+						mentions: 0,
+						user: None,
+						guild_icon: guild.icon.clone(),
+					},
+				));
+			}
+		}
+	}
+
+	// Friends without an existing 1-to-1 DM.
+	if matches!(scope, Scope::All | Scope::People) {
+		let direct_friends: HashSet<_> = state
+			.channels
+			.iter()
+			.filter(|channel| channel.guild.is_none() && channel.kind == 1)
+			.flat_map(|channel| channel.recipients.iter().take(64))
+			.filter(|user| state.friend(user.id).is_some())
+			.map(|user| user.id)
+			.collect();
+		for user in state.friends() {
+			if direct_friends.contains(&user.id) {
+				continue;
+			}
+			let labels = [
+				Some(user.name.as_str()),
+				state.friend_nickname(user.id),
+				state.friend_username(user.id),
+			]
+			.into_iter()
+			.flatten();
+			if labels_match(labels, &words, &mut label, &mut matched) {
+				let display = state.user_display_name(user);
+				let match_score = name_rank(display, &normalized, &words, &mut label);
+				let key: RankKey = (match_score, false, false, false, false, Id(0));
+				ranked.push((
+					key,
+					Candidate {
+						target: Target::Friend(user.id),
+						kind: Kind::Direct,
+						name: bounded(display),
+						scope: bounded(state.friend_username(user.id).unwrap_or("Friend")),
+						current: false,
+						unread: false,
+						mentions: 0,
+						user: Some(user.clone()),
+						guild_icon: None,
+					},
+				));
+			}
+		}
+	}
+
+	recent_first(&mut ranked, RESULTS, |(key, _)| *key);
+	ranked.into_iter().map(|(_, candidate)| candidate).collect()
 }
 
 /// Snowflake of the latest known activity; a channel's own ID when it has no messages yet.
@@ -342,6 +468,22 @@ fn result_row(
 				colors.accent_text,
 			);
 		}
+		Kind::Server => {
+			if let Target::Guild(id) = choice.target
+				&& let Some(hash) = &choice.guild_icon
+			{
+				let mut child = ui.new_child(egui::UiBuilder::new().max_rect(icon_rect));
+				avatars.show_icon(
+					&mut child,
+					Some(format!("guild-{id}-{hash}")),
+					icon_size,
+					demo,
+					&choice.name,
+				);
+			} else {
+				design::paint_avatar(ui, &choice.name, icon_size, icon_rect);
+			}
+		}
 		Kind::Text | Kind::Voice => {
 			let painter = ui.painter();
 			painter.rect_filled(icon_rect, 8, colors.raised);
@@ -371,6 +513,35 @@ fn result_row(
 		painter.rect_filled(tag, 4, colors.accent);
 		painter.galley(tag.min + egui::vec2(6.0, 3.0), galley, colors.accent_text);
 		right = tag.left() - 8.0;
+	}
+	if choice.mentions > 0 {
+		let badge_text = if choice.mentions > 99 {
+			"99+".to_owned()
+		} else {
+			choice.mentions.to_string()
+		};
+		let font = egui::FontId::new(10.5, design::semibold_family(ui.ctx()));
+		let galley = painter.layout_no_wrap(badge_text, font, egui::Color32::WHITE);
+		let width = (galley.size().x + 10.0).max(18.0);
+		let height = 18.0;
+		let pill = egui::Rect::from_center_size(
+			egui::pos2(right - width * 0.5, rect.center().y),
+			egui::vec2(width, height),
+		);
+		painter.rect_filled(pill, 9, colors.danger);
+		painter.galley(
+			pill.center() - galley.size() * 0.5,
+			galley,
+			egui::Color32::WHITE,
+		);
+		right = pill.left() - 8.0;
+	} else if choice.unread && !choice.current {
+		painter.circle_filled(
+			egui::pos2(right - 4.0, rect.center().y),
+			4.0,
+			colors.text_strong,
+		);
+		right -= 16.0;
 	}
 	let text_left = icon_rect.right() + 10.0;
 	let text_width = (right - text_left).max(1.0);
@@ -672,6 +843,8 @@ impl Switcher {
 						);
 						ui.add_space(6.0);
 					}
+					key_hint(ui, "@ # ! *", colors);
+					ui.label(egui::RichText::new("Filter").size(12.0).color(colors.muted));
 				}
 				ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
 					ui.add_enabled_ui(!blocked, |ui| {
@@ -939,5 +1112,52 @@ mod tests {
 			frame(&mut switcher, vec![key(egui::Key::Escape)]);
 			assert!(!switcher.is_open());
 		}
+	}
+
+	#[test]
+	fn prefix_filters_servers_and_relevance_ranking_prefer_exact_over_recency() {
+		let mut state = state();
+		let guild = state.guilds[0].id;
+		state.guilds[0].name = "Synthetic Labs".into();
+		state.channels[0].guild = Some(guild);
+		state.channels[0].kind = 0;
+		state.channels[0].name = "general".into();
+		state.channels[0].last_message = Some(Id(100));
+		state.channels[1].guild = Some(guild);
+		state.channels[1].kind = 0;
+		state.channels[1].name = "archive-general".into();
+		state.channels[1].last_message = Some(Id(999_999));
+		state.channels[2].guild = Some(guild);
+		state.channels[2].kind = 2;
+		state.channels[2].name = "General Voice".into();
+		state
+			.permissions
+			.replace(test_support::permission_snapshot(&state))
+			.unwrap();
+
+		// Exact match `#general` beats newer substring match `archive-general`.
+		let results = candidates(&state, "general");
+		assert_eq!(results[0].target, Target::Channel(state.channels[0].id));
+
+		// Prefix filters isolate kind: `#` text, `!` voice, `*` servers, `@` people.
+		let text_only = candidates(&state, "#general");
+		assert!(text_only.iter().all(|c| c.kind == Kind::Text));
+		assert_eq!(text_only[0].target, Target::Channel(state.channels[0].id));
+
+		let voice_only = candidates(&state, "!general");
+		assert_eq!(voice_only.len(), 1);
+		assert_eq!(voice_only[0].target, Target::Channel(state.channels[2].id));
+
+		let servers_only = candidates(&state, "*labs");
+		assert_eq!(servers_only.len(), 1);
+		assert_eq!(servers_only[0].target, Target::Guild(guild));
+
+		let people_only = candidates(&state, "@room 17");
+		assert!(
+			people_only
+				.iter()
+				.all(|c| matches!(c.kind, Kind::Direct | Kind::Group))
+		);
+		assert_eq!(people_only[0].target, Target::Channel(Id(17)));
 	}
 }
