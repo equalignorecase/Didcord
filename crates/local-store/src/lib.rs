@@ -137,6 +137,8 @@ pub struct AppPreferences {
 	pub input_percent: u16,
 	pub output_percent: u16,
 	pub soundboard_percent: u8,
+	/// Starred Soundboard sound IDs pinned to the top Favorites section; bounded to 64 IDs.
+	pub soundboard_favorites: Vec<u64>,
 	/// Which GPU renders the window; applied on the next start.
 	pub gpu_preference: model::GpuPreference,
 	/// Preferred graphics API; applied on restart, with Automatic as a driver fallback.
@@ -201,6 +203,7 @@ impl Default for AppPreferences {
 			input_percent: 100,
 			output_percent: 100,
 			soundboard_percent: 100,
+			soundboard_favorites: Vec::new(),
 			gpu_preference: Default::default(),
 			graphics_api: Default::default(),
 			steady_refresh_rate: false,
@@ -231,6 +234,8 @@ impl AppPreferences {
 			&& self.input_percent <= 200
 			&& self.output_percent <= 200
 			&& self.soundboard_percent <= 100
+			&& self.soundboard_favorites.len() <= 64
+			&& self.soundboard_favorites.iter().all(|id| *id != 0)
 			&& self
 				.voice_processing
 				.is_none_or(|value| value.custom.is_valid())
@@ -2612,6 +2617,17 @@ mod tests {
 		assert!(store.save_app_preferences(&value).is_err());
 		assert_eq!(store.app_preferences().unwrap().input_percent, 100);
 		value.input_percent = 100;
+		value.soundboard_favorites = vec![1001, 2002];
+		store.save_app_preferences(&value).unwrap();
+		assert_eq!(
+			store.app_preferences().unwrap().soundboard_favorites,
+			vec![1001, 2002]
+		);
+		value.soundboard_favorites = vec![0];
+		assert!(store.save_app_preferences(&value).is_err());
+		value.soundboard_favorites = (1..=65).collect();
+		assert!(store.save_app_preferences(&value).is_err());
+		value.soundboard_favorites = vec![1001, 2002];
 		value.voice_input = Some("x".repeat(1025));
 		assert!(store.save_app_preferences(&value).is_err());
 		assert_eq!(

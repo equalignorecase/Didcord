@@ -5124,6 +5124,32 @@ impl MessagingUi {
 		}) {
 			self.switcher.open(&ctx);
 		}
+		if !settings_open
+			&& !self.switcher.is_open()
+			&& !self.ime_active
+			&& self.keybind_capture.is_none()
+			&& state.active_voice_channel().is_some()
+			&& ctx.input(|input| {
+				input.focused
+					&& !input
+						.events
+						.iter()
+						.any(|event| matches!(event, egui::Event::Ime(_)))
+			}) {
+			let wants_keyboard = ctx.egui_wants_keyboard_input();
+			if ctx.input_mut(|input| {
+				self.keybinds
+					.chords(model::KeybindAction::ToggleSoundboard)
+					.any(|chord| {
+						(!wants_keyboard
+							|| chord.modifiers != 0
+							|| model::keybinds::is_mouse_button(&chord.key))
+							&& crate::keybinds::pressed(input, chord)
+					})
+			}) {
+				self.soundboard.toggle_from_shortcut();
+			}
+		}
 		self.switcher_frame = self.switcher.is_open();
 		let direct_origin = (state.selected, state.request);
 		if let Some(command) = state.select_opened_dm() {
