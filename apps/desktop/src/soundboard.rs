@@ -111,6 +111,13 @@ impl SoundboardPlayer {
 		}
 	}
 
+	/// Stops playback and disconnects the worker so its audio stream and in-memory
+	/// sound cache are dropped on logout or account switch.
+	pub fn shutdown(&mut self) {
+		self.stop_all();
+		self.send = None;
+	}
+
 	pub fn play(
 		&mut self,
 		sound_id: Id,
@@ -156,8 +163,19 @@ impl SoundboardPlayer {
 
 impl Drop for SoundboardPlayer {
 	fn drop(&mut self) {
-		self.stop_all();
+		self.shutdown();
 	}
+}
+
+fn soundboard_http_client() -> Option<wreq::Client> {
+	wreq::Client::builder()
+		.https_only(true)
+		.no_proxy()
+		.redirect(wreq::redirect::Policy::none())
+		.timeout(Duration::from_secs(10))
+		.connect_timeout(Duration::from_secs(5))
+		.build()
+		.ok()
 }
 
 fn worker_loop(
@@ -167,12 +185,7 @@ fn worker_loop(
 	mixer: Arc<Mutex<MixerState>>,
 	runtime: tokio::runtime::Handle,
 ) {
-	let client = wreq::Client::builder()
-		.redirect(wreq::redirect::Policy::none())
-		.timeout(Duration::from_secs(10))
-		.connect_timeout(Duration::from_secs(5))
-		.build()
-		.ok();
+	let client = soundboard_http_client();
 	let mut cache = ByteCache::new();
 	let mut active_stream: Option<(Option<String>, u32, cpal::Stream)> = None;
 	let mut last_active = Instant::now();
@@ -476,5 +489,39 @@ mod tests {
 		cache.insert(Id(9999), vec![0u8; MAX_SOUND_FILE_BYTES + 1]);
 		assert_eq!(cache.bytes, before);
 		assert!(cache.get(Id(9999)).is_none());
+	}
+
+	#[test]
+	fn shutdown_clears_voices_advances_generation_and_disconnects_worker() {
+		let mut player = SoundboardPlayer::default();
+		let (send, receive) = mpsc::sync_channel::<PlayJob>(4);
+		player.send = Some(send);
+		player.mixer.lock().unwrap().voices.push(ActiveVoice {
+			samples: vec![[0.5, 0.5]; 16],
+			position: 0,
+			gain: 1.0,
+		});
+		let before_gen = player.generation.load(Ordering::Acquire);
+
+		player.shutdown();
+
+		assert!(player.send.is_none());
+		assert!(player.mixer.lock().unwrap().voices.is_empty());
+		assert_eq!(
+			player.generation.load(Ordering::Acquire),
+			before_gen.wrapping_add(1)
+		);
+		// Dropping the sender disconnects the worker loop so its ByteCache is freed.
+		assert!(matches!(
+			receive.try_recv(),
+			Err(mpsc::TryRecvError::Disconnected)
+		));
+	}
+
+	#[tokio::test]
+	async fn http_client_rejects_plain_http() {
+		let client = soundboard_http_client().expect("client builds");
+		let result = client.get("http://127.0.0.1:1/sound").send().await;
+		assert!(result.is_err());
 	}
 }
