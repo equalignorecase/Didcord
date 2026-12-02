@@ -427,7 +427,8 @@ impl Calls {
 			| Command::StopWatching { .. }
 			| Command::Decline { .. }
 			| Command::Ring { .. }
-			| Command::RingRecipient { .. } => return Ok(None),
+			| Command::RingRecipient { .. }
+			| Command::RequestSoundboardSounds { .. } => return Ok(None),
 		};
 		Ok(Some(self.state_frame(channel, guild)))
 	}

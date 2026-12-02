@@ -749,6 +749,7 @@ impl MessagingUi {
 		let previous_spacing = ui.spacing().item_spacing.y;
 		ui.spacing_mut().item_spacing.y = 0.0;
 		let mut drop_rows = Vec::new();
+		let mut voice_drop_zones: Vec<(model::Id, egui::Rect)> = Vec::new();
 		let output = self
 			.scroll
 			.attach(
@@ -864,6 +865,14 @@ impl MessagingUi {
 								ui.add_space(28.0);
 								self.voice_participant(ui, state, entry);
 							});
+							if let Some((_, zone)) = voice_drop_zones
+								.iter_mut()
+								.find(|(id, _)| *id == entry.channel)
+							{
+								*zone = zone.union(response.response.rect);
+							} else {
+								voice_drop_zones.push((entry.channel, response.response.rect));
+							}
 							paint_shelf_rule(
 								ui,
 								response.response.rect,
@@ -926,7 +935,7 @@ impl MessagingUi {
 								&& state.can_manage_channel(channel.id);
 							let active = state.selected == Some(channel.id);
 							if channel.kind == 2 {
-								let response = ui
+								let (response, chat_clicked) = ui
 									.push_id(slot, |ui| {
 										self.voice_channel_button(
 											ui, state, channel, active, draggable,
@@ -938,33 +947,13 @@ impl MessagingUi {
 								{
 									response.dnd_set_drag_payload(ChannelDrag(channel.id));
 								}
-								if let Some(source) =
-									response.dnd_hover_payload::<crate::voice::VoiceDrag>()
-									&& state.can_moderate_voice(
-										source.0,
-										source.1,
-										source.2,
-										model::server_admin::VoiceChange::Move(Some(channel.id)),
-									) {
-									ui.painter().rect_stroke(
-										response.rect.shrink(1.0),
-										6,
-										(2.0, colors.positive),
-										egui::StrokeKind::Inside,
-									);
-									if response
-										.dnd_release_payload::<crate::voice::VoiceDrag>()
-										.is_some()
-									{
-										self.voice_moderation = Some((
-											source.0,
-											source.1,
-											source.2,
-											model::server_admin::VoiceChange::Move(Some(
-												channel.id,
-											)),
-										));
-									}
+								if let Some((_, zone)) = voice_drop_zones
+									.iter_mut()
+									.find(|(id, _)| *id == channel.id)
+								{
+									*zone = zone.union(response.rect);
+								} else {
+									voice_drop_zones.push((channel.id, response.rect));
 								}
 								if slot == Slot::Tree && !nested {
 									drop_rows.push(DropRow {
@@ -984,10 +973,10 @@ impl MessagingUi {
 									),
 								);
 								self.preload.conversation(&response, || Some(channel.id));
-								if response.clicked() {
+								if chat_clicked {
 									selected = Some(channel.id);
-								}
-								if response.double_clicked() {
+								} else if response.clicked() {
+									selected = Some(channel.id);
 									self.voice_join = Some(channel.id);
 								}
 								paint_shelf_rule(
@@ -1548,7 +1537,51 @@ impl MessagingUi {
 				));
 			}
 		}
-		if egui::DragAndDrop::payload::<ChannelDrag>(ui.ctx()).is_some()
+		if let Some(source) = egui::DragAndDrop::payload::<crate::voice::VoiceDrag>(ui.ctx())
+			&& let Some(pointer) = ui.ctx().pointer_hover_pos()
+		{
+			let hovered_zone = output
+				.inner_rect
+				.contains(pointer)
+				.then(|| {
+					voice_drop_zones
+						.iter()
+						.copied()
+						.find(|(_, rect)| rect.contains(pointer))
+				})
+				.flatten();
+			let released = ui.input(|input| input.pointer.any_released());
+			if let Some((target_channel, zone_rect)) = hovered_zone
+				&& target_channel != source.1
+			{
+				let change = model::server_admin::VoiceChange::Move(Some(target_channel));
+				if state.can_moderate_voice(source.0, source.1, source.2, change) {
+					ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+					let painter = ui.painter().with_clip_rect(output.inner_rect);
+					let target_rect = zone_rect.shrink(1.0);
+					painter.rect_filled(target_rect, 8, colors.positive.gamma_multiply(0.12));
+					painter.rect_stroke(
+						target_rect,
+						8,
+						(1.5, colors.positive),
+						egui::StrokeKind::Inside,
+					);
+					if released {
+						egui::DragAndDrop::take_payload::<crate::voice::VoiceDrag>(ui.ctx());
+						self.voice_moderation = Some((source.0, source.1, source.2, change));
+					}
+				} else {
+					ui.ctx().set_cursor_icon(egui::CursorIcon::NoDrop);
+				}
+			} else {
+				ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+			}
+			if !released {
+				self.voice_drag_preview(ui.ctx(), state, &source, pointer);
+			}
+		}
+		if (egui::DragAndDrop::payload::<ChannelDrag>(ui.ctx()).is_some()
+			|| egui::DragAndDrop::payload::<crate::voice::VoiceDrag>(ui.ctx()).is_some())
 			&& let Some(pointer) = ui.ctx().pointer_hover_pos()
 		{
 			let direction = if pointer.y < output.inner_rect.top() + 28.0 {
@@ -2947,35 +2980,37 @@ mod tests {
 			(picked, commands)
 		};
 
-		// A single click opens the channel without touching the call.
-		let (picked, commands) = click(&mut view, &mut state, "Quiet room", 1);
-		assert_eq!(picked, Some(Id(26)));
-		assert!(commands.is_empty() && view.voice_switch.is_none());
-
-		// From another call, a double-click still waits for the switch confirmation.
-		let (picked, commands) = click(&mut view, &mut state, "Quiet room", 2);
-		assert_eq!(picked, Some(Id(26)));
-		assert!(commands.is_empty() && view.voice_switch.is_some());
-		view.voice_switch = None;
-
 		// A full room refuses before any switch would leave the current call.
 		limit(&mut state, Some(2));
-		let (_, commands) = click(&mut view, &mut state, "Quiet room", 2);
+		let (_, commands) = click(&mut view, &mut state, "Quiet room", 1);
 		assert!(commands.is_empty() && view.voice_switch.is_none());
 		limit(&mut state, None);
 
-		// Double-clicking the current call's channel is a no-op.
-		let (_, commands) = click(&mut view, &mut state, "Room 3,5", 2);
+		// Clicking the current call's channel selects it without re-joining.
+		let (_, commands) = click(&mut view, &mut state, "Room 3,5", 1);
 		assert!(commands.is_empty() && view.voice_switch.is_none());
+
+		// From another call, a single click opens the channel and immediately starts switching.
+		let (picked, commands) = click(&mut view, &mut state, "Quiet room", 1);
+		assert_eq!(picked, Some(Id(26)));
+		assert!(matches!(
+			commands.as_slice(),
+			[client_core::Command::Voice(
+				client_core::voice::Command::Leave { .. }
+			)]
+		));
+		assert!(view.voice_switch.is_some());
+		view.voice_switch = None;
 
 		// Unavailable voice never joins.
 		view.voice_available = false;
 		state.voice.active = None;
-		let (_, commands) = click(&mut view, &mut state, "Quiet room", 2);
+		let (_, commands) = click(&mut view, &mut state, "Quiet room", 1);
 		assert!(commands.is_empty() && view.voice_switch.is_none());
 
+		// When not in a call, a single click joins immediately.
 		view.voice_available = true;
-		let (_, commands) = click(&mut view, &mut state, "Quiet room", 2);
+		let (_, commands) = click(&mut view, &mut state, "Quiet room", 1);
 		assert!(matches!(
 			commands.as_slice(),
 			[client_core::Command::Voice(

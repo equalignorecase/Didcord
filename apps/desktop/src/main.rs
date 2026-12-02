@@ -56,12 +56,14 @@ mod server_settings_demo;
 mod sign_in;
 #[cfg(feature = "demo")]
 mod slash_demo;
+mod soundboard;
 mod spotify;
 mod startup;
 mod sticker_upload;
 mod toggle_setting;
 mod tray_window;
 mod updater;
+mod upload_compress;
 mod uploads;
 mod video;
 mod voice;
@@ -687,7 +689,7 @@ fn demo_check_updates() {
 	messaging.updates.restart_requested = true;
 	assert!(!updater.sync(&ctx, &runtime, &mut messaging.updates, false));
 	let restored: local_store::AppPreferences = serde_json::from_str("{}").unwrap();
-	assert!(!restored.auto_update && restored.update_nightly);
+	assert!(!restored.auto_update && !restored.update_nightly);
 	let mut settings = app_settings::Settings::default();
 	messaging.updates.nightly = true;
 	settings.observe(&messaging);
@@ -1090,6 +1092,7 @@ struct Desktop {
 	window_transparent: bool,
 	reading: reading_settings::ReadingSettings,
 	app_settings: app_settings::Settings,
+	soundboard_player: soundboard::SoundboardPlayer,
 	font_picker: Option<std::sync::mpsc::Receiver<font_import::Selected>>,
 	font_families: Option<std::sync::mpsc::Receiver<Vec<String>>>,
 	updater: updater::Updater,
@@ -1465,6 +1468,7 @@ fn demo_fetch(command: &Command) -> bool {
 		),
 		Command::StickerPacks
 		| Command::Sticker(_)
+		| Command::SoundboardDefaultSounds
 		| Command::ApplicationCommands { .. }
 		| Command::MemberSearch(_)
 		| Command::Invite { .. }
@@ -1473,6 +1477,7 @@ fn demo_fetch(command: &Command) -> bool {
 		| Command::Archives { .. }
 		| Command::Pins { .. }
 		| Command::Search { .. }
+		| Command::LocalSearch { .. }
 		| Command::ThreadStarter { .. }
 		| Command::ThreadPreview { .. }
 		| Command::Gifs { .. }
@@ -2588,6 +2593,7 @@ impl Desktop {
 			window_transparent: transparency_available || custom_title_bar,
 			reading,
 			app_settings,
+			soundboard_player: soundboard::SoundboardPlayer::default(),
 			font_picker: None,
 			font_families: None,
 			updater: updater::Updater::new(demo),
@@ -4446,6 +4452,80 @@ impl Desktop {
 						})),
 					}
 				}
+				Command::LocalSearch {
+					channel,
+					query,
+					regex,
+					offset,
+					oldest,
+					request,
+					..
+				} => {
+					let mut hits = Vec::new();
+					let mut total = 0;
+					let query_lower = query.to_lowercase();
+					let mut valid = true;
+					for id in (1..=500).rev() {
+						let message = test_support::message(id, channel);
+						let matched = if regex {
+							match local_store::regex_match(&query, &message.content) {
+								Ok(true) => true,
+								Ok(false) => matches!(
+									local_store::regex_match(&query, &message.author.name),
+									Ok(true)
+								),
+								Err(_) => {
+									valid = false;
+									break;
+								}
+							}
+						} else {
+							message.content.to_lowercase().contains(&query_lower)
+								|| message.author.name.to_lowercase().contains(&query_lower)
+						};
+						if matched {
+							total += 1;
+							hits.push(model::SearchHit {
+								id: message.id,
+								channel,
+								author: message.author,
+								mentions: message.mentions,
+								excerpt: message.content.clone(),
+								attachments: message.attachments,
+								embeds: message.embeds,
+							});
+						}
+					}
+					if !valid {
+						Event::Search {
+							channel,
+							request,
+							result: Err(Failure::ProtocolAt(
+								"Invalid local search regular expression",
+							)),
+						}
+					} else {
+						hits.sort_unstable_by_key(|hit| std::cmp::Reverse(hit.id));
+						if oldest {
+							hits.reverse();
+						}
+						let hits = hits
+							.into_iter()
+							.skip(offset as usize)
+							.take(model::SEARCH_PAGE_SIZE)
+							.collect();
+						Event::Search {
+							channel,
+							request,
+							result: Ok(client_core::search::Outcome::Page(model::SearchPage {
+								hits,
+								total,
+								partial: false,
+								pin_cursor: None,
+							})),
+						}
+					}
+				}
 				Command::Gifs { query, request } => Event::Gifs {
 					request,
 					result: Ok(test_support::gif_page(query.as_deref())),
@@ -4579,6 +4659,13 @@ impl Desktop {
 					return;
 				}
 				Command::StickerPacks => Event::StickerPacks(Ok(self.state.stickers.packs.clone())),
+				Command::SoundboardDefaultSounds => {
+					Event::SoundboardDefaultSounds(Ok(self.state.soundboard.default_sounds.clone()))
+				}
+				Command::SendSoundboardSound { sound_id, .. } => Event::SoundboardSendResult {
+					sound_id,
+					result: Ok(()),
+				},
 				Command::Sticker(id) => Event::Sticker {
 					id,
 					result: self
@@ -4709,6 +4796,40 @@ impl Desktop {
 				event,
 			});
 			self.state.status = "Offline fixture · action affected synthetic RAM only";
+			return;
+		}
+		if let Command::LocalSearch {
+			channel,
+			guild,
+			query,
+			regex,
+			offset,
+			oldest,
+			request,
+		} = command
+		{
+			let sent = self.cache.as_ref().is_some_and(|cache| {
+				cache.queue(
+					self.state.generation,
+					self.state.user.as_ref().map_or(model::Id(0), |u| u.id),
+					cache::Operation::SearchMessages {
+						channel,
+						scope_channel: guild.is_none().then_some(channel),
+						query,
+						regex,
+						oldest,
+						offset: offset as usize,
+						request,
+					},
+				)
+			});
+			if !sent {
+				self.state.apply_search(
+					channel,
+					request,
+					Err(Failure::CapacityAt("Local search cache is unavailable")),
+				);
+			}
 			return;
 		}
 		if let Some(connection) = &self.connection {
@@ -5125,6 +5246,37 @@ impl Desktop {
 					if let Some(cache) = &self.cache {
 						hydrate_cache_result(&mut self.state, &cache.history, outcome);
 					}
+				}
+				cache::Outcome::Search {
+					channel,
+					request,
+					result,
+				} => {
+					let mapped = match result {
+						Ok(page) => Ok(client_core::search::Outcome::Page(model::SearchPage {
+							hits: page
+								.hits
+								.into_iter()
+								.map(|(hit_channel, message)| model::SearchHit {
+									id: message.id,
+									channel: hit_channel,
+									author: message.author,
+									mentions: message.mentions,
+									excerpt: message.content,
+									attachments: message.attachments,
+									embeds: message.embeds,
+								})
+								.collect(),
+							total: page.total,
+							partial: false,
+							pin_cursor: None,
+						})),
+						Err(local_store::StoreError::Incompatible) => {
+							Err(Failure::ProtocolAt("Invalid local search pattern or query"))
+						}
+						Err(_) => Err(Failure::CapacityAt("Local search cache is unavailable")),
+					};
+					self.state.apply_search(channel, request, mapped);
 				}
 				cache::Outcome::Saved => {
 					if !self.cache_error {
@@ -5918,6 +6070,15 @@ impl eframe::App for Desktop {
 			diagnostics::Level::Info,
 			"exiting",
 		);
+		if let Some(cache) = self.cache.take()
+			&& !cache.finish(std::time::Duration::from_millis(500))
+		{
+			diagnostics::record(
+				diagnostics::Category::App,
+				diagnostics::Level::Warn,
+				"Local storage did not finish before exit",
+			);
+		}
 		diagnostics::flush(std::time::Duration::from_millis(500));
 		// Later launches start a new client instead of waking this one while it shuts down.
 		self.instance.release();
@@ -6336,6 +6497,7 @@ impl eframe::App for Desktop {
 								self.uploads.select_pasted(
 									paste.generation,
 									paste.channel,
+									self.state.upload_limit(),
 									vec![source],
 									self.runtime.handle(),
 									&ctx,
@@ -6351,6 +6513,7 @@ impl eframe::App for Desktop {
 						if let Err(error) = self.uploads.select_pasted(
 							paste.generation,
 							paste.channel,
+							self.state.upload_limit(),
 							source,
 							self.runtime.handle(),
 							&ctx,
@@ -6429,6 +6592,7 @@ impl eframe::App for Desktop {
 				if let Err(error) = self.uploads.start_drop(
 					self.state.generation,
 					channel,
+					self.state.upload_limit(),
 					self.runtime.handle(),
 					&ctx,
 					dropped,
@@ -6670,6 +6834,51 @@ impl eframe::App for Desktop {
 				self.messaging.notification_sound_status = "Could not save device notification settings. Changes apply only until restart.";
 			}
 			let mut commands = self.messaging.show(ui, &mut self.state);
+			// Soundboard: sync volume, stop on deafen/logout, fetch catalogs on open, and play queued audio.
+			self.soundboard_player
+				.set_volume(self.messaging.soundboard.volume_percent);
+			let sb_deafened = self
+				.state
+				.voice
+				.active
+				.as_ref()
+				.is_some_and(|c| c.deafened || c.server_deafened);
+			if sb_deafened || (!self.state.demo && self.state.auth != AuthState::Authenticated) {
+				self.soundboard_player.stop_all();
+			}
+			if std::mem::take(&mut self.messaging.soundboard.open_requested) {
+				if let Some(cmd) = self.state.request_default_soundboard_sounds() {
+					commands.push(cmd);
+				}
+				if let Some(cmd) = self.state.request_all_soundboard_guilds() {
+					commands.push(cmd);
+				}
+			}
+			if let Some((sound_id, sound_volume)) =
+				self.messaging.soundboard.preview_requested.take()
+				&& !self.fixture_only
+				&& !self.state.demo
+			{
+				self.soundboard_player.play(
+					sound_id,
+					sound_volume,
+					self.messaging.voice_output.clone(),
+					self.runtime.handle(),
+				);
+			}
+			for playback in self.state.take_soundboard_playback() {
+				if !sb_deafened && !self.fixture_only && !self.state.demo {
+					self.soundboard_player.play(
+						playback.sound_id,
+						playback.volume,
+						self.messaging.voice_output.clone(),
+						self.runtime.handle(),
+					);
+				}
+			}
+			self.state
+				.prune_soundboard_effects(std::time::Instant::now());
+			self.messaging.soundboard.volume_changed = false;
 			self.extensions.cancel_stale_message_events(&self.state);
 			self.choose_interaction_files(&ctx);
 			if let Some(command) = self.captcha.sync(
@@ -6897,6 +7106,7 @@ impl eframe::App for Desktop {
 				&& let Err(error) = self.uploads.start_choose(
 					self.state.generation,
 					channel,
+					self.state.upload_limit(),
 					self.runtime.handle(),
 					&ctx,
 					self.window.clone(),

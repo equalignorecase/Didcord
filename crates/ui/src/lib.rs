@@ -132,6 +132,7 @@ mod thumbhash;
 #[cfg(feature = "demo")]
 pub use polls::debug_poll_check;
 mod moderation;
+pub mod soundboard;
 mod timeline;
 #[cfg(test)]
 mod title_bar_tests;
@@ -559,6 +560,7 @@ pub struct MessagingUi {
 	pub voice_muted: bool,
 	pub voice_deafened: bool,
 	pub voice_processing: model::voice_settings::VoiceProcessing,
+	pub soundboard: soundboard::SoundboardUi,
 	pub voice_preview_requested: bool,
 	pub voice_preview_level: Option<f32>,
 	pub voice_preview_status: &'static str,
@@ -2883,7 +2885,7 @@ impl MessagingUi {
 						// Search pill.
 						let (pill, response) =
 							ui.allocate_exact_size(egui::vec2(144.0, 28.0), egui::Sense::click());
-						let enabled = state.can_search();
+						let enabled = state.can_search() || state.can_search_local();
 						response.widget_info(|| {
 							egui::WidgetInfo::labeled(
 								egui::Role::Button,
@@ -5336,7 +5338,7 @@ impl MessagingUi {
 		if !settings_open
 			&& !self.switcher_frame
 			&& !self.ime_active
-			&& state.can_search()
+			&& (state.can_search() || state.can_search_local())
 			&& ctx.memory(|memory| memory.top_modal_layer().is_none())
 			&& !egui::Popup::is_any_open(&ctx)
 			&& ctx.input(|input| {
@@ -6397,6 +6399,7 @@ impl MessagingUi {
 			self.show_steady_refresh_prompt(&ctx);
 		}
 		self.scroll.clear_if_unbound(&ctx);
+		self.show_soundboard_popover(&ctx, state, &mut commands);
 		self.scroll.paint(&ctx);
 		// Clear the title bar and channel header so a notice never sits on the chrome.
 		self.toasts

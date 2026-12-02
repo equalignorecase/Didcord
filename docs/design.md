@@ -39,10 +39,11 @@ palette surfaces in both message and forum composers, independently of chat tran
 
 ## Brand mark and server rail
 
-The application mark is the Didcord chat-wave (`assets/brand/`), not a third-party logo. Its
-silhouette is rasterized into the shared icon atlas as `didcord-mark` and painted wherever the
-client identifies itself: the loading screen, the sign-in card and its button, the login header
-and the Direct Messages tile at the top of the server rail.
+The application mark is the Didcord mascot (`assets/brand/`), not a third-party logo. Its flat
+vector is rasterized into the shared icon atlas as `didcord-mark` for the login header,
+Updates card and Direct Messages tile at the top of the server rail. The sign-in card and
+its button use the bundled full-colour platform artwork. The macOS and Linux trays use the
+flat mascot without its plate, retaining transparent eyes and mouth when the OS recolors it.
 
 Server tiles keep one constant rounded-square silhouette instead of morphing between a circle and
 a squircle. Selection and unread state are shown by `notifications::rail_indicator`: a 3px accent
@@ -174,11 +175,17 @@ native shortcut adapter; unsupported global bindings continue to work while Didc
 
 Voice follows Discord's call screens: a black stage with 80px participant avatars (DM calls,
 above the conversation) or 16:9 tiles with name badges (guild channels), a bottom control bar
-of dark pills (mute with settings chevron, camera, screen share, activities, soundboard, more)
+of dark pills (mute with settings chevron, camera, screen share, soundboard, more)
 and a red hang-up button, a green "In a call" badge in the header, mute/deafen toggles in the
-account card, and a "Voice Connected" panel above it while connected. While this device's
-screen share is capturing, a live section above "Voice Connected" shows the source, chosen
-height/frame rate and a stop control. Activities and soundboard are shown disabled.
+account card, and a "Voice Connected" panel above it while connected. Single-clicking a server
+voice channel in the sidebar joins or switches immediately; hovering or selecting the row reveals
+a chat-peek icon to open the voice channel's text chat without joining or leaving a call. While
+this device's screen share is capturing, a live section above "Voice Connected" shows the source,
+chosen height/frame rate and a stop control. Soundboard opens a floating popover from either the
+Voice Connected card or the Voice Stage control bar (search, grouped current-server / other-server
+/ Discord default sections, custom server emoji artwork, local preview, and persisted volume) and
+shows temporary speaker effect badges on both Voice Stage tiles and the sidebar voice roster.
+Activities remain unsupported.
 
 Settings > Chat also offers an original native adaptation of Equicord's `noBlockedMessages`
 behavior (upstream reference `0d4da19faff378b7f62fd7fd31e78499a5e03e5b`, GPL-3.0-or-later), not

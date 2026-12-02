@@ -412,7 +412,7 @@ impl MessagingUi {
 		channel: &model::Channel,
 		selected: bool,
 		draggable: bool,
-	) -> egui::Response {
+	) -> (egui::Response, bool) {
 		let colors = design::palette(ui);
 		let call = state
 			.voice
@@ -440,7 +440,46 @@ impl MessagingUi {
 			})
 			.inner;
 		let row = rect.shrink2(egui::vec2(0.0, 1.0));
-		let hovered = viewable && (response.hovered() || response.has_focus());
+		let dragging_voice = egui::DragAndDrop::has_payload_of_type::<VoiceDrag>(ui.ctx());
+		let pointer_in_row = viewable
+			&& !dragging_voice
+			&& (response.hovered() || response.has_focus() || ui.rect_contains_pointer(row));
+		let show_chat = viewable && !dragging_voice && (pointer_in_row || selected);
+		let marks = channel_marks::trailing(access);
+		let occupancy = channel.user_limit.map(|limit| {
+			let people = state
+				.voice
+				.roster
+				.iter()
+				.filter(|r| r.channel == channel.id)
+				.count();
+			(people, limit)
+		});
+		let limit_width = if occupancy.is_some() { 56.0 } else { 0.0 };
+		let elapsed_width = if elapsed.is_some() { 64.0 } else { 0.0 };
+		let badge_width = if crate::notifications::row_activity(state, channel, viewable).1 > 0 {
+			34.0
+		} else {
+			0.0
+		};
+		let chat_width = if show_chat { 26.0 } else { 0.0 };
+		let chat_rect = egui::Rect::from_center_size(
+			row.right_center()
+				- egui::vec2(
+					15.0 + marks + limit_width + elapsed_width + badge_width,
+					0.0,
+				),
+			egui::Vec2::splat(22.0),
+		);
+		let chat_response = show_chat.then(|| {
+			ui.interact(
+				chat_rect,
+				ui.scope_id().with(("voice-chat-peek", channel.id)),
+				egui::Sense::click(),
+			)
+		});
+		let chat_hovered = chat_response.as_ref().is_some_and(egui::Response::hovered);
+		let hovered = pointer_in_row || chat_hovered;
 		if selected {
 			ui.painter().rect_filled(row, 8, colors.selected);
 		} else if hovered {
@@ -484,21 +523,9 @@ impl MessagingUi {
 			text_color,
 		);
 		channel_marks::paint(ui.painter(), access, row, glyph, text_color);
-		let marks = channel_marks::trailing(access);
-		let occupancy = channel.user_limit.map(|limit| {
-			let people = state
-				.voice
-				.roster
-				.iter()
-				.filter(|r| r.channel == channel.id)
-				.count();
-			(people, limit)
-		});
-		let limit_width = if occupancy.is_some() { 56.0 } else { 0.0 };
-		let elapsed_width = if elapsed.is_some() { 64.0 } else { 0.0 };
-		let badge_width = if count > 0 { 34.0 } else { 0.0 };
 		let name_width =
-			(row.width() - 40.0 - limit_width - elapsed_width - badge_width - marks).max(10.0);
+			(row.width() - 40.0 - limit_width - elapsed_width - badge_width - chat_width - marks)
+				.max(10.0);
 		let mut name_job = egui::text::LayoutJob::simple_singleline(
 			channel.name.clone(),
 			egui::FontId::new(15.0, design::medium_family(ui.ctx())),
@@ -578,17 +605,97 @@ impl MessagingUi {
 				),
 			)
 		});
-		response.on_hover_text_with(|| {
-			format!(
-				"{} · View voice channel{}{}{}",
-				channel.name,
-				occupancy.map_or(String::new(), |(people, limit)| format!(
-					" · {people} of {limit} people"
-				)),
-				channel_marks::label(access),
-				if connected { " · Connected" } else { "" }
-			)
-		})
+		let chat_clicked = if let Some(chat_resp) = chat_response {
+			if chat_resp.hovered() {
+				ui.painter().rect_filled(
+					chat_rect,
+					6,
+					crate::design::row_highlight(ui, colors.hover, 1.4),
+				);
+			}
+			crate::icons::paint(
+				ui.painter(),
+				crate::icons::Icon::Forum,
+				chat_rect.shrink(4.0),
+				if chat_resp.hovered() {
+					colors.text_strong
+				} else {
+					colors.muted
+				},
+			);
+			chat_resp
+				.on_hover_cursor(egui::CursorIcon::PointingHand)
+				.on_hover_text("Open chat without joining voice")
+				.clicked()
+		} else {
+			false
+		};
+		let response = if dragging_voice || chat_hovered {
+			response
+		} else {
+			response.on_hover_text_with(|| {
+				format!(
+					"{} · Join voice channel{}{}{}",
+					channel.name,
+					occupancy.map_or(String::new(), |(people, limit)| format!(
+						" · {people} of {limit} people"
+					)),
+					channel_marks::label(access),
+					if connected { " · Connected" } else { "" }
+				)
+			})
+		};
+		(response, chat_clicked)
+	}
+
+	pub(super) fn voice_drag_preview(
+		&mut self,
+		ctx: &egui::Context,
+		state: &State,
+		drag: &VoiceDrag,
+		pointer: egui::Pos2,
+	) {
+		let Some(entry) = state.voice.roster.iter().find(|entry| {
+			entry.guild == drag.0 && entry.channel == drag.1 && entry.participant.user == drag.2
+		}) else {
+			return;
+		};
+		let (user, name) = resolve_member(state, entry);
+		egui::Area::new(egui::Id::unique("voice-drag-preview"))
+			.order(egui::Order::Tooltip)
+			.fixed_pos(pointer + egui::vec2(14.0, -16.0))
+			.interactable(false)
+			.show(ctx, |ui| {
+				let colors = design::palette(ui);
+				egui::Frame::popup(ui.style())
+					.fill(colors.raised)
+					.stroke(egui::Stroke::new(1.0, colors.border))
+					.corner_radius(8)
+					.inner_margin(egui::Margin::symmetric(10, 6))
+					.show(ui, |ui| {
+						ui.horizontal(|ui| {
+							ui.spacing_mut().item_spacing.x = 8.0;
+							match user {
+								Some(user) => {
+									self.avatars.show_quiet(ui, user, 24.0, state.demo);
+								}
+								None => {
+									let (r, _) = ui.allocate_exact_size(
+										egui::Vec2::splat(24.0),
+										egui::Sense::hover(),
+									);
+									design::paint_avatar(ui, name, 24.0, r);
+								}
+							}
+							ui.add(
+								egui::Label::new(
+									RichText::new(name).strong().color(colors.text_strong),
+								)
+								.selectable(false),
+							);
+						});
+					});
+			});
 	}
 
 	pub(super) fn voice_participant(
@@ -626,8 +733,18 @@ impl MessagingUi {
 						entry.participant.user,
 					));
 				}
+				let dragged = egui::DragAndDrop::payload::<VoiceDrag>(ui.ctx());
+				let dragging_any = dragged.is_some();
+				let dragging_self = dragged.as_deref().is_some_and(|drag| {
+					drag.0 == entry.guild
+						&& drag.1 == entry.channel
+						&& drag.2 == entry.participant.user
+				});
+				if dragging_self {
+					ui.multiply_opacity(0.4);
+				}
 				row.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
-				let hovered = row.contains_pointer() || row.has_focus();
+				let hovered = !dragging_any && (row.contains_pointer() || row.has_focus());
 				if hovered {
 					ui.painter().rect_filled(
 						rect.shrink2(egui::vec2(0.0, 1.0)),
@@ -665,8 +782,46 @@ impl MessagingUi {
 				let locally_muted = self.voice_user_locally_muted(entry.participant.user);
 				let shown = shown_participant(state, entry);
 				inner.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-					// Deafening implies muted; Discord shows only the headphones then.
-					if shown.deafened || shown.server_deafened {
+					if let Some(effect) = state.active_soundboard_effect(
+						entry.channel,
+						entry.participant.user,
+						std::time::Instant::now(),
+					) {
+						let custom = effect.emoji_id.and_then(|id| {
+							self.avatars
+								.custom_emoji(ui.ctx(), id, false, 14.0, state.demo)
+						});
+						let (pill_rect, pill_resp) =
+							ui.allocate_exact_size(egui::vec2(22.0, 18.0), egui::Sense::hover());
+						ui.painter()
+							.rect_filled(pill_rect, 6, colors.accent.gamma_multiply(0.88));
+						if let Some(image) = custom {
+							image.paint_at(
+								ui,
+								egui::Rect::from_center_size(
+									pill_rect.center(),
+									egui::Vec2::splat(14.0),
+								),
+							);
+						} else {
+							let emoji = effect.emoji_name.as_deref().unwrap_or("🔊");
+							ui.painter().text(
+								pill_rect.center(),
+								egui::Align2::CENTER_CENTER,
+								emoji,
+								egui::FontId::new(11.0, design::medium_family(ui.ctx())),
+								egui::Color32::WHITE,
+							);
+						}
+						if let Some(sound_name) = &effect.sound_name {
+							pill_resp.on_hover_text(format!("Playing {sound_name}"));
+						}
+						ui.ctx()
+							.request_repaint_after(std::time::Duration::from_millis(250));
+					}
+					let deafened = shown.deafened || shown.server_deafened;
+					let muted = shown.muted || shown.server_muted || deafened;
+					if deafened {
 						status_icon(
 							ui,
 							crate::icons::Icon::HeadphonesSlash,
@@ -677,7 +832,8 @@ impl MessagingUi {
 								"voice-voice-participant-deafened"
 							},
 						);
-					} else if shown.muted || shown.server_muted {
+					}
+					if muted {
 						status_icon(
 							ui,
 							crate::icons::Icon::MicrophoneSlash,
@@ -697,6 +853,14 @@ impl MessagingUi {
 							"voice-voice-participant-muted-for-you-on-this-device",
 						);
 					}
+					if shown.video {
+						status_icon(
+							ui,
+							crate::icons::Icon::Video,
+							colors.muted,
+							"voice-voice-participant-camera-on",
+						);
+					}
 					if entry.participant.streaming {
 						live_badge(ui);
 					}
@@ -704,18 +868,20 @@ impl MessagingUi {
 						egui::vec2(ui.available_width(), 28.0),
 						egui::Layout::left_to_right(egui::Align::Center),
 						|ui| {
-							ui.add(
+							let label = ui.add(
 								egui::Label::new(RichText::new(name).color(name_color))
 									.truncate()
 									.show_tooltip_when_elided(false)
 									.selectable(false),
-							)
-							.on_hover_text(name);
+							);
+							if !dragging_any {
+								label.on_hover_text(name);
+							}
 						},
 					);
 				});
 				self.voice_participant_menu(&row, state, entry);
-				if entry.participant.streaming {
+				if entry.participant.streaming && !dragging_any {
 					self.stream_preview_popup(ui, &row, state, entry);
 				}
 				if let Some(user) = user {
@@ -1954,6 +2120,89 @@ impl MessagingUi {
 				egui::Color32::WHITE,
 			);
 		}
+		if let Some(effect) = state.active_soundboard_effect(
+			entry.channel,
+			entry.participant.user,
+			std::time::Instant::now(),
+		) {
+			let icon_size = if compact { 12.0 } else { 15.0 };
+			let custom = effect.emoji_id.and_then(|id| {
+				self.avatars
+					.custom_emoji(ui.ctx(), id, false, icon_size, state.demo)
+			});
+			let badge_text = if custom.is_some() {
+				if compact {
+					String::new()
+				} else {
+					effect.sound_name.clone().unwrap_or_default()
+				}
+			} else {
+				let emoji = effect.emoji_name.as_deref().unwrap_or("🔊");
+				match &effect.sound_name {
+					Some(sound_name) if !compact => format!("{emoji} {sound_name}"),
+					_ => emoji.to_owned(),
+				}
+			};
+			let font = egui::FontId::new(
+				if compact { 10.0 } else { 11.5 },
+				design::medium_family(ui.ctx()),
+			);
+			let galley = (!badge_text.is_empty()).then(|| {
+				let mut job = egui::text::LayoutJob::simple_singleline(
+					badge_text,
+					font,
+					egui::Color32::WHITE,
+				);
+				job.wrap = egui::text::TextWrapping::truncate_at_width((size.x * 0.55).max(32.0));
+				ui.painter().layout_job(job)
+			});
+			let pad_x = if compact { 5.0 } else { 8.0 };
+			let pad_y = if compact { 2.0 } else { 3.0 };
+			let icon_gap = if custom.is_some() && galley.is_some() {
+				4.0
+			} else {
+				0.0
+			};
+			let icon_w = if custom.is_some() { icon_size } else { 0.0 };
+			let text_w = galley.as_ref().map_or(0.0, |g| g.size().x);
+			let text_h = galley.as_ref().map_or(0.0, |g| g.size().y);
+			let badge_size = egui::vec2(
+				icon_w + icon_gap + text_w + pad_x * 2.0,
+				text_h.max(icon_size) + pad_y * 2.0,
+			);
+			let margin = if compact { 5.0 } else { 8.0 };
+			let badge_rect = egui::Rect::from_min_size(
+				egui::pos2(rect.right() - margin - badge_size.x, rect.top() + margin),
+				badge_size,
+			);
+			ui.painter().rect_filled(
+				badge_rect,
+				egui::CornerRadius::same(10),
+				colors.accent.gamma_multiply(0.92),
+			);
+			if let Some(image) = custom {
+				let icon_rect = egui::Rect::from_center_size(
+					egui::pos2(
+						badge_rect.left() + pad_x + icon_size * 0.5,
+						badge_rect.center().y,
+					),
+					egui::Vec2::splat(icon_size),
+				);
+				image.paint_at(ui, icon_rect);
+			}
+			if let Some(galley) = galley {
+				ui.painter().galley(
+					egui::pos2(
+						badge_rect.left() + pad_x + icon_w + icon_gap,
+						badge_rect.center().y - galley.size().y * 0.5,
+					),
+					galley,
+					egui::Color32::WHITE,
+				);
+			}
+			ui.ctx()
+				.request_repaint_after(std::time::Duration::from_millis(250));
+		}
 		if compact {
 			return;
 		}
@@ -2180,8 +2429,8 @@ impl MessagingUi {
 
 	pub(super) fn apply_voice_join(&mut self, state: &mut State, commands: &mut Vec<Command>) {
 		if let Some(channel) = self.voice_join.take() {
-			self.request_call(state, channel, false, commands);
-			// A double-clicked row has no disabled button to explain why nothing joined.
+			let _ = self.request_call_inner(state, channel, false, None, true, commands);
+			// A clicked voice row has no disabled button to explain why nothing joined.
 			if let Some(full) = state.call_full(channel) {
 				self.toasts.push(crate::design::Level::Error, full);
 			}
@@ -2218,12 +2467,24 @@ impl MessagingUi {
 		audio: Option<(bool, bool)>,
 		commands: &mut Vec<Command>,
 	) -> Result<(), String> {
+		self.request_call_inner(state, channel, ring, audio, false, commands)
+	}
+
+	fn request_call_inner(
+		&mut self,
+		state: &mut State,
+		channel: Id,
+		ring: bool,
+		audio: Option<(bool, bool)>,
+		immediate_switch: bool,
+		commands: &mut Vec<Command>,
+	) -> Result<(), String> {
 		if let Some(reason) = self.call_unavailable(state, channel) {
 			return Err(reason.into());
 		}
 		if let Some(call) = &state.voice.active {
-			// A failed call has nothing left to keep, so it is ended without asking.
-			let failed = call.phase == Phase::Failed;
+			// A failed call or sidebar voice-row click switches immediately without asking.
+			let auto_confirm = immediate_switch || call.phase == Phase::Failed;
 			self.voice_switch = Some(CallSwitch {
 				from: (call.channel, call.request),
 				channel,
@@ -2233,7 +2494,7 @@ impl MessagingUi {
 				audio,
 				open: None,
 			});
-			if failed && let Some(command) = state.leave_call() {
+			if auto_confirm && let Some(command) = state.leave_call() {
 				self.voice_switch
 					.as_mut()
 					.expect("pending switch")
@@ -3424,8 +3685,8 @@ impl MessagingUi {
 		};
 		let bar = ui.max_rect();
 		// A narrow stage sheds secondary controls (view toggles, device chevrons, then
-		// share/more) before anything overlaps; mute, camera and hang-up always stay.
-		let actions = 2.0 * 48.0;
+		// share/soundboard/more) before anything overlaps; mute, camera and hang-up always stay.
+		let actions = 3.0 * 48.0;
 		let essential = 2.0 * 48.0 + BAR_GAP + HANG_UP;
 		let side = [watched.is_some(), focused, screen_focused]
 			.iter()
@@ -3548,6 +3809,22 @@ impl MessagingUi {
 		if actions_shown {
 			pill(&mut row, actions, |ui| {
 				self.screen_share_control(ui, state);
+				let sb_btn = control(
+					ui,
+					crate::icons::Icon::Soundboard,
+					48.0,
+					controls,
+					if self.soundboard.open {
+						colors.accent
+					} else {
+						STAGE_TEXT
+					},
+					"Open Soundboard",
+					"Open Soundboard",
+				);
+				if sb_btn.clicked() {
+					self.soundboard.toggle(sb_btn.rect);
+				}
 				let more = control(
 					ui,
 					crate::icons::Icon::More,
@@ -4135,6 +4412,8 @@ impl MessagingUi {
 		let connected = matches!(phase, Phase::Connected | Phase::Waiting);
 		let error = call.error;
 		let reconnecting = call.reconnecting;
+		let local_muted = call.muted || call.deafened;
+		let server_muted = call.server_muted || call.server_deafened;
 		let reconnecting_title =
 			reconnecting.map(|_| crate::i18n::translate("voice-voice-card-section-reconnecting"));
 		let channel = state
@@ -4177,13 +4456,28 @@ impl MessagingUi {
 			.show(ui, |ui| {
 				ui.set_width(ui.available_width());
 				ui.spacing_mut().item_spacing.y = 8.0;
-				if self.voice_microphone_unavailable {
+				let microphone_status = if !connected {
+					None
+				} else if server_muted || !state.can_speak(channel_id) {
+					Some("voice-call-microphone-channel-permission")
+				} else if local_muted || self.voice_ptm_active {
+					Some("voice-call-microphone-muted")
+				} else if self.voice_microphone_unavailable {
+					Some("voice-voice-card-section-microphone-unavailable-a-still-connected-choose-another-input-in-audio")
+				} else if self.voice_push_to_talk && !self.voice_ptt_active {
+					Some("voice-call-microphone-push-to-talk")
+				} else if !self.voice_push_to_talk
+					&& state.permission(channel_id, model::permissions::USE_VAD) != Some(true)
+				{
+					Some("voice-call-microphone-requires-push-to-talk")
+				} else {
+					None
+				};
+				if let Some(status) = microphone_status {
 					ui.label(
-						RichText::new(crate::i18n::translate(
-							"voice-voice-card-section-microphone-unavailable-a-still-connected-choose-another-input-in-audio",
-						))
-						.size(12.0)
-						.color(colors.warning),
+						RichText::new(crate::i18n::translate(status))
+							.size(12.0)
+							.color(colors.warning),
 					);
 				}
 				ui.horizontal(|ui| {
@@ -4291,7 +4585,7 @@ impl MessagingUi {
 				let mut share_clicked = false;
 				ui.horizontal(|ui| {
 					ui.spacing_mut().item_spacing.x = 8.0;
-					let width = ((ui.available_width() - 3.0 * 8.0 - 24.0) / 3.0).max(24.0);
+					let width = ((ui.available_width() - 4.0 * 8.0 - 24.0) / 4.0).max(24.0);
 					camera_clicked = card_action(
 						ui,
 						width,
@@ -4381,6 +4675,18 @@ impl MessagingUi {
 						} else {
 							NoiseSuppression::default()
 						};
+					}
+					let sb_card_btn = card_action(
+						ui,
+						width,
+						crate::icons::Icon::Speaker,
+						controls,
+						self.soundboard.open,
+						"Open Soundboard",
+						"Open Soundboard to play sounds in this voice channel",
+					);
+					if sb_card_btn.clicked() {
+						self.soundboard.toggle(sb_card_btn.rect);
 					}
 				});
 				if camera_clicked && let Some(command) = state.set_call_camera(!camera) {
@@ -4971,7 +5277,7 @@ fn stage_participants(state: &State, channel: Id) -> Vec<RosterEntry> {
 }
 
 /// The local participant follows this device's toggles at once instead of waiting for the
-/// gateway echo, so a deafen shows the deafened glyph immediately (and in the offline preview).
+/// gateway echo, including for mute, deafen and camera status.
 fn shown_participant(state: &State, entry: &RosterEntry) -> Participant {
 	let mut participant = entry.participant;
 	if let Some(call) = state
@@ -4986,6 +5292,7 @@ fn shown_participant(state: &State, entry: &RosterEntry) -> Participant {
 	{
 		participant.deafened = call.deafened;
 		participant.muted = call.self_muted();
+		participant.video = call.camera;
 		participant.server_muted |= call.server_muted;
 		participant.server_deafened |= call.server_deafened;
 	}
@@ -5231,6 +5538,27 @@ fn user_limit_pill(ui: &egui::Ui, right: egui::Pos2, people: usize, limit: u16) 
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn roster_camera_follows_local_toggle_before_the_gateway_echo() {
+		let mut state = test_support::call_demo_state();
+		let call = state.voice.active.as_mut().unwrap();
+		call.camera = true;
+		let mut entry = RosterEntry {
+			guild: Id(10),
+			channel: call.channel,
+			participant: call.participants[0],
+			member: None,
+		};
+		assert!(shown_participant(&state, &entry).video);
+
+		state.voice.active.as_mut().unwrap().camera = false;
+		entry.participant.video = true;
+		assert!(!shown_participant(&state, &entry).video);
+
+		entry.participant.user = Id(2);
+		assert!(shown_participant(&state, &entry).video);
+	}
 
 	#[test]
 	fn profile_join_opens_its_channel_only_once_a_switch_starts_the_join() {
@@ -5643,6 +5971,15 @@ mod tests {
 					.find(|e| e.participant.user == Id(2))
 					.unwrap()
 					.clone();
+				let mut peer = entry.clone();
+				peer.channel = Id(26);
+				peer.participant.user = Id(3);
+				if let Some(member) = peer.member.as_mut() {
+					member.user.id = Id(3);
+					member.user.name = "Target Peer".into();
+					member.nick = None;
+				}
+				state.voice.roster.push(peer);
 				let ctx = egui::Context::default();
 				crate::design::apply(&ctx);
 				let mut view = MessagingUi {
@@ -5667,6 +6004,7 @@ mod tests {
 							}
 						},
 					);
+					let cursor = output.platform_output.cursor_icon;
 					let text: Vec<_> = output
 						.shapes
 						.iter()
@@ -5679,7 +6017,7 @@ mod tests {
 						})
 						.collect();
 					output.drop_without_applying_deltas();
-					text
+					(text, cursor)
 				};
 				let click = |pos, button, pressed| {
 					vec![
@@ -5692,17 +6030,18 @@ mod tests {
 						},
 					]
 				};
-				let text = frame(&mut view, &mut state, vec![]);
+				let (text, _) = frame(&mut view, &mut state, vec![]);
 				if dragging {
 					let source = text
 						.iter()
 						.find(|(text, _)| text.starts_with("Robin"))
 						.expect("participant row")
 						.1;
+					// Drop onto a participant inside the destination voice channel, not only its header.
 					let target = text
 						.iter()
-						.find(|(text, _)| text == "Quiet room")
-						.expect("destination channel")
+						.find(|(text, _)| text == "Target Peer")
+						.expect("destination channel participant")
 						.1;
 					frame(
 						&mut view,
@@ -5718,10 +6057,26 @@ mod tests {
 						egui::DragAndDrop::has_payload_of_type::<super::VoiceDrag>(&ctx),
 						"participant begins voice drag"
 					);
-					frame(
+					let (hover_text, hover_cursor) = frame(
 						&mut view,
 						&mut state,
 						vec![egui::Event::PointerMoved(target)],
+					);
+					assert!(
+						hover_text
+							.iter()
+							.filter(|(text, _)| text.starts_with("Robin"))
+							.count() >= 2,
+						"floating drag preview renders dragged participant beside source row"
+					);
+					assert_eq!(
+						hover_cursor,
+						if denied {
+							egui::CursorIcon::NoDrop
+						} else {
+							egui::CursorIcon::Grabbing
+						},
+						"cursor reflects whether destination channel allows move (denied={denied})"
 					);
 					frame(
 						&mut view,
@@ -5740,7 +6095,7 @@ mod tests {
 							),
 						);
 					}
-					let text = frame(&mut view, &mut state, vec![]);
+					let (text, _) = frame(&mut view, &mut state, vec![]);
 					let submenu = text
 						.iter()
 						.find(|(text, _)| text == "Move to")
@@ -5753,7 +6108,7 @@ mod tests {
 							click(submenu, egui::PointerButton::Primary, pressed),
 						);
 					}
-					let text = frame(&mut view, &mut state, vec![]);
+					let (text, _) = frame(&mut view, &mut state, vec![]);
 					let destination = text.iter().find(|(text, _)| text == "Quiet room");
 					if denied {
 						assert!(destination.is_none(), "denied destination is excluded");

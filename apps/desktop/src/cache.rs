@@ -102,6 +102,15 @@ pub enum Operation {
 		channel: Id,
 		ids: Vec<Id>,
 	},
+	SearchMessages {
+		channel: Id,
+		scope_channel: Option<Id>,
+		query: String,
+		regex: bool,
+		oldest: bool,
+		offset: usize,
+		request: u64,
+	},
 	ClearHistory,
 	Forget,
 }
@@ -137,6 +146,11 @@ pub enum Outcome {
 		/// The cached window reaches the channel's first message.
 		start: bool,
 		epoch: u64,
+	},
+	Search {
+		channel: Id,
+		request: u64,
+		result: std::result::Result<local_store::LocalSearchPage, StoreError>,
 	},
 	Saved,
 	HistoryCleared,
@@ -235,6 +249,22 @@ impl Cache {
 			true
 		}
 	}
+	/// Close submissions and drain results so the worker can finish accepted writes.
+	pub fn finish(self, timeout: std::time::Duration) -> bool {
+		let deadline = std::time::Instant::now() + timeout;
+		drop(self.send);
+		loop {
+			match self
+				.receive
+				.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+			{
+				Ok(_) => {}
+				Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return true,
+				Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return false,
+			}
+		}
+	}
+
 	pub fn queue(&self, generation: u64, account: Id, operation: Operation) -> bool {
 		if matches!(&operation, Operation::SaveChannelPreferences(value) if !value.is_valid()) {
 			return false;
@@ -355,6 +385,12 @@ impl Cache {
 						font.bytes().len() + font.name.capacity()
 					}
 					Outcome::Channel { messages, .. } => message_bytes(messages),
+					Outcome::Search {
+						result: Ok(page), ..
+					} => {
+						page.hits.iter().map(|(_, m)| m.bytes()).sum::<usize>()
+							+ page.hits.capacity() * size_of::<(Id, Message)>()
+					}
 					Outcome::Drafts(drafts) => drafts.values().map(String::capacity).sum(),
 					Outcome::GifFavorites(favorites) => {
 						favorites.iter().map(model::Gif::bytes).sum::<usize>()
@@ -520,6 +556,39 @@ fn execute(
 				Err(error) => Err(*error),
 			});
 		}
+		Operation::SearchMessages {
+			channel,
+			scope_channel,
+			query,
+			regex,
+			oldest,
+			offset,
+			request,
+		} => {
+			let mode = if *regex {
+				local_store::LocalSearchMode::Regex
+			} else {
+				local_store::LocalSearchMode::FullText
+			};
+			return Outcome::Search {
+				channel: *channel,
+				request: *request,
+				result: match store {
+					Ok(store) => store.search_messages(
+						account,
+						local_store::LocalSearchRequest {
+							channel: *scope_channel,
+							query,
+							mode,
+							oldest: *oldest,
+							offset: *offset,
+							limit: model::SEARCH_PAGE_SIZE,
+						},
+					),
+					Err(error) => Err(*error),
+				},
+			};
+		}
 		_ => {}
 	}
 	if matches!(
@@ -578,7 +647,8 @@ fn execute(
 		| Operation::LoadMinimizeToTray
 		| Operation::SaveMinimizeToTray(_)
 		| Operation::LoadAccountPresences
-		| Operation::SaveAccountPresence(_) => unreachable!(),
+		| Operation::SaveAccountPresence(_)
+		| Operation::SearchMessages { .. } => unreachable!(),
 	};
 	let result = match store {
 		Ok(store) => match operation {
@@ -597,7 +667,8 @@ fn execute(
 			| Operation::LoadMinimizeToTray
 			| Operation::SaveMinimizeToTray(_)
 			| Operation::LoadAccountPresences
-			| Operation::SaveAccountPresence(_) => {
+			| Operation::SaveAccountPresence(_)
+			| Operation::SearchMessages { .. } => {
 				unreachable!()
 			}
 			Operation::LoadAppearance => store
@@ -1223,6 +1294,34 @@ mod tests {
 				.len(),
 			2
 		);
+	}
+
+	#[test]
+	fn exiting_drains_an_accepted_draft_before_reopen() {
+		let path =
+			std::env::temp_dir().join(format!("didcord-exit-draft-{}.sqlite", std::process::id()));
+		let account = Id(1);
+		let channel = Id(2);
+		let cache = Cache::start(
+			egui::Context::default(),
+			Some(LocalStore::open(&path).unwrap()),
+		);
+		assert!(cache.queue(
+			0,
+			account,
+			Operation::SaveDraft {
+				channel,
+				content: "unfinished message".into(),
+			},
+		));
+		assert!(cache.finish(std::time::Duration::from_secs(5)));
+		let store = LocalStore::open(&path).unwrap();
+		assert_eq!(
+			store.load_drafts(account).unwrap()[&channel],
+			"unfinished message"
+		);
+		drop(store);
+		std::fs::remove_file(path).unwrap();
 	}
 
 	#[test]

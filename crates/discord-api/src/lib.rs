@@ -1512,7 +1512,9 @@ impl DiscordApi {
 					result,
 				}
 			}
-			Command::CancelSearch => Event::Failure(Failure::Protocol),
+			Command::LocalSearch { .. } | Command::CancelSearch => {
+				Event::Failure(Failure::Protocol)
+			}
 			Command::Gifs { query, request } => Event::Gifs {
 				request,
 				result: self.gifs(query.as_deref()).await,
@@ -1898,6 +1900,46 @@ impl DiscordApi {
 						.and_then(|b| {
 							discord_protocol::stickers::sticker(&b).map_err(|_| Failure::Protocol)
 						})
+				},
+			},
+			Command::SoundboardDefaultSounds => Event::SoundboardDefaultSounds(
+				self.request_limited(
+					Method::GET,
+					"/soundboard-default-sounds",
+					None,
+					model::soundboard::MAX_DEFAULT_PAYLOAD_BYTES,
+				)
+				.await
+				.and_then(|b| {
+					discord_protocol::soundboard::default_sounds(&b).map_err(|_| Failure::Protocol)
+				}),
+			),
+			Command::SendSoundboardSound {
+				channel_id,
+				sound_id,
+				source_guild_id,
+			} => Event::SoundboardSendResult {
+				sound_id,
+				result: if channel_id.0 == 0
+					|| sound_id.0 == 0
+					|| source_guild_id.is_some_and(|g| g.0 == 0)
+				{
+					Err(Failure::Protocol)
+				} else {
+					let body = match source_guild_id {
+						Some(guild) => {
+							serde_json::json!({"sound_id": sound_id, "source_guild_id": guild})
+						}
+						None => serde_json::json!({"sound_id": sound_id}),
+					};
+					self.request_limited(
+						Method::POST,
+						&format!("/channels/{channel_id}/send-soundboard-sound"),
+						Some(body),
+						4096,
+					)
+					.await
+					.map(|_| ())
 				},
 			},
 			Command::Forward {
