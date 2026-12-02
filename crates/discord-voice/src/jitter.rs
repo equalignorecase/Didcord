@@ -41,7 +41,6 @@ impl Jitter {
 			..Self::default()
 		};
 	}
-
 	pub fn take_losses(&mut self) -> u64 {
 		std::mem::take(&mut self.losses)
 	}
@@ -52,9 +51,9 @@ impl Jitter {
 		self.target_wait = self.target_wait.saturating_add(1).min(MAX_WAIT);
 	}
 
-	pub fn push(&mut self, sequence: u16, opus: Vec<u8>) {
+	pub fn push(&mut self, sequence: u16, opus: Vec<u8>) -> bool {
 		if opus.len() > 1275 {
-			return;
+			return false;
 		}
 		if self.next.is_none() {
 			self.next = Some(sequence);
@@ -66,7 +65,7 @@ impl Jitter {
 			if distance >= u16::MAX - 31 {
 				self.note_congestion();
 			}
-			return;
+			return true;
 		}
 		if distance >= SLOTS as u16 {
 			if distance < 64 {
@@ -87,6 +86,7 @@ impl Jitter {
 		if self.packets.len() < SLOTS && !self.packets.iter().any(|(id, _)| *id == sequence) {
 			self.packets.push((sequence, opus));
 		}
+		false
 	}
 
 	#[cfg(test)]
@@ -150,6 +150,17 @@ impl Jitter {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	#[test]
+	fn late_packet_is_reported_after_playout_advances() {
+		let mut jitter = Jitter::default();
+		assert!(!jitter.push(10, vec![1]));
+		for _ in 0..3 {
+			jitter.pop();
+		}
+		assert!(jitter.push(10, vec![1]));
+		assert!(!jitter.push(11, vec![1]));
+	}
+
 	#[test]
 	fn burst_loss_preserves_buffered_recovery_and_resets_on_far_jump() {
 		for first in [0u16, u16::MAX - 2] {
