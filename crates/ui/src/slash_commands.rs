@@ -14,6 +14,8 @@ const RAIL: f32 = 56.0;
 const HEADING: f32 = 30.0;
 const FOOTER: f32 = 26.0;
 const HELP: f32 = 44.0;
+const AUTOCOMPLETE_ROW: f32 = 34.0;
+const AUTOCOMPLETE_DEBOUNCE_SECS: f64 = 0.2;
 const CHIP: f32 = 32.0;
 const NO_PERMISSION: &str = "You don't have permission to use this command in this channel.";
 
@@ -43,6 +45,13 @@ pub(super) struct Active {
 	name: String,
 }
 
+pub(super) struct AutocompleteRequest {
+	pub command_id: Id,
+	pub path: Vec<String>,
+	pub values: Vec<(String, String)>,
+	pub focused_option: String,
+}
+
 #[derive(Default)]
 pub(super) struct Menu {
 	channel: Option<Id>,
@@ -60,6 +69,12 @@ pub(super) struct Menu {
 	argument_rect: Option<egui::Rect>,
 	focus_argument: bool,
 	focused_option: usize,
+	autocomplete_sent: Option<(Id, String, String)>,
+	autocomplete_debounce: Option<(Id, String, String, f64)>,
+	autocomplete_selected: usize,
+	autocomplete_navigated: bool,
+	autocomplete_dismissed: bool,
+	pub autocomplete_request: Option<AutocompleteRequest>,
 	pub active: Option<Active>,
 	pub error: Option<&'static str>,
 	pub run: bool,
@@ -67,6 +82,14 @@ pub(super) struct Menu {
 }
 
 impl Menu {
+	fn reset_autocomplete(&mut self) {
+		self.autocomplete_sent = None;
+		self.autocomplete_debounce = None;
+		self.autocomplete_selected = 0;
+		self.autocomplete_navigated = false;
+		self.autocomplete_dismissed = false;
+		self.autocomplete_request = None;
+	}
 	pub fn suspend(&mut self, state: &State, channel: Id) {
 		if self.channel != Some(channel) || self.generation != state.generation {
 			*self = Self::default();
@@ -76,6 +99,7 @@ impl Menu {
 		self.argument_rect = None;
 		self.run = false;
 		self.retry = false;
+		self.autocomplete_request = None;
 	}
 	pub fn pointer_interacting(&self, ctx: &egui::Context, channel: Id) -> bool {
 		self.channel == Some(channel)
@@ -116,6 +140,7 @@ impl Menu {
 		{
 			self.active = None;
 			self.error = None;
+			self.reset_autocomplete();
 		}
 		let query = draft
 			.strip_prefix('/')
@@ -339,6 +364,7 @@ impl Menu {
 		self.dismissed = false;
 		self.focus_argument = self.active.is_some();
 		self.focused_option = 0;
+		self.reset_autocomplete();
 		Some(draft.chars().count())
 	}
 	pub fn show(
@@ -371,8 +397,16 @@ impl Menu {
 			.collect::<std::collections::BTreeSet<_>>()
 			.len() + usize::from(pending);
 		let rows = self.items.len() + placeholders;
+		let active_ac = self.active_autocomplete(state, channel);
+		let ac_height = match active_ac {
+			Some((_, _, loading, choices)) if loading || !choices.is_empty() => {
+				let count = choices.len().clamp(1, 6);
+				(count as f32) * AUTOCOMPLETE_ROW + 14.0
+			}
+			_ => 0.0,
+		};
 		let height = if self.active.is_some() {
-			HELP
+			HELP + ac_height
 		} else if flat {
 			(HEADING + (rows.clamp(1, 6) as f32) * ROW + 10.0 + footer_height).min(420.0)
 		} else {
@@ -391,6 +425,7 @@ impl Menu {
 			(anchor.top() - height - 8.0).max(bounds.top()),
 		);
 		let mut picked = None;
+		let mut picked_choice: Option<(String, String)> = None;
 		let response = egui::Area::new(egui::Id::unique(("slash-commands", channel)))
 			.kind(egui::UiKind::Popup)
 			.order(egui::Order::Foreground)
@@ -412,9 +447,116 @@ impl Menu {
 					egui::StrokeKind::Inside,
 				);
 				if self.active.is_some() {
+					let help_top = if ac_height > 0.0 {
+						let list_bottom = (rect.bottom() - HELP).max(rect.top() + 8.0);
+						let list_rect = egui::Rect::from_min_max(
+							rect.min + egui::vec2(6.0, 6.0),
+							egui::pos2(rect.right() - 6.0, list_bottom - 4.0),
+						);
+						if let Some((_, option_name, loading, choices)) = active_ac {
+							let mut list_ui = ui.new_child(
+								egui::UiBuilder::new()
+									.id_salt("autocomplete-choices")
+									.max_rect(list_rect),
+							);
+							list_ui.set_clip_rect(list_rect);
+							list_ui.spacing_mut().item_spacing.y = 2.0;
+							egui::ScrollArea::vertical()
+								.id_salt("autocomplete-scroll")
+								.max_height(list_rect.height().max(AUTOCOMPLETE_ROW))
+								.auto_shrink([false, false])
+								.show(&mut list_ui, |ui| {
+									if choices.is_empty() && loading {
+										let (row_rect, _) = ui.allocate_exact_size(
+											egui::vec2(ui.available_width(), AUTOCOMPLETE_ROW),
+											egui::Sense::hover(),
+										);
+										let galley = ui.painter().layout_no_wrap(
+											"Loading suggestions…".to_owned(),
+											egui::FontId::proportional(13.0),
+											colors.muted,
+										);
+										ui.painter().galley(
+											egui::pos2(
+												row_rect.left() + 10.0,
+												row_rect.center().y - galley.size().y * 0.5,
+											),
+											galley,
+											colors.muted,
+										);
+									} else {
+										let selected_idx = self
+											.autocomplete_selected
+											.min(choices.len().saturating_sub(1));
+										for (idx, choice) in choices.iter().enumerate() {
+											let is_selected =
+												self.autocomplete_navigated && idx == selected_idx;
+											let (row_rect, row_resp) = ui.allocate_exact_size(
+												egui::vec2(ui.available_width(), AUTOCOMPLETE_ROW),
+												egui::Sense::click(),
+											);
+											if is_selected || row_resp.hovered() {
+												ui.painter().rect_filled(
+													row_rect,
+													6,
+													if is_selected {
+														colors.selected
+													} else {
+														colors.hover
+													},
+												);
+											}
+											let mut job = egui::text::LayoutJob::simple_singleline(
+												choice.name.clone(),
+												egui::FontId::new(
+													14.0,
+													design::medium_family(ui.ctx()),
+												),
+												colors.text_strong,
+											);
+											job.wrap = egui::text::TextWrapping::truncate_at_width(
+												(row_rect.width() - 20.0).max(24.0),
+											);
+											let galley = ui.painter().layout_job(job);
+											ui.painter().galley(
+												egui::pos2(
+													row_rect.left() + 10.0,
+													row_rect.center().y - galley.size().y * 0.5,
+												),
+												galley,
+												colors.text_strong,
+											);
+											if row_resp
+												.on_hover_cursor(egui::CursorIcon::PointingHand)
+												.clicked()
+											{
+												picked_choice = Some((
+													option_name.to_owned(),
+													value_text(&choice.value),
+												));
+											}
+										}
+									}
+								});
+						}
+						ui.painter().line_segment(
+							[
+								egui::pos2(rect.left() + 1.0, list_bottom),
+								egui::pos2(rect.right() - 1.0, list_bottom),
+							],
+							egui::Stroke::new(1.0, colors.border),
+						);
+						list_bottom
+					} else {
+						rect.top()
+					};
+					let help_rect = egui::Rect::from_min_max(
+						egui::pos2(rect.left() + 14.0, help_top),
+						egui::pos2(rect.right() - 14.0, rect.bottom()),
+					);
 					let mut body = ui.new_child(
 						egui::UiBuilder::new()
-							.max_rect(rect.shrink2(egui::vec2(14.0, 0.0)))
+							.max_rect(help_rect)
 							.layout(egui::Layout::left_to_right(egui::Align::Center)),
 					);
 					body.set_clip_rect(rect.shrink(1.0));
@@ -641,7 +783,56 @@ impl Menu {
 				}
 			});
 		self.rect = Some(response.response.rect);
+		if let Some((option_name, chosen_value)) = picked_choice
+			&& let Some(active) = self.active.as_mut()
+		{
+			if let Some((_, entry)) = active
+				.values
+				.iter_mut()
+				.find(|(name, _)| *name == option_name)
+			{
+				*entry = chosen_value.clone();
+			} else {
+				active
+					.values
+					.push((option_name.clone(), chosen_value.clone()));
+			}
+			self.autocomplete_sent = Some((active.id, option_name, chosen_value));
+			self.autocomplete_debounce = None;
+			self.autocomplete_dismissed = true;
+			self.autocomplete_navigated = false;
+			self.autocomplete_selected = 0;
+		}
 		picked
+	}
+
+	fn active_autocomplete<'a>(
+		&self,
+		state: &'a State,
+		channel: Id,
+	) -> Option<(Id, &'a str, bool, &'a [model::application_commands::Choice])> {
+		if self.autocomplete_dismissed {
+			return None;
+		}
+		let active = self.active.as_ref()?;
+		let command = state
+			.application_commands
+			.commands
+			.iter()
+			.find(|command| command.id == active.id)?;
+		let option = command
+			.options_at(&active.path)
+			.ok()?
+			.get(self.focused_option)?;
+		if !option.autocomplete {
+			return None;
+		}
+		let ac = &state.interactions.autocomplete;
+		if ac.matches(channel, active.id, &option.name) {
+			Some((active.id, option.name.as_str(), ac.loading, &ac.choices))
+		} else {
+			None
+		}
 	}
 	/// Failure states only; a healthy or loading list needs no chrome below it.
 	fn footer(&mut self, ui: &mut egui::Ui, rect: egui::Rect, state: &State, channel: Id) {
@@ -962,13 +1153,90 @@ impl Menu {
 								)
 								.on_hover_text(&option.description);
 								ui.add_space(18.0);
+								let mut ac_accepted = false;
 								if had_focus
-									&& option.choices.is_empty()
+									&& option.autocomplete && !self.autocomplete_dismissed
+									&& state.interactions.autocomplete.matches(
+										channel,
+										active.id,
+										&option.name,
+									) {
+									let choices = &state.interactions.autocomplete.choices;
+									if !choices.is_empty() {
+										let (up, down, tab, enter_pick, esc) =
+											ui.input_mut(|input| {
+												(
+													input.consume_key(
+														egui::Modifiers::NONE,
+														egui::Key::ArrowUp,
+													),
+													input.consume_key(
+														egui::Modifiers::NONE,
+														egui::Key::ArrowDown,
+													),
+													input.consume_key(
+														egui::Modifiers::NONE,
+														egui::Key::Tab,
+													),
+													self.autocomplete_navigated
+														&& input.consume_key(
+															egui::Modifiers::NONE,
+															egui::Key::Enter,
+														),
+													input.consume_key(
+														egui::Modifiers::NONE,
+														egui::Key::Escape,
+													),
+												)
+											});
+										if esc {
+											self.autocomplete_dismissed = true;
+											self.autocomplete_navigated = false;
+										} else if down {
+											if self.autocomplete_navigated {
+												self.autocomplete_selected = (self
+													.autocomplete_selected
+													+ 1) % choices.len();
+											} else {
+												self.autocomplete_selected = 0;
+												self.autocomplete_navigated = true;
+											}
+										} else if up {
+											if self.autocomplete_navigated {
+												self.autocomplete_selected =
+													(self.autocomplete_selected + choices.len()
+														- 1) % choices.len();
+											} else {
+												self.autocomplete_selected = choices.len() - 1;
+												self.autocomplete_navigated = true;
+											}
+										} else if tab || enter_pick {
+											let idx =
+												self.autocomplete_selected.min(choices.len() - 1);
+											let chosen = value_text(&choices[idx].value);
+											*value = chosen.clone();
+											self.autocomplete_sent =
+												Some((active.id, option.name.clone(), chosen));
+											self.autocomplete_debounce = None;
+											self.autocomplete_dismissed = true;
+											self.autocomplete_navigated = false;
+											self.autocomplete_selected = 0;
+											ac_accepted = true;
+										}
+									}
+								}
+								if !ac_accepted
+									&& had_focus && option.choices.is_empty()
 									&& option.kind != 5 && inline_submit(ui, bindings)
 								{
 									self.run = true;
 								}
 								let response = argument(ui, option, value, state, channel, id);
+								if response.changed() && option.autocomplete {
+									self.autocomplete_dismissed = false;
+									self.autocomplete_navigated = false;
+									self.autocomplete_selected = 0;
+								}
 								if focus_first && index == 0 {
 									response.request_focus();
 								}
@@ -989,6 +1257,73 @@ impl Menu {
 			self.error = None;
 			self.dismissed = false;
 			self.focus_argument = false;
+			self.reset_autocomplete();
+		} else if allowed
+			&& let Some(active) = self.active.as_ref()
+			&& let Some(option) = options.and_then(|opts| opts.get(self.focused_option))
+			&& option.autocomplete
+			&& !self.autocomplete_dismissed
+		{
+			let current = active
+				.values
+				.iter()
+				.find(|(name, _)| *name == option.name)
+				.map(|(_, value)| value.clone())
+				.unwrap_or_default();
+			let already_sent = self
+				.autocomplete_sent
+				.as_ref()
+				.is_some_and(|(id, name, q)| {
+					*id == active.id && *name == option.name && *q == current
+				});
+			if !already_sent {
+				let switched_option = self
+					.autocomplete_sent
+					.as_ref()
+					.is_none_or(|(id, name, _)| *id != active.id || *name != option.name);
+				let now = ui.input(|i| i.time);
+				if switched_option {
+					self.autocomplete_request = Some(AutocompleteRequest {
+						command_id: active.id,
+						path: active.path.clone(),
+						values: active.values.clone(),
+						focused_option: option.name.clone(),
+					});
+					self.autocomplete_sent = Some((active.id, option.name.clone(), current));
+					self.autocomplete_debounce = None;
+				} else {
+					let due = match &self.autocomplete_debounce {
+						Some((id, name, q, deadline))
+							if *id == active.id && *name == option.name && *q == current =>
+						{
+							now >= *deadline
+						}
+						_ => {
+							self.autocomplete_debounce = Some((
+								active.id,
+								option.name.clone(),
+								current.clone(),
+								now + AUTOCOMPLETE_DEBOUNCE_SECS,
+							));
+							ui.ctx()
+								.request_repaint_after(std::time::Duration::from_millis(
+									(AUTOCOMPLETE_DEBOUNCE_SECS * 1000.0) as u64,
+								));
+							false
+						}
+					};
+					if due {
+						self.autocomplete_request = Some(AutocompleteRequest {
+							command_id: active.id,
+							path: active.path.clone(),
+							values: active.values.clone(),
+							focused_option: option.name.clone(),
+						});
+						self.autocomplete_sent = Some((active.id, option.name.clone(), current));
+						self.autocomplete_debounce = None;
+					}
+				}
+			}
 		}
 		true
 	}

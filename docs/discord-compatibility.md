@@ -355,13 +355,16 @@ included only for guild-scoped definitions, independently of the invocation chan
 See the [official command schema](https://docs.discord.com/developers/interactions/application-commands)
 and [maintained submission implementation](https://github.com/dolfies/discord.py-self/blob/master/discord/commands.py#L931-L973).
 
-Autocomplete requests and attachment arguments are not implemented. An autocomplete-enabled
-scalar accepts a manually entered value; required attachment arguments block submission with
-an explicit explanation, while optional attachments can remain omitted. Commands run only
+Dynamic autocomplete options (`option.autocomplete = true`) send debounced unofficial
+normal-user Interaction type 4 (`APPLICATION_COMMAND_AUTOCOMPLETE`) requests and display
+bounded Gateway `APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE` choices (at most 25 choices);
+manual entry remains supported if an application does not answer. Attachment arguments are
+not implemented: required attachment arguments block submission with an explicit explanation,
+while optional attachments can remain omitted. Commands run only
 after an explicit submit and are never automatically replayed. Existing Gateway success,
 failure, modal and private-reply handling is reused; HTTP acceptance is not application
 completion. Offline fixtures and loopback HTTP checks cover the local contract; live
-normal-account discovery, execution and application responses remain unverified.
+normal-account discovery, autocomplete, execution and application responses remain unverified.
 
 ## Stickers - September 20, 2026
 

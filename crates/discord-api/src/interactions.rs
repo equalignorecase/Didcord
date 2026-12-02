@@ -130,6 +130,16 @@ impl DiscordApi {
 				}
 				(2, data)
 			}
+			Data::Autocomplete { invocation } => {
+				let command = &invocation.command;
+				let mut data = json!({"type":1,"id":command.id,"version":command.version,
+					"name":command.name,"application_command":command,"options":invocation.options,
+					"attachments":[]});
+				if let Some(guild) = command.guild_id {
+					data["guild_id"] = json!(guild);
+				}
+				(4, data)
+			}
 			Data::Component {
 				custom_id,
 				component_type,
@@ -395,6 +405,7 @@ mod tests {
 				name: name.into(),
 				value: Some(value),
 				options: vec![],
+				focused: false,
 			};
 			let invocation = Invocation {
 				command,
@@ -402,10 +413,12 @@ mod tests {
 					kind: 2,
 					name: "utility".into(),
 					value: None,
+					focused: false,
 					options: vec![Argument {
 						kind: 1,
 						name: "member".into(),
 						value: None,
+						focused: false,
 						options: vec![
 							value(3, "label", ArgumentValue::String("Hello".into())),
 							value(5, "private", ArgumentValue::Boolean(false)),
@@ -564,5 +577,104 @@ mod tests {
 			)
 			.is_err()
 		);
+	}
+
+	#[tokio::test]
+	async fn autocomplete_interaction_sends_type_4_with_focused_option() {
+		use client_core::auth::SessionSecret;
+		use model::{Id, application_commands};
+		use std::{sync::Arc, time::Duration};
+		use tokio::{
+			io::{AsyncReadExt, AsyncWriteExt},
+			net::TcpListener,
+		};
+		tokio::time::timeout(Duration::from_secs(10), async {
+			let command = application_commands::Command {
+				id: Id(10),
+				version: Id(11),
+				application_id: Id(12),
+				guild_id: Some(Id(20)),
+				kind: 1,
+				name: "play".into(),
+				description: "Play audio".into(),
+				options: vec![application_commands::CommandOption {
+					kind: 3,
+					name: "query".into(),
+					description: "Track query".into(),
+					autocomplete: true,
+					..Default::default()
+				}],
+				contexts: Some(vec![0]),
+				integration_types: None,
+				application_name: "Music App".into(),
+				application_icon: None,
+				default_member_permissions: None,
+				permissions: Default::default(),
+				application_permissions: Default::default(),
+			};
+			let invocation = command
+				.autocomplete_invocation(&[], &[("query".into(), "lofi".into())], "query")
+				.unwrap();
+			let request = Request {
+				request: 1,
+				nonce: "456".into(),
+				application_id: Id(12),
+				channel_id: Id(21),
+				guild_id: Some(Id(20)),
+				message_id: None,
+				message_flags: 0,
+				data: Data::Autocomplete {
+					invocation: Box::new(invocation),
+				},
+			};
+			let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+			let mut api = DiscordApi::new(Arc::new(
+				SessionSecret::from_owner_input("SYNTHETIC_AC_TOKEN".into()).unwrap(),
+			))
+			.unwrap();
+			api.base = format!("http://{}", listener.local_addr().unwrap());
+			api.interaction_session(Some(zeroize::Zeroizing::new("ac-session".into())))
+				.unwrap();
+			let server = tokio::spawn(async move {
+				let (mut socket, _) = listener.accept().await.unwrap();
+				let mut bytes = Vec::new();
+				let (header_end, length) = loop {
+					let mut chunk = [0; 1024];
+					let read = socket.read(&mut chunk).await.unwrap();
+					assert!(read > 0);
+					bytes.extend_from_slice(&chunk[..read]);
+					if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+						let headers = std::str::from_utf8(&bytes[..end]).unwrap();
+						let length = headers
+							.lines()
+							.find_map(|line| {
+								let (key, value) = line.split_once(':')?;
+								key.eq_ignore_ascii_case("content-length")
+									.then(|| value.trim().parse::<usize>().unwrap())
+							})
+							.unwrap_or(0);
+						if bytes.len() >= end + 4 + length {
+							break (end + 4, length);
+						}
+					}
+				};
+				let body: Value =
+					serde_json::from_slice(&bytes[header_end..header_end + length]).unwrap();
+				assert_eq!(body["type"], 4);
+				assert_eq!(body["nonce"], "456");
+				assert_eq!(
+					body["data"]["options"],
+					json!([{"type":3,"name":"query","value":"lofi","focused":true}])
+				);
+				socket
+					.write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+					.await
+					.unwrap();
+			});
+			assert!(api.interaction(&request, None).await.is_ok());
+			server.await.unwrap();
+		})
+		.await
+		.unwrap();
 	}
 }
