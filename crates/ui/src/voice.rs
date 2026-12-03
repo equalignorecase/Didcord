@@ -4441,6 +4441,9 @@ impl MessagingUi {
 		let connected = matches!(phase, Phase::Connected | Phase::Waiting);
 		let error = call.error;
 		let reconnecting = call.reconnecting;
+		let connected_at = call
+			.connected_at
+			.filter(|_| connected || reconnecting.is_some());
 		let local_muted = call.muted || call.deafened;
 		let server_muted = call.server_muted || call.server_deafened;
 		let reconnecting_title =
@@ -4585,6 +4588,20 @@ impl MessagingUi {
 								response
    									.on_hover_cursor(egui::CursorIcon::PointingHand)
     								.on_hover_text("Switch to this voice channel");
+								if let Some(started) = connected_at {
+									let elapsed = started.elapsed();
+									let timer = ui.label(
+										RichText::new(format_elapsed(elapsed.as_secs(), 2))
+											.size(12.0)
+											.color(colors.muted),
+									);
+									if ui.is_rect_visible(timer.rect) {
+										ui.ctx().request_repaint_after(
+											std::time::Duration::from_secs(1)
+												- std::time::Duration::from_nanos(elapsed.subsec_nanos().into()),
+										);
+									}
+								}
 							});
 						});
 					});
@@ -5445,10 +5462,12 @@ fn elapsed_label(call: &client_core::voice::Call) -> Option<String> {
 		.or(call.connected_at)?
 		.elapsed()
 		.as_secs();
-	Some(if seconds < 600 {
-		format!("{:01}:{:02}", seconds / 60, seconds % 60)
-	} else if seconds < 3600 {
-		format!("{:02}:{:02}", seconds / 60, seconds % 60)
+	Some(format_elapsed(seconds, 1))
+}
+
+fn format_elapsed(seconds: u64, minute_width: usize) -> String {
+	if seconds < 3600 {
+		format!("{:0minute_width$}:{:02}", seconds / 60, seconds % 60)
 	} else {
 		format!(
 			"{:02}:{:02}:{:02}",
@@ -5456,7 +5475,7 @@ fn elapsed_label(call: &client_core::voice::Call) -> Option<String> {
 			seconds / 60 % 60,
 			seconds % 60
 		)
-	})
+	}
 }
 
 fn status_icon(ui: &mut egui::Ui, icon: crate::icons::Icon, color: egui::Color32, label: &str) {
