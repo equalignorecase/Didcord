@@ -32,6 +32,7 @@ impl Desktop {
 			"Connecting with the supplied session; saved login unchanged"
 		};
 		self.voice.stop();
+		self.soundboard_player.shutdown();
 		self.messaging.camera_test_requested = false;
 		self.messaging.camera_test_texture = None;
 		self.state
@@ -116,6 +117,7 @@ impl Desktop {
 		self.video.stop();
 		self.video.cancel_posters();
 		self.voice.stop();
+		self.soundboard_player.shutdown();
 		self.messaging.camera_test_requested = false;
 		self.messaging.camera_test_texture = None;
 		let was_demo = self.state.demo;
