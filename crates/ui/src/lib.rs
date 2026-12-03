@@ -5152,6 +5152,12 @@ impl MessagingUi {
 						commands.push(command);
 					}
 				}
+				switcher::Target::Guild(guild) => {
+					self.guild = Some(guild);
+					if let Some(command) = state.select_guild(guild) {
+						commands.push(command);
+					}
+				}
 			}
 		}
 		// Home and other views without a composer must also invalidate its pending dialog.
