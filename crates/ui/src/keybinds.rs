@@ -33,6 +33,7 @@ const FORMATTING: &[KeybindAction] = &[
 const VOICE: &[KeybindAction] = &[
 	KeybindAction::ToggleMute,
 	KeybindAction::ToggleDeafen,
+	KeybindAction::ToggleSoundboard,
 	KeybindAction::PushToTalk,
 	KeybindAction::PushToMute,
 ];

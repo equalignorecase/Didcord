@@ -4,12 +4,17 @@ use client_core::{Command, State};
 use egui::{Align, Color32, CornerRadius, Layout, RichText, Sense, Stroke, Vec2};
 use model::{Id, soundboard::SoundboardSound};
 
+/// Upper bound on starred Soundboard sound IDs persisted in device preferences.
+pub const MAX_SOUNDBOARD_FAVORITES: usize = 64;
+
 pub struct SoundboardUi {
 	pub open: bool,
 	pub anchor: Option<egui::Rect>,
 	pub search: String,
 	/// Soundboard playback volume (`0..=100`), persisted in device `AppPreferences`.
 	pub volume_percent: u8,
+	/// Starred sound IDs pinned to the top Favorites section, persisted in `AppPreferences`.
+	pub favorites: Vec<u64>,
 	/// Pending local preview request `(sound_id, sound_volume)` drained by the desktop host.
 	pub preview_requested: Option<(Id, f32)>,
 	/// Set when the user opens the popover, so the host can fetch defaults and Op 31 guild sounds.
@@ -25,6 +30,7 @@ impl Default for SoundboardUi {
 			anchor: None,
 			search: String::new(),
 			volume_percent: 100,
+			favorites: Vec::new(),
 			preview_requested: None,
 			open_requested: false,
 			volume_changed: false,
@@ -41,6 +47,39 @@ impl SoundboardUi {
 			self.open = true;
 			self.anchor = Some(anchor);
 			self.open_requested = true;
+		}
+	}
+
+	pub fn toggle_from_shortcut(&mut self) {
+		if self.open {
+			self.open = false;
+			self.anchor = None;
+		} else {
+			self.open = true;
+			self.anchor = None;
+			self.open_requested = true;
+		}
+	}
+
+	pub fn is_favorite(&self, sound_id: Id) -> bool {
+		sound_id.0 != 0 && self.favorites.contains(&sound_id.0)
+	}
+
+	/// Toggles `sound_id` in favorites, preserving insertion order and the 64-item bound.
+	/// Returns `true` if `sound_id` is now favorited.
+	pub fn toggle_favorite(&mut self, sound_id: Id) -> bool {
+		if sound_id.0 == 0 {
+			return false;
+		}
+		if let Some(pos) = self.favorites.iter().position(|id| *id == sound_id.0) {
+			self.favorites.remove(pos);
+			false
+		} else {
+			if self.favorites.len() >= MAX_SOUNDBOARD_FAVORITES {
+				return false;
+			}
+			self.favorites.push(sound_id.0);
+			true
 		}
 	}
 }
@@ -145,6 +184,10 @@ impl MessagingUi {
 						let can_use = state.can_use_soundboard();
 
 						let mut sections: Vec<(String, Vec<SoundboardSound>)> = Vec::new();
+						let favorites = favorite_sounds(state, &self.soundboard.favorites, &query);
+						if !favorites.is_empty() {
+							sections.push(("Favorites".into(), favorites));
+						}
 						if let Some(gid) = current_guild
 							&& let Some(list) = state.soundboard.guild_sounds.get(&gid)
 						{
@@ -177,6 +220,7 @@ impl MessagingUi {
 
 						let mut clicked_send: Option<SoundboardSound> = None;
 						let mut clicked_preview: Option<(Id, f32)> = None;
+						let mut clicked_favorite: Option<Id> = None;
 
 						let list_height = (height - 148.0).max(120.0);
 						egui::ScrollArea::vertical()
@@ -200,7 +244,9 @@ impl MessagingUi {
 
 								let col_gap = 6.0;
 								let card_w = ((ui.available_width() - col_gap) * 0.5).max(100.0);
-								for (section_title, sounds) in &sections {
+								for (section_idx, (section_title, sounds)) in
+									sections.iter().enumerate()
+								{
 									ui.label(
 										design::semibold(ui, section_title, 11.5)
 											.color(colors.muted),
@@ -214,15 +260,19 @@ impl MessagingUi {
 													state.can_send_soundboard_sound(sound);
 												let requires_nitro =
 													state.soundboard_requires_nitro(sound);
-												let (send, preview) = sound_card(
+												let is_fav =
+													self.soundboard.is_favorite(sound.sound_id);
+												let (send, preview, toggle_fav) = sound_card(
 													ui,
 													&mut self.avatars,
 													state.demo,
+													section_idx,
 													card_w,
 													sound,
 													allowed,
 													requires_nitro,
 													can_use,
+													is_fav,
 													colors,
 												);
 												if send {
@@ -231,6 +281,9 @@ impl MessagingUi {
 												if preview {
 													clicked_preview =
 														Some((sound.sound_id, sound.volume));
+												}
+												if toggle_fav {
+													clicked_favorite = Some(sound.sound_id);
 												}
 											}
 										});
@@ -247,6 +300,9 @@ impl MessagingUi {
 						}
 						if let Some(preview) = clicked_preview {
 							self.soundboard.preview_requested = Some(preview);
+						}
+						if let Some(fav_id) = clicked_favorite {
+							self.soundboard.toggle_favorite(fav_id);
 						}
 
 						ui.separator();
@@ -309,18 +365,44 @@ impl MessagingUi {
 	}
 }
 
+fn matches_query(sound: &SoundboardSound, query: &str) -> bool {
+	sound.available
+		&& (query.is_empty()
+			|| sound.name.to_ascii_lowercase().contains(query)
+			|| sound
+				.emoji_name
+				.as_deref()
+				.is_some_and(|e| e.to_ascii_lowercase().contains(query)))
+}
+
 fn filter_sounds(list: &[SoundboardSound], query: &str) -> Vec<SoundboardSound> {
 	list.iter()
-		.filter(|s| {
-			s.available
-				&& (query.is_empty()
-					|| s.name.to_ascii_lowercase().contains(query)
-					|| s.emoji_name
-						.as_deref()
-						.is_some_and(|e| e.to_ascii_lowercase().contains(query)))
-		})
+		.filter(|s| matches_query(s, query))
 		.cloned()
 		.collect()
+}
+
+fn favorite_sounds(state: &State, favorites: &[u64], query: &str) -> Vec<SoundboardSound> {
+	if favorites.is_empty() {
+		return Vec::new();
+	}
+	let mut out = Vec::with_capacity(favorites.len().min(MAX_SOUNDBOARD_FAVORITES));
+	for &fav_id in favorites.iter().take(MAX_SOUNDBOARD_FAVORITES) {
+		if fav_id == 0 || out.iter().any(|s: &SoundboardSound| s.sound_id.0 == fav_id) {
+			continue;
+		}
+		let found = state
+			.soundboard
+			.guild_sounds
+			.values()
+			.flat_map(|list| list.iter())
+			.chain(state.soundboard.default_sounds.iter())
+			.find(|s| s.sound_id.0 == fav_id && matches_query(s, query));
+		if let Some(sound) = found {
+			out.push(sound.clone());
+		}
+	}
+	out
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -328,29 +410,43 @@ fn sound_card(
 	ui: &mut egui::Ui,
 	avatars: &mut crate::avatars::Avatars,
 	demo: bool,
+	section_idx: usize,
 	width: f32,
 	sound: &SoundboardSound,
 	allowed: bool,
 	requires_nitro: bool,
 	can_use: bool,
+	is_favorite: bool,
 	colors: design::Palette,
-) -> (bool, bool) {
+) -> (bool, bool, bool) {
 	let height = 36.0;
 	let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
 	let preview_rect = egui::Rect::from_min_size(
-		egui::pos2(rect.right() - 26.0, rect.center().y - 11.0),
-		Vec2::splat(22.0),
+		egui::pos2(rect.right() - 24.0, rect.center().y - 10.0),
+		Vec2::splat(20.0),
+	);
+	let star_rect = egui::Rect::from_min_size(
+		egui::pos2(preview_rect.left() - 22.0, rect.center().y - 10.0),
+		Vec2::splat(20.0),
 	);
 	let preview_response = ui.interact(
 		preview_rect,
-		ui.scope_id().with(("sb-preview", sound.sound_id.0)),
+		ui.scope_id()
+			.with(("sb-preview", section_idx, sound.sound_id.0)),
+		Sense::click(),
+	);
+	let star_response = ui.interact(
+		star_rect,
+		ui.scope_id()
+			.with(("sb-star", section_idx, sound.sound_id.0)),
 		Sense::click(),
 	);
 
-	let hovered = response.hovered() || preview_response.hovered();
+	let sub_hovered = preview_response.hovered() || star_response.hovered();
+	let hovered = response.hovered() || sub_hovered;
 	let fill = if !allowed {
 		colors.raised.gamma_multiply(0.55)
-	} else if response.hovered() && !preview_response.hovered() {
+	} else if response.hovered() && !sub_hovered {
 		colors.accent.gamma_multiply(0.24)
 	} else {
 		colors.raised
@@ -387,7 +483,7 @@ fn sound_card(
 		let emoji = sound.emoji_name.as_deref().unwrap_or("🔊");
 		(rect.left() + 8.0, format!("{emoji} {}", sound.name))
 	};
-	let max_text_w = (preview_rect.left() - text_left - 4.0).max(24.0);
+	let max_text_w = (star_rect.left() - text_left - 4.0).max(20.0);
 	let mut job = egui::text::LayoutJob::simple_singleline(
 		label_text,
 		egui::FontId::new(12.5, design::medium_family(ui.ctx())),
@@ -400,6 +496,40 @@ fn sound_card(
 		galley,
 		text_color,
 	);
+
+	// Favorite star button.
+	let star_tint = if is_favorite {
+		colors.warning
+	} else if star_response.hovered() {
+		colors.text
+	} else {
+		colors.muted.gamma_multiply(0.7)
+	};
+	if star_response.hovered() {
+		ui.painter().rect_filled(
+			star_rect,
+			CornerRadius::same(6),
+			Color32::from_white_alpha(20),
+		);
+	}
+	icons::paint(
+		ui.painter(),
+		if is_favorite {
+			icons::Icon::StarFill
+		} else {
+			icons::Icon::Star
+		},
+		star_rect.shrink(3.5),
+		star_tint,
+	);
+	let star_clicked = star_response
+		.on_hover_cursor(egui::CursorIcon::PointingHand)
+		.on_hover_text(if is_favorite {
+			"Remove from Favorites"
+		} else {
+			"Add to Favorites"
+		})
+		.clicked();
 
 	// Preview speaker button on right edge.
 	let preview_tint = if preview_response.hovered() {
@@ -417,7 +547,7 @@ fn sound_card(
 	icons::paint(
 		ui.painter(),
 		icons::Icon::Speaker,
-		preview_rect.shrink(4.0),
+		preview_rect.shrink(3.5),
 		preview_tint,
 	);
 
@@ -439,6 +569,69 @@ fn sound_card(
 	} else {
 		response
 	};
-	let send_clicked = !preview_clicked && response.on_hover_text(tooltip).clicked() && allowed;
-	(send_clicked, preview_clicked)
+	let send_clicked =
+		!preview_clicked && !star_clicked && response.on_hover_text(tooltip).clicked() && allowed;
+	(send_clicked, preview_clicked, star_clicked)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn favorites_toggle_deduplicates_rejects_zero_and_enforces_cap() {
+		let mut ui = SoundboardUi::default();
+		assert!(!ui.toggle_favorite(Id(0)));
+		assert!(ui.favorites.is_empty());
+
+		assert!(ui.toggle_favorite(Id(42)));
+		assert!(ui.is_favorite(Id(42)));
+		assert!(!ui.toggle_favorite(Id(42)));
+		assert!(!ui.is_favorite(Id(42)));
+
+		for id in 1..=(MAX_SOUNDBOARD_FAVORITES as u64) {
+			assert!(ui.toggle_favorite(Id(id)));
+		}
+		assert_eq!(ui.favorites.len(), MAX_SOUNDBOARD_FAVORITES);
+		// Cap rejects the 65th favorite, while removing an existing one still works.
+		assert!(!ui.toggle_favorite(Id(9999)));
+		assert_eq!(ui.favorites.len(), MAX_SOUNDBOARD_FAVORITES);
+		assert!(!ui.toggle_favorite(Id(1)));
+		assert_eq!(ui.favorites.len(), MAX_SOUNDBOARD_FAVORITES - 1);
+	}
+
+	#[test]
+	fn favorite_sounds_preserves_order_and_applies_search_filter() {
+		let mut state = test_support::demo_state();
+		state.soundboard.default_sounds = vec![
+			SoundboardSound {
+				sound_id: Id(10),
+				name: "Airhorn".into(),
+				volume: 1.0,
+				emoji_id: None,
+				emoji_name: Some("📯".into()),
+				guild_id: None,
+				available: true,
+			},
+			SoundboardSound {
+				sound_id: Id(20),
+				name: "Rimshot".into(),
+				volume: 1.0,
+				emoji_id: None,
+				emoji_name: Some("🥁".into()),
+				guild_id: None,
+				available: true,
+			},
+		];
+		let ordered = favorite_sounds(&state, &[20, 999, 10, 20], "");
+		assert_eq!(
+			ordered.iter().map(|s| s.sound_id).collect::<Vec<_>>(),
+			vec![Id(20), Id(10)]
+		);
+		let filtered = favorite_sounds(&state, &[20, 10], "horn");
+		assert_eq!(
+			filtered.iter().map(|s| s.sound_id).collect::<Vec<_>>(),
+			vec![Id(10)]
+		);
+	}
 }

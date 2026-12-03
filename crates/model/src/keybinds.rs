@@ -70,11 +70,12 @@ pub enum KeybindAction {
 	PushToMute,
 	ToggleMute,
 	ToggleDeafen,
+	ToggleSoundboard,
 	CopyIssueDiagnostics,
 }
 
 impl KeybindAction {
-	pub const ALL: [Self; 19] = [
+	pub const ALL: [Self; 20] = [
 		Self::ShowShortcuts,
 		Self::SwitchConversation,
 		Self::SearchConversation,
@@ -93,6 +94,7 @@ impl KeybindAction {
 		Self::PushToMute,
 		Self::ToggleMute,
 		Self::ToggleDeafen,
+		Self::ToggleSoundboard,
 		Self::CopyIssueDiagnostics,
 	];
 
@@ -116,6 +118,7 @@ impl KeybindAction {
 			Self::PushToMute => "Push to Mute",
 			Self::ToggleMute => "Toggle Mute",
 			Self::ToggleDeafen => "Toggle Deafen",
+			Self::ToggleSoundboard => "Toggle Soundboard",
 			Self::CopyIssueDiagnostics => "Copy Issue Diagnostics",
 		}
 	}
@@ -156,6 +159,7 @@ pub struct Keybinds {
 	pub push_to_mute: KeyChord,
 	pub toggle_mute: KeyChord,
 	pub toggle_deafen: KeyChord,
+	pub toggle_soundboard: KeyChord,
 	/// Unassigned by default; the empty key is valid only for optional actions.
 	pub copy_issue_diagnostics: KeyChord,
 	/// Extra user-defined bindings for any action; unassigned rows are not saved.
@@ -230,6 +234,7 @@ impl Default for Keybinds {
 			push_to_mute: KeyChord::new("", 0),
 			toggle_mute: KeyChord::new("M", PRIMARY | SHIFT),
 			toggle_deafen: KeyChord::new("D", PRIMARY | SHIFT),
+			toggle_soundboard: KeyChord::new("B", PRIMARY | SHIFT),
 			copy_issue_diagnostics: KeyChord::new("", 0),
 			custom: Vec::new(),
 		}
@@ -257,6 +262,7 @@ impl Keybinds {
 			KeybindAction::PushToMute => &self.push_to_mute,
 			KeybindAction::ToggleMute => &self.toggle_mute,
 			KeybindAction::ToggleDeafen => &self.toggle_deafen,
+			KeybindAction::ToggleSoundboard => &self.toggle_soundboard,
 			KeybindAction::CopyIssueDiagnostics => &self.copy_issue_diagnostics,
 		}
 	}
@@ -281,6 +287,7 @@ impl Keybinds {
 			KeybindAction::PushToMute => &mut self.push_to_mute,
 			KeybindAction::ToggleMute => &mut self.toggle_mute,
 			KeybindAction::ToggleDeafen => &mut self.toggle_deafen,
+			KeybindAction::ToggleSoundboard => &mut self.toggle_soundboard,
 			KeybindAction::CopyIssueDiagnostics => &mut self.copy_issue_diagnostics,
 		}
 	}
