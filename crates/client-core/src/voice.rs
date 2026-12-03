@@ -880,6 +880,7 @@ impl ClientState {
 					&& call.phase != Phase::Failed
 				{
 					call.channel = channel;
+					call.connected_at = call.connected_at.map(|_| Instant::now());
 					call.channel_started_at = None;
 					// Video belongs to the channel left behind; the microphone choice stays.
 					call.camera = false;
@@ -1482,6 +1483,39 @@ mod tests {
 		};
 		crate::tests::grant_permissions(&mut state);
 		state
+	}
+
+	#[test]
+	fn voice_timer_survives_reconnect_and_restarts_on_move() {
+		let mut state = stream_preview_state();
+		assert!(state.start_call(Id(20), false).is_some());
+		let call = state.voice.active.as_mut().unwrap();
+		let request = call.request;
+		let started = Instant::now() - std::time::Duration::from_secs(60);
+		call.phase = Phase::Connected;
+		call.connected_at = Some(started);
+
+		state.reconnect_call(request, 1, "Synthetic disconnect");
+		let Some(crate::Command::Voice(Command::Join { request, .. })) = state.rejoin_call() else {
+			panic!("expected same-room rejoin");
+		};
+		state.apply_voice(Event::Progress {
+			channel: Id(20),
+			request,
+			phase: Phase::Connected,
+		});
+		assert_eq!(
+			state.voice.active.as_ref().unwrap().connected_at,
+			Some(started)
+		);
+
+		let before_move = Instant::now();
+		state.apply_voice(Event::Moved {
+			from: Id(20),
+			channel: Id(21),
+			request,
+		});
+		assert!(state.voice.active.as_ref().unwrap().connected_at.unwrap() >= before_move);
 	}
 
 	#[test]

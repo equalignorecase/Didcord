@@ -1,5 +1,34 @@
 # Performance findings
 
+## Voice connection timer (December 3, 2026)
+
+Compared `e653c5b` and `d4b5c23` with locked debug builds using `--features demo`.
+Both ran `--demo --demo-voice` at 1120×760 logical pixels on macOS 27.2.1 arm64
+with Apple M1, 8 GiB RAM, Metal and Retina 2× scaling. With both windows occluded
+and the package build running on the same host, `ps -axo pid,pcpu,rss,etime,comm`
+sampled the two main processes five times at roughly one-second intervals after
+at least five minutes of idle time.
+
+| Metric | Base | Changed | Delta |
+| --- | ---: | ---: | ---: |
+| Median sampled RSS | 45,344 KiB | 56,944 KiB | +11,600 KiB |
+| Maximum sampled RSS | 45,360 KiB | 56,992 KiB | +11,632 KiB |
+| Median sampled CPU | 0.0% | 0.0% | 0.0 percentage points |
+
+The processes had different ages and memory pressure histories. These samples
+cover occluded windows and leave foreground repaint cost, helper allocations,
+GPU memory and live audio unmeasured.
+
+Standard ad-hoc signed `cargo xtask package` builds used the pinned toolchain
+on the same host. Bundle size sums regular file lengths. The ZIP uses
+`ditto -c -k --keepParent`.
+
+| Release size | Base | Changed | Delta |
+| --- | ---: | ---: | ---: |
+| Executable | 78,074,496 B | 78,074,496 B | 0 B |
+| App bundle | 83,712,263 B | 83,712,263 B | 0 B |
+| ZIP | 52,481,610 B | 52,481,609 B | −1 B |
+
 ## Daily chat and Voice reliability — November 25, 2026
 
 Compared `2f31f6b` and `53ce7c0` using locked debug builds with `--features demo`.
