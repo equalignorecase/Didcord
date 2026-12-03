@@ -462,11 +462,13 @@ impl MessagingUi {
 		} else {
 			0.0
 		};
+		let has_camera = viewable && channel_has_camera(state, channel.id);
+		let camera_width = if has_camera { 22.0 } else { 0.0 };
 		let chat_width = if show_chat { 26.0 } else { 0.0 };
 		let chat_rect = egui::Rect::from_center_size(
 			row.right_center()
 				- egui::vec2(
-					15.0 + marks + limit_width + elapsed_width + badge_width,
+					15.0 + marks + limit_width + elapsed_width + badge_width + camera_width,
 					0.0,
 				),
 			egui::Vec2::splat(22.0),
@@ -523,9 +525,14 @@ impl MessagingUi {
 			text_color,
 		);
 		channel_marks::paint(ui.painter(), access, row, glyph, text_color);
-		let name_width =
-			(row.width() - 40.0 - limit_width - elapsed_width - badge_width - chat_width - marks)
-				.max(10.0);
+		let name_width = (row.width()
+			- 40.0 - limit_width
+			- elapsed_width
+			- badge_width
+			- camera_width
+			- chat_width
+			- marks)
+			.max(10.0);
 		let mut name_job = egui::text::LayoutJob::simple_singleline(
 			channel.name.clone(),
 			egui::FontId::new(15.0, design::medium_family(ui.ctx())),
@@ -572,6 +579,28 @@ impl MessagingUi {
 					colors.sidebar
 				},
 			);
+		}
+		if has_camera {
+			let camera_rect = egui::Rect::from_center_size(
+				row.right_center()
+					- egui::vec2(
+						14.0 + marks + limit_width + elapsed_width + badge_width,
+						0.0,
+					),
+				egui::Vec2::splat(16.0),
+			);
+			crate::icons::paint(
+				ui.painter(),
+				crate::icons::Icon::Video,
+				camera_rect,
+				colors.positive,
+			);
+			ui.interact(
+				camera_rect,
+				ui.scope_id().with(("voice-channel-camera", channel.id)),
+				egui::Sense::hover(),
+			)
+			.on_hover_text(crate::i18n::translate("voice-voice-participant-camera-on"));
 		}
 		if elapsed.is_some() && ui.is_rect_visible(response.rect) {
 			ui.ctx()
@@ -857,7 +886,7 @@ impl MessagingUi {
 						status_icon(
 							ui,
 							crate::icons::Icon::Video,
-							colors.muted,
+							colors.positive,
 							"voice-voice-participant-camera-on",
 						);
 					}
@@ -5299,6 +5328,19 @@ fn shown_participant(state: &State, entry: &RosterEntry) -> Participant {
 	participant
 }
 
+fn channel_has_camera(state: &State, channel: Id) -> bool {
+	state
+		.voice
+		.active
+		.as_ref()
+		.is_some_and(|call| call.channel == channel && call.phase != Phase::Failed && call.camera)
+		|| state
+			.voice
+			.roster
+			.iter()
+			.any(|entry| entry.channel == channel && shown_participant(state, entry).video)
+}
+
 fn inactive_recipient(state: &State, channel: Id, user: Id) -> bool {
 	state.voice.active.as_ref().is_some_and(|call| {
 		call.channel == channel
@@ -5542,22 +5584,28 @@ mod tests {
 	#[test]
 	fn roster_camera_follows_local_toggle_before_the_gateway_echo() {
 		let mut state = test_support::call_demo_state();
-		let call = state.voice.active.as_mut().unwrap();
-		call.camera = true;
+		let channel = state.voice.active.as_ref().unwrap().channel;
+		state.voice.roster.clear();
+		state.voice.active.as_mut().unwrap().camera = true;
 		let mut entry = RosterEntry {
 			guild: Id(10),
-			channel: call.channel,
-			participant: call.participants[0],
+			channel,
+			participant: state.voice.active.as_ref().unwrap().participants[0],
 			member: None,
 		};
 		assert!(shown_participant(&state, &entry).video);
+		assert!(channel_has_camera(&state, channel));
 
 		state.voice.active.as_mut().unwrap().camera = false;
 		entry.participant.video = true;
+		state.voice.roster.push(entry.clone());
 		assert!(!shown_participant(&state, &entry).video);
+		assert!(!channel_has_camera(&state, channel));
 
 		entry.participant.user = Id(2);
+		state.voice.roster.push(entry.clone());
 		assert!(shown_participant(&state, &entry).video);
+		assert!(channel_has_camera(&state, channel));
 	}
 
 	#[test]
