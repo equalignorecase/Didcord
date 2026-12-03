@@ -4386,6 +4386,19 @@ impl MessagingUi {
                             && let Some(command) = state.request_application_commands(channel, true) {
                             commands.push(command);
                         }
+                        if let Some(request) = self.slash_commands.autocomplete_request.take()
+                            && let Some(command) = state.prepare_application_command_autocomplete(
+                                request.command_id,
+                                &request.path,
+                                &request.values,
+                                &request.focused_option,
+                            )
+                        {
+                            commands.push(command);
+                        }
+                        if self.slash_commands.active.is_none() {
+                            state.clear_autocomplete();
+                        }
                         let slash_run = std::mem::take(&mut self.slash_commands.run)
                             && keyboard_enabled && !self.ime_active && !ime_this_frame
                             && self.slash_commands.can_submit(state, channel);

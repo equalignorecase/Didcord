@@ -106,6 +106,24 @@ pub struct Choice {
 	pub value: Value,
 }
 
+impl Choice {
+	pub fn valid_autocomplete(&self) -> bool {
+		description(&self.name)
+			&& match &self.value {
+				Value::String(s) => {
+					s.len() <= 400 && s.chars().count() <= 100 && !s.chars().any(char::is_control)
+				}
+				Value::Integer(n) => (-SAFE_INTEGER..=SAFE_INTEGER).contains(n),
+				Value::Number(n) => n.is_finite() && n.abs() <= SAFE_INTEGER as f64,
+				Value::Boolean(_) => false,
+			}
+	}
+
+	pub fn heap_bytes(&self) -> usize {
+		size_of::<Self>() + self.name.capacity() + self.value.heap_bytes()
+	}
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Value {
@@ -145,6 +163,8 @@ pub struct Argument {
 	pub value: Option<Value>,
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub options: Vec<Argument>,
+	#[serde(default, skip_serializing_if = "is_false")]
+	pub focused: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -498,6 +518,7 @@ impl Command {
 				name: option.name.clone(),
 				value: Some(option.parse(value)?),
 				options: Vec::new(),
+				focused: false,
 			});
 		}
 		for depth in (0..path.len()).rev() {
@@ -511,6 +532,7 @@ impl Command {
 				name: selected.name.clone(),
 				value: None,
 				options,
+				focused: false,
 			}];
 		}
 		let invocation = Invocation {
@@ -519,6 +541,77 @@ impl Command {
 		};
 		if !invocation.valid() {
 			return Err("Command submission exceeds its limits");
+		}
+		Ok(invocation)
+	}
+
+	/// Builds a bounded Interaction type 4 (autocomplete) invocation for one focused
+	/// autocomplete-enabled option. Other valid filled sibling options are included as context.
+	pub fn autocomplete_invocation(
+		&self,
+		path: &[String],
+		values: &[(String, String)],
+		focused_option: &str,
+	) -> Result<Invocation, &'static str> {
+		if !self.valid() || values.len() > 25 {
+			return Err("Invalid command schema or too many values");
+		}
+		let schema = self.options_at(path)?;
+		if !schema
+			.iter()
+			.any(|o| o.name == focused_option && o.autocomplete && matches!(o.kind, 3 | 4 | 10))
+		{
+			return Err("Option does not support autocomplete");
+		}
+		let mut options = Vec::new();
+		for option in schema {
+			let raw = values
+				.iter()
+				.find(|(name, _)| *name == option.name)
+				.map(|(_, value)| value.as_str())
+				.unwrap_or("");
+			if option.name == focused_option {
+				let bounded: String = raw.chars().filter(|c| !c.is_control()).take(100).collect();
+				options.push(Argument {
+					kind: option.kind,
+					name: option.name.clone(),
+					value: Some(Value::String(bounded)),
+					options: Vec::new(),
+					focused: true,
+				});
+			} else if !raw.is_empty()
+				&& option.kind != 11
+				&& let Ok(parsed) = option.parse(raw)
+			{
+				options.push(Argument {
+					kind: option.kind,
+					name: option.name.clone(),
+					value: Some(parsed),
+					options: Vec::new(),
+					focused: false,
+				});
+			}
+		}
+		for depth in (0..path.len()).rev() {
+			let mut branch = &self.options;
+			for part in &path[..depth] {
+				branch = &branch.iter().find(|o| o.name == *part).unwrap().options;
+			}
+			let selected = branch.iter().find(|o| o.name == path[depth]).unwrap();
+			options = vec![Argument {
+				kind: selected.kind,
+				name: selected.name.clone(),
+				value: None,
+				options,
+				focused: false,
+			}];
+		}
+		let invocation = Invocation {
+			command: self.clone(),
+			options,
+		};
+		if !invocation.valid_autocomplete() {
+			return Err("Autocomplete request exceeds its limits");
 		}
 		Ok(invocation)
 	}
@@ -536,7 +629,7 @@ fn arguments_valid(schema: &[CommandOption], values: &[Argument]) -> bool {
 		else {
 			return false;
 		};
-		if !names.insert(&value.name) {
+		if !names.insert(&value.name) || value.focused {
 			return false;
 		}
 		if option.kind <= 2 {
@@ -553,6 +646,50 @@ fn arguments_valid(schema: &[CommandOption], values: &[Argument]) -> bool {
 		.iter()
 		.all(|o| !o.required || values.iter().any(|v| v.name == o.name))
 }
+
+fn arguments_valid_autocomplete(
+	schema: &[CommandOption],
+	values: &[Argument],
+	focused: &mut usize,
+) -> bool {
+	if values.len() > 25 || schema.iter().any(|o| o.kind <= 2) && values.len() != 1 {
+		return false;
+	}
+	let mut names = BTreeSet::new();
+	for value in values {
+		let Some(option) = schema
+			.iter()
+			.find(|o| o.name == value.name && o.kind == value.kind)
+		else {
+			return false;
+		};
+		if !names.insert(&value.name) {
+			return false;
+		}
+		if option.kind <= 2 {
+			if value.focused
+				|| value.value.is_some()
+				|| !arguments_valid_autocomplete(&option.options, &value.options, focused)
+			{
+				return false;
+			}
+		} else if !value.options.is_empty() {
+			return false;
+		} else if value.focused {
+			*focused += 1;
+			if !option.autocomplete
+				|| !matches!(option.kind, 3 | 4 | 10)
+				|| !matches!(&value.value, Some(Value::String(s)) if s.len() <= 400 && s.chars().count() <= 100 && !s.chars().any(char::is_control))
+			{
+				return false;
+			}
+		} else if !value.value.as_ref().is_some_and(|v| option.value_valid(v)) {
+			return false;
+		}
+	}
+	true
+}
+
 impl Argument {
 	fn wire_bytes(&self) -> usize {
 		64 + text_bytes(&self.name)
@@ -564,6 +701,16 @@ impl Invocation {
 	pub fn valid(&self) -> bool {
 		self.command.valid()
 			&& arguments_valid(&self.command.options, &self.options)
+			&& self.command.wire_bytes()
+				+ self.options.iter().map(Argument::wire_bytes).sum::<usize>()
+				+ 1024 <= MAX_SUBMISSION_BYTES
+	}
+
+	pub fn valid_autocomplete(&self) -> bool {
+		let mut focused = 0;
+		self.command.valid()
+			&& arguments_valid_autocomplete(&self.command.options, &self.options, &mut focused)
+			&& focused == 1
 			&& self.command.wire_bytes()
 				+ self.options.iter().map(Argument::wire_bytes).sum::<usize>()
 				+ 1024 <= MAX_SUBMISSION_BYTES

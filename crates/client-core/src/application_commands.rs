@@ -259,6 +259,7 @@ impl State {
 			}
 		}
 		let application = command.application_id;
+		self.interactions.autocomplete.clear();
 		self.begin_interaction(
 			application,
 			None,
@@ -268,6 +269,79 @@ impl State {
 			},
 		)
 		.ok_or("Application interaction could not be started")
+	}
+
+	/// Prepares a non-blocking Interaction type 4 autocomplete request for one focused option.
+	pub fn prepare_application_command_autocomplete(
+		&mut self,
+		command_id: Id,
+		path: &[String],
+		values: &[(String, String)],
+		focused_option: &str,
+	) -> Option<Command> {
+		let channel = self.selected?;
+		if !self.can_request_application_commands(channel)
+			|| !self.interactions_allowed()
+			|| self.interactions.busy()
+			|| self.interactions.modal.is_some()
+		{
+			return None;
+		}
+		let catalog = &self.application_commands;
+		if !self.application_commands_cover(channel) || catalog.loading || catalog.error.is_some() {
+			return None;
+		}
+		let command = catalog.commands.iter().find(|c| c.id == command_id)?;
+		if !self.can_use_application_command(channel, command) {
+			return None;
+		}
+		let guild_id = self.channel(channel)?.guild;
+		let application_id = command.application_id;
+		let invocation = command
+			.autocomplete_invocation(path, values, focused_option)
+			.ok()?;
+		let query = values
+			.iter()
+			.find(|(name, _)| name == focused_option)
+			.map(|(_, value)| value.chars().take(100).collect::<String>())
+			.unwrap_or_default();
+		self.interactions.sequence = self.interactions.sequence.wrapping_add(1);
+		let request = self.interactions.sequence;
+		let nonce = crate::fingerprint::nonce(
+			std::time::SystemTime::now()
+				.duration_since(std::time::UNIX_EPOCH)
+				.unwrap_or_default()
+				.as_millis(),
+			request,
+		);
+		let same_target =
+			self.interactions
+				.autocomplete
+				.matches(channel, command_id, focused_option);
+		if !same_target {
+			self.interactions.autocomplete.choices.clear();
+		}
+		self.interactions.autocomplete.nonce = Some(nonce.clone());
+		self.interactions.autocomplete.channel = Some(channel);
+		self.interactions.autocomplete.command_id = Some(command_id);
+		self.interactions.autocomplete.option_name = Some(focused_option.to_owned());
+		self.interactions.autocomplete.query = query;
+		self.interactions.autocomplete.loading = true;
+		self.interactions.autocomplete.deadline =
+			Some(std::time::Instant::now() + std::time::Duration::from_secs(10));
+		self.revision = self.revision.wrapping_add(1);
+		Some(Command::Interaction(interactions::Request {
+			request,
+			nonce,
+			application_id,
+			channel_id: channel,
+			guild_id,
+			message_id: None,
+			message_flags: 0,
+			data: interactions::Data::Autocomplete {
+				invocation: Box::new(invocation),
+			},
+		}))
 	}
 }
 
@@ -596,6 +670,7 @@ mod tests {
 						name: "text".into(),
 						value: Some(schema::Value::String(String::new())),
 						options: Vec::new(),
+						focused: false,
 					}],
 				}
 				.valid()
@@ -739,5 +814,77 @@ mod tests {
 			"sibling channels share the guild index"
 		);
 		assert!(state.request_application_commands(Id(3), true).is_some());
+	}
+
+	#[test]
+	fn autocomplete_request_correlates_nonce_ignores_stale_and_stays_non_blocking() {
+		let mut state = bot_state();
+		let channel = Id(2);
+		let mut cmd = command();
+		cmd.options = vec![schema::CommandOption {
+			kind: 3,
+			name: "track".into(),
+			description: "Track query".into(),
+			autocomplete: true,
+			..Default::default()
+		}];
+		let Some(Command::ApplicationCommands { request, .. }) =
+			state.request_application_commands(channel, false)
+		else {
+			panic!("request");
+		};
+		state.apply_application_commands(channel, request, Ok(vec![cmd]));
+
+		let Some(Command::Interaction(req)) = state.prepare_application_command_autocomplete(
+			Id(4),
+			&[],
+			&[("track".into(), "lofi".into())],
+			"track",
+		) else {
+			panic!("expected autocomplete command");
+		};
+		assert!(
+			!state.interactions.busy(),
+			"autocomplete must not block submissions"
+		);
+		assert!(state.interactions.autocomplete.loading);
+		assert!(req.valid());
+
+		// Stale nonce is ignored.
+		state
+			.apply_interaction(interactions::Event::AutocompleteResult {
+				nonce: "999999".into(),
+				choices: vec![schema::Choice {
+					name: "Stale".into(),
+					value: schema::Value::String("stale".into()),
+				}],
+			})
+			.unwrap();
+		assert!(state.interactions.autocomplete.choices.is_empty());
+		assert!(state.interactions.autocomplete.loading);
+
+		// Matching nonce populates bounded choices and clears loading.
+		state
+			.apply_interaction(interactions::Event::AutocompleteResult {
+				nonce: req.nonce,
+				choices: vec![schema::Choice {
+					name: "Lofi Hip Hop".into(),
+					value: schema::Value::String("lofi-hip-hop".into()),
+				}],
+			})
+			.unwrap();
+		assert!(!state.interactions.autocomplete.loading);
+		assert_eq!(state.interactions.autocomplete.choices.len(), 1);
+		assert_eq!(
+			state.interactions.autocomplete.choices[0].name,
+			"Lofi Hip Hop"
+		);
+
+		// Non-autocomplete option cannot trigger autocomplete.
+		assert!(
+			state
+				.prepare_application_command_autocomplete(Id(4), &[], &[], "missing")
+				.is_none()
+		);
 	}
 }

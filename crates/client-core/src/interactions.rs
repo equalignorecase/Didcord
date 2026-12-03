@@ -35,6 +35,16 @@ impl Request {
 							.is_none_or(|guild| Some(guild) == self.guild_id)
 						&& invocation.valid()
 				}
+				Data::Autocomplete { invocation } => {
+					self.message_id.is_none()
+						&& self.message_flags == 0
+						&& self.application_id == invocation.command.application_id
+						&& invocation
+							.command
+							.guild_id
+							.is_none_or(|guild| Some(guild) == self.guild_id)
+						&& invocation.valid_autocomplete()
+				}
 				Data::Component {
 					custom_id,
 					component_type,
@@ -64,6 +74,9 @@ impl Request {
 }
 pub enum Data {
 	ApplicationCommand {
+		invocation: Box<model::application_commands::Invocation>,
+	},
+	Autocomplete {
 		invocation: Box<model::application_commands::Invocation>,
 	},
 	Component {
@@ -101,6 +114,10 @@ pub enum Event {
 		nonce: String,
 		modal: Box<Modal>,
 	},
+	AutocompleteResult {
+		nonce: String,
+		choices: Vec<model::application_commands::Choice>,
+	},
 	Ephemeral(Box<Message>),
 }
 impl Event {
@@ -116,8 +133,36 @@ impl Event {
 					+ modal.custom_id.capacity()
 					+ model::component_bytes(&modal.components)
 			}
+			Self::AutocompleteResult { nonce, choices } => {
+				nonce.capacity()
+					+ choices
+						.iter()
+						.map(model::application_commands::Choice::heap_bytes)
+						.sum::<usize>()
+			}
 			Self::Ephemeral(m) => m.bytes(),
 		}
+	}
+}
+#[derive(Default)]
+pub struct AutocompleteState {
+	pub nonce: Option<String>,
+	pub channel: Option<Id>,
+	pub command_id: Option<Id>,
+	pub option_name: Option<String>,
+	pub query: String,
+	pub loading: bool,
+	pub choices: Vec<model::application_commands::Choice>,
+	pub deadline: Option<Instant>,
+}
+impl AutocompleteState {
+	pub fn clear(&mut self) {
+		*self = Self::default();
+	}
+	pub fn matches(&self, channel: Id, command_id: Id, option_name: &str) -> bool {
+		self.channel == Some(channel)
+			&& self.command_id == Some(command_id)
+			&& self.option_name.as_deref() == Some(option_name)
 	}
 }
 pub struct Pending {
@@ -134,7 +179,8 @@ pub struct Interactions {
 	pub modal: Option<Modal>,
 	pub error: Option<&'static str>,
 	pub ephemeral: Vec<Message>,
-	sequence: u64,
+	pub autocomplete: AutocompleteState,
+	pub(crate) sequence: u64,
 	modal_channel: Option<Id>,
 	// A success acknowledgement can precede the modal dispatch.
 	completed: Option<Pending>,
@@ -149,6 +195,7 @@ impl Interactions {
 		self.modal = None;
 		self.modal_channel = None;
 		self.ephemeral.clear();
+		self.autocomplete.clear();
 		self.error = None;
 	}
 }
@@ -350,9 +397,20 @@ impl State {
 		if !self.interactions_allowed()
 			&& (self.interactions.busy()
 				|| self.interactions.modal.is_some()
-				|| !self.interactions.ephemeral.is_empty())
+				|| !self.interactions.ephemeral.is_empty()
+				|| self.interactions.autocomplete.nonce.is_some()
+				|| !self.interactions.autocomplete.choices.is_empty())
 		{
 			self.interactions.reset();
+		}
+		if self
+			.interactions
+			.autocomplete
+			.deadline
+			.is_some_and(|deadline| now >= deadline)
+		{
+			self.interactions.autocomplete.loading = false;
+			self.interactions.autocomplete.deadline = None;
 		}
 		if self
 			.interactions
@@ -371,6 +429,15 @@ impl State {
 			.is_some_and(|p| now >= p.deadline)
 		{
 			self.interactions.completed = None;
+		}
+	}
+	pub fn clear_autocomplete(&mut self) {
+		if self.interactions.autocomplete.nonce.is_some()
+			|| !self.interactions.autocomplete.choices.is_empty()
+			|| self.interactions.autocomplete.loading
+		{
+			self.interactions.autocomplete.clear();
+			self.revision = self.revision.wrapping_add(1);
 		}
 	}
 	pub fn apply_interaction(&mut self, event: Event) -> Result<(), &'static str> {
@@ -426,6 +493,21 @@ impl State {
 				self.interactions.modal = Some(*modal);
 				self.interactions.error = None;
 			}
+			Event::AutocompleteResult { nonce, choices } => {
+				let ac = &mut self.interactions.autocomplete;
+				if ac.nonce.as_deref() != Some(nonce.as_str())
+					|| ac.channel != self.selected
+					|| choices.len() > 25
+					|| !choices
+						.iter()
+						.all(model::application_commands::Choice::valid_autocomplete)
+				{
+					return Ok(());
+				}
+				ac.choices = choices;
+				ac.loading = false;
+				ac.deadline = None;
+			}
 			Event::Success { nonce } => {
 				if self
 					.interactions
@@ -442,15 +524,27 @@ impl State {
 					self.interactions.error = None;
 				}
 			}
-			Event::Failed { nonce } => self.interaction_failed(
-				&nonce,
-				"The application could not complete this interaction",
-			),
+			Event::Failed { nonce } => {
+				if self.interactions.autocomplete.nonce.as_deref() == Some(nonce.as_str()) {
+					self.interactions.autocomplete.loading = false;
+					self.interactions.autocomplete.deadline = None;
+				} else {
+					self.interaction_failed(
+						&nonce,
+						"The application could not complete this interaction",
+					);
+				}
+			}
 			Event::Submitted {
 				nonce,
 				result: Err(failure),
 			} => {
-				self.interaction_failed(&nonce, failure.label());
+				if self.interactions.autocomplete.nonce.as_deref() == Some(nonce.as_str()) {
+					self.interactions.autocomplete.loading = false;
+					self.interactions.autocomplete.deadline = None;
+				} else {
+					self.interaction_failed(&nonce, failure.label());
+				}
 				if failure.ends_session() {
 					self.fail(failure);
 				}
@@ -463,6 +557,9 @@ impl State {
 					&& pending.nonce == nonce
 				{
 					pending.deadline = Instant::now() + Duration::from_secs(30);
+				} else if self.interactions.autocomplete.nonce.as_deref() == Some(nonce.as_str()) {
+					self.interactions.autocomplete.deadline =
+						Some(Instant::now() + Duration::from_secs(10));
 				}
 			}
 		}

@@ -32,6 +32,11 @@ struct Modal {
 	title: String,
 	components: Vec<model::Component>,
 }
+#[derive(Deserialize)]
+struct AutocompleteResponse {
+	#[serde(default)]
+	choices: Vec<model::application_commands::Choice>,
+}
 pub(super) fn event(name: &str, bytes: &[u8]) -> Result<Option<Event>, Failure> {
 	if bytes.len() > 256 * 1024 {
 		return Ok(None);
@@ -49,6 +54,23 @@ pub(super) fn event(name: &str, bytes: &[u8]) -> Result<Option<Event>, Failure> 
 	let event = match name {
 		"INTERACTION_SUCCESS" => interactions::Event::Success { nonce },
 		"INTERACTION_FAILURE" => interactions::Event::Failed { nonce },
+		"APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE" => {
+			let Ok(response) = serde_json::from_slice::<AutocompleteResponse>(bytes) else {
+				return Ok(None);
+			};
+			if response.choices.len() > 25
+				|| !response
+					.choices
+					.iter()
+					.all(model::application_commands::Choice::valid_autocomplete)
+			{
+				return Ok(None);
+			}
+			interactions::Event::AutocompleteResult {
+				nonce,
+				choices: response.choices,
+			}
+		}
 		"INTERACTION_MODAL_CREATE" => {
 			let Ok(modal) = serde_json::from_slice::<Modal>(bytes) else {
 				return Ok(None);
@@ -78,4 +100,48 @@ pub(super) fn event(name: &str, bytes: &[u8]) -> Result<Option<Event>, Failure> 
 		_ => return Ok(None),
 	};
 	Ok(Some(Event::Interaction(event)))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use model::application_commands::Value;
+
+	#[test]
+	fn autocomplete_response_parses_bounded_choices_and_rejects_oversized_or_malformed() {
+		let ok = br#"{"nonce":"98765","choices":[{"name":"Lofi Beats","value":"lofi"},{"name":"Count","value":42}]}"#;
+		let Some(Event::Interaction(interactions::Event::AutocompleteResult { nonce, choices })) =
+			event("APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE", ok).unwrap()
+		else {
+			panic!("expected AutocompleteResult");
+		};
+		assert_eq!(nonce, "98765");
+		assert_eq!(choices.len(), 2);
+		assert_eq!(choices[0].name, "Lofi Beats");
+		assert_eq!(choices[0].value, Value::String("lofi".into()));
+		assert_eq!(choices[1].value, Value::Integer(42));
+
+		// >25 choices rejected cleanly without terminating the gateway session.
+		let too_many = serde_json::json!({
+			"nonce": "123",
+			"choices": (0..26).map(|i| serde_json::json!({"name": format!("Item {i}"), "value": format!("v{i}")})).collect::<Vec<_>>()
+		})
+		.to_string();
+		assert!(
+			event(
+				"APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE",
+				too_many.as_bytes()
+			)
+			.unwrap()
+			.is_none()
+		);
+
+		// Control character in choice name rejected.
+		let bad_ctrl = br#"{"nonce":"123","choices":[{"name":"bad\nname","value":"ok"}]}"#;
+		assert!(
+			event("APPLICATION_COMMAND_AUTOCOMPLETE_RESPONSE", bad_ctrl)
+				.unwrap()
+				.is_none()
+		);
+	}
 }
