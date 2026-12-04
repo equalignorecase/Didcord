@@ -821,6 +821,11 @@ impl Connection {
                                             _=wait_for_takeover(takeover,(channel,request))=>return,
                                             result=api.ring_call(channel,recipient,stop)=>result,
                                         };
+                                        let action=if stop {"stop-ringing"} else {"ring"};
+                                        match &result {
+                                            Ok(())=>crate::voice::note(diagnostics::Level::Info,"DM ringing request accepted",&[("action",action.into())]),
+                                            Err(failure)=>crate::voice::note(diagnostics::Level::Error,"DM ringing request failed",&[("action",action.into()),("reason",failure.label().into())]),
+                                        }
                                         if let Err(failure)=result {
                                             if !stop {let _=voice_send.try_send(V::Leave{channel,request});}
                                             let _=emit(Event::Voice(E::Failed{channel,request,message:failure.label()}));

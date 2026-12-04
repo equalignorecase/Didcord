@@ -342,7 +342,7 @@ const AUDIO_UNAVAILABLE: &str =
 
 /// One call-lifecycle line. Every field is a constant or a number, so an attached log needs no
 /// redaction; the owner's log level decides whether the line is kept.
-fn note(level: Level, label: &'static str, fields: &[(&'static str, Value)]) {
+pub(super) fn note(level: Level, label: &'static str, fields: &[(&'static str, Value)]) {
 	diagnostics::record_fields(Category::Call, level, label, fields);
 }
 
@@ -623,6 +623,7 @@ impl Voice {
 				live.negotiation = None; // Zeroize the extra negotiation credentials now.
 				live.audio
 					.set_ready(negotiated_media(true, live.media_ready));
+				note(Level::Info, "voice session confirmed", &[]);
 			}
 			return None;
 		}
