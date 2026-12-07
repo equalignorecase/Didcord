@@ -834,9 +834,8 @@ impl Connection {
                                                 ],
                                             ),
                                         }
-                                        if let Err((failure,_))=result {
-                                            if !stop {let _=voice_send.try_send(V::Leave{channel,request});}
-                                            let _=emit(Event::Voice(E::Failed{channel,request,message:failure.label()}));
+                                        if let Err((failure,code))=result {
+                                            let _=emit(Event::Voice(dm_ring_failure(&voice_send,channel,request,stop,failure,code)));
                                             if failure.ends_session(){api.stop_with(failure);publish_terminal(&finished, api.stop_reason().unwrap_or(failure));ring_wake.request_repaint();}
                                         }
                                     })));
@@ -1922,6 +1921,33 @@ fn abandonment_blocks_join(
 	pending.is_some() && matches!(control, client_core::voice::Command::Join { .. })
 }
 
+fn dm_ring_failure(
+	sender: &mpsc::Sender<client_core::voice::Command>,
+	channel: model::Id,
+	request: u64,
+	stop: bool,
+	failure: Failure,
+	code: Option<u32>,
+) -> client_core::voice::Event {
+	use client_core::voice::{Command, Event};
+	// The confirmed voice session is separate from permission to notify the recipient.
+	if !stop && failure == Failure::Forbidden && code == Some(50013) {
+		return Event::RingFailed {
+			channel,
+			request,
+			message: "Discord refused to ring. The call is still open.",
+		};
+	}
+	if !stop {
+		let _ = sender.try_send(Command::Leave { channel, request });
+	}
+	Event::Failed {
+		channel,
+		request,
+		message: failure.label(),
+	}
+}
+
 // Ring only after the media adapter confirms transport allocation, and only once per current call.
 fn ring_action(
 	control: client_core::voice::Command,
@@ -2035,6 +2061,38 @@ fn scope_history_failure(event: Event, channel: model::Id, request: u64) -> Even
 
 #[cfg(test)]
 mod tests {
+	#[test]
+	fn denied_dm_ring_preserves_the_confirmed_voice_session() {
+		use client_core::voice::{Command, Event};
+		let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
+		let channel = model::Id(12);
+		let request = 7;
+		assert!(matches!(
+			super::dm_ring_failure(&sender, channel, request, false, Failure::Forbidden, Some(50013)),
+			Event::RingFailed { channel: id, request: 7, .. } if id == channel
+		));
+		assert!(matches!(
+			receiver.try_recv(),
+			Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+		));
+
+		assert!(matches!(
+			super::dm_ring_failure(
+				&sender,
+				channel,
+				request,
+				false,
+				Failure::Forbidden,
+				Some(50001)
+			),
+			Event::Failed { .. }
+		));
+		assert!(matches!(
+			receiver.try_recv(),
+			Ok(Command::Leave { channel: id, request: 7 }) if id == channel
+		));
+	}
+
 	#[test]
 	fn late_terminal_report_cannot_replace_account_attention_with_credential_expiry() {
 		let (finished, seen) = tokio::sync::watch::channel(None);
