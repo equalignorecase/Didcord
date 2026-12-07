@@ -146,6 +146,8 @@ struct Extras<'a> {
 	context: Option<client_core::fingerprint::MessageContext>,
 	/// Builds the JSON body after cooldown and route admission.
 	prepare: Option<&'a mut (dyn FnMut() -> Result<serde_json::Value, Failure> + Send)>,
+	/// Captures only the numeric service code when returning a generic denial.
+	forbidden_code: Option<&'a mut Option<u32>>,
 }
 
 enum RequestContent {
@@ -594,8 +596,7 @@ impl DiscordApi {
 			Extras {
 				retry,
 				challenge,
-				context: None,
-				prepare: None,
+				..Extras::default()
 			},
 		)
 		.await
@@ -619,7 +620,7 @@ impl DiscordApi {
 					retry,
 					challenge,
 					context: Some(context),
-					prepare: None,
+					..Extras::default()
 				},
 			)
 			.await?;
@@ -642,6 +643,7 @@ impl DiscordApi {
 			mut challenge,
 			context,
 			mut prepare,
+			forbidden_code,
 		} = extras;
 		// Only typed adapter methods construct paths. Never accept a URL or route from UI/content.
 		if !path.starts_with('/')
@@ -950,6 +952,9 @@ impl DiscordApi {
 					));
 				}
 				return Err(if status == StatusCode::FORBIDDEN {
+					if let Some(output) = forbidden_code {
+						*output = error.code.and_then(|code| u32::try_from(code).ok());
+					}
 					Failure::Forbidden
 				} else if status.is_server_error() && write {
 					Failure::Ambiguous
@@ -966,20 +971,27 @@ impl DiscordApi {
 		channel: model::Id,
 		recipient: Option<model::Id>,
 		stop: bool,
-	) -> Result<(), Failure> {
+	) -> Result<(), (Failure, Option<u32>)> {
 		let route = if stop { "stop-ringing" } else { "ring" };
 		let body = match recipient {
 			Some(recipient) => serde_json::json!({"recipients":[recipient]}),
 			None if stop => serde_json::json!({}),
 			None => serde_json::json!({"recipients":null}),
 		};
-		self.request(
+		let mut forbidden_code = None;
+		self.request_with_content(
 			Method::POST,
 			&format!("/channels/{channel}/call/{route}"),
-			Some(body),
+			Some(RequestContent::Json(body)),
+			MAX_WIRE,
+			Extras {
+				forbidden_code: Some(&mut forbidden_code),
+				..Extras::default()
+			},
 		)
 		.await
 		.map(|_| ())
+		.map_err(|failure| (failure, forbidden_code))
 	}
 	// https://docs.discord.com/developers/resources/invite#get-invite
 	async fn invite(&self, code: &str) -> Result<model::InvitePreview, Failure> {
@@ -3824,10 +3836,20 @@ mod tests {
 		.unwrap();
 		api.base = format!("http://{}", listener.local_addr().unwrap());
 		let server = tokio::spawn(async move {
-			for (route, body) in [
-				("ring", serde_json::json!({"recipients":null})),
-				("stop-ringing", serde_json::json!({"recipients":["1"]})),
-				("stop-ringing", serde_json::json!({})),
+			for (route, body, forbidden) in [
+				("ring", serde_json::json!({"recipients":null}), None),
+				(
+					"stop-ringing",
+					serde_json::json!({"recipients":["1"]}),
+					None,
+				),
+				("stop-ringing", serde_json::json!({}), None),
+				(
+					"ring",
+					serde_json::json!({"recipients":null}),
+					Some(r#"{"code":50013,"message":"synthetic"}"#),
+				),
+				("ring", serde_json::json!({"recipients":null}), Some("{}")),
 			] {
 				let (mut stream, _) = listener.accept().await.unwrap();
 				let mut bytes = vec![0; 4096];
@@ -3837,7 +3859,17 @@ mod tests {
 				let actual: serde_json::Value =
 					serde_json::from_str(text.split_once("\r\n\r\n").unwrap().1).unwrap();
 				assert_eq!(actual, body);
-				stream.write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+				let response = match forbidden {
+					Some(body) => format!(
+						"HTTP/1.1 403 Forbidden\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+						body.len()
+					),
+					None => {
+						"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+							.into()
+					}
+				};
+				stream.write_all(response.as_bytes()).await.unwrap();
 			}
 		});
 		api.ring_call(model::Id(2), None, false).await.unwrap();
@@ -3845,6 +3877,12 @@ mod tests {
 			.await
 			.unwrap();
 		api.ring_call(model::Id(2), None, true).await.unwrap();
+		for code in [Some(50013), None] {
+			assert_eq!(
+				api.ring_call(model::Id(2), None, false).await,
+				Err((Failure::Forbidden, code))
+			);
+		}
 		server.await.unwrap();
 	}
 	/// A forward is an ordinary message create on the wire, and a captcha answer to it fails

@@ -313,7 +313,8 @@ static status messages; no identifiers, tokens, audio or raw signaling are logge
 
 For DM calls, the opt-in diagnostic log records `voice session confirmed` when Didcord
 accepts confirmation for the current attempt. The initial ringing and stop-ringing requests
-record their outcomes separately, with a fixed failure reason when available.
+record their outcomes separately, with a fixed failure reason and the numeric Discord
+code when present in a generic forbidden response.
 `media started` marks local worker startup.
 
 Audio-device opening has a 20-second deadline after encrypted readiness, including device changes.

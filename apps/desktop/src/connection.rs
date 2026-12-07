@@ -759,7 +759,7 @@ impl Connection {
                                         _=wait_for_recipient_invalidation(members,available,control,call_metadata,call_members)=>return,
                                         result=api.ring_call(channel,Some(recipient),stop)=>result,
                                     };
-                                    if let Err(failure)=result {
+                                    if let Err((failure,_))=result {
                                         let _=emit(Event::Voice(E::RingFailed{channel,request,message:failure.label()}));
                                         if failure.ends_session(){api.stop_with(failure);publish_terminal(&finished, api.stop_reason().unwrap_or(failure));}
                                     }
@@ -824,9 +824,17 @@ impl Connection {
                                         let action=if stop {"stop-ringing"} else {"ring"};
                                         match &result {
                                             Ok(())=>crate::voice::note(diagnostics::Level::Info,"DM ringing request accepted",&[("action",action.into())]),
-                                            Err(failure)=>crate::voice::note(diagnostics::Level::Error,"DM ringing request failed",&[("action",action.into()),("reason",failure.label().into())]),
+                                            Err((failure,code))=>crate::voice::note(
+                                                diagnostics::Level::Error,
+                                                "DM ringing request failed",
+                                                &[
+                                                    ("action",action.into()),
+                                                    ("reason",failure.label().into()),
+                                                    ("discord_code",code.map_or("unavailable".into(), Into::into)),
+                                                ],
+                                            ),
                                         }
-                                        if let Err(failure)=result {
+                                        if let Err((failure,_))=result {
                                             if !stop {let _=voice_send.try_send(V::Leave{channel,request});}
                                             let _=emit(Event::Voice(E::Failed{channel,request,message:failure.label()}));
                                             if failure.ends_session(){api.stop_with(failure);publish_terminal(&finished, api.stop_reason().unwrap_or(failure));ring_wake.request_repaint();}
