@@ -311,6 +311,17 @@ UDP network path, securing audio, and opening audio devices. Negotiation errors 
 missing server Hello/Ready, transport key, DAVE group or transition execution. These are bounded,
 static status messages; no identifiers, tokens, audio or raw signaling are logged.
 
+For DM calls, the opt-in diagnostic log records `voice session confirmed` when Didcord
+accepts confirmation for the current attempt. The initial ringing and stop-ringing requests
+record their outcomes separately, with a fixed failure reason and the numeric Discord
+code when present in a generic forbidden response.
+`media started` marks local worker startup.
+
+If Discord denies initial ringing with code `50013` after voice confirmation,
+Didcord keeps the confirmed call open and shows a notice in the call stage.
+The recipient can use the existing Join action if Discord makes the call
+available in their DM. Didcord does not retry ringing.
+
 Audio-device opening has a 20-second deadline after encrypted readiness, including device changes.
 If a system device API stalls, local audio is disabled and departure is requested. The existing
 worker must retire before another call can open devices; a driver that never returns can require
