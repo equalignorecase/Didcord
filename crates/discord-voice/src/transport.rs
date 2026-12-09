@@ -58,11 +58,9 @@ fn negotiation_timeout(
 }
 
 fn endpoint(raw: &str) -> Result<String, &'static str> {
+	let raw = raw.trim();
 	if raw.len() > 256 {
 		return Err("Invalid Discord voice endpoint: too long");
-	}
-	if raw.contains('/') {
-		return Err("Invalid Discord voice endpoint: slash in host");
 	}
 	if raw.contains('@') {
 		return Err("Invalid Discord voice endpoint: @ in host");
@@ -73,12 +71,24 @@ fn endpoint(raw: &str) -> Result<String, &'static str> {
 	if raw.contains('#') {
 		return Err("Invalid Discord voice endpoint: fragment in host");
 	}
-	let url = url::Url::parse(&format!("wss://{raw}/?v=8"))
+	let source = if raw.contains("://") {
+		raw.to_owned()
+	} else {
+		format!("wss://{raw}")
+	};
+	let mut url = url::Url::parse(&source)
 		.map_err(|_| "Invalid Discord voice endpoint: invalid URL syntax")?;
+	if !matches!(url.path(), "" | "/") {
+		return Err("Invalid Discord voice endpoint: slash in host");
+	}
 	let host = url.host_str().ok_or("Missing Discord voice host")?;
 	if !host.ends_with(".discord.media") || url.username() != "" || url.password().is_some() {
 		return Err("Voice endpoint is outside Discord media");
 	}
+	url.set_scheme("wss")
+		.map_err(|_| "Invalid Discord voice endpoint: invalid URL syntax")?;
+	url.set_path("/");
+	url.set_query(Some("v=8"));
 	Ok(url.into())
 }
 fn public_ip(ip: IpAddr) -> bool {
@@ -2886,7 +2896,7 @@ mod tests {
 				"Invalid Discord voice endpoint: too long",
 			),
 			(
-				"voice.discord.media/",
+				"voice.discord.media/path",
 				"Invalid Discord voice endpoint: slash in host",
 			),
 			(
@@ -2911,6 +2921,9 @@ mod tests {
 	fn validated_endpoints_discovery_and_real_opus() {
 		assert!(endpoint("voice-1.discord.media:443").is_ok());
 		assert!(endpoint("sweetwater-12345.discord.media:2048").is_ok());
+		assert!(endpoint("voice-1.discord.media/").is_ok());
+		assert!(endpoint("wss://voice-1.discord.media").is_ok());
+		assert!(endpoint("wss://voice-1.discord.media/").is_ok());
 		for bad in [
 			"127.0.0.1",
 			"voice.discord.media.evil.test",
