@@ -78,9 +78,6 @@ fn endpoint(raw: &str) -> Result<String, &'static str> {
 	};
 	let mut url = url::Url::parse(&source)
 		.map_err(|_| "Invalid Discord voice endpoint: invalid URL syntax")?;
-	if !matches!(url.path(), "" | "/") {
-		return Err("Invalid Discord voice endpoint: slash in host");
-	}
 	let host = url.host_str().ok_or("Missing Discord voice host")?;
 	if !host.ends_with(".discord.media") || url.username() != "" || url.password().is_some() {
 		return Err("Voice endpoint is outside Discord media");
@@ -2896,10 +2893,6 @@ mod tests {
 				"Invalid Discord voice endpoint: too long",
 			),
 			(
-				"voice.discord.media/path",
-				"Invalid Discord voice endpoint: slash in host",
-			),
-			(
 				"voice.discord.media@",
 				"Invalid Discord voice endpoint: @ in host",
 			),
@@ -2924,10 +2917,32 @@ mod tests {
 		assert!(endpoint("voice-1.discord.media/").is_ok());
 		assert!(endpoint("wss://voice-1.discord.media").is_ok());
 		assert!(endpoint("wss://voice-1.discord.media/").is_ok());
+		for (source, expected) in [
+			("voice-1.discord.media", "wss://voice-1.discord.media/?v=8"),
+			("voice-1.discord.media/", "wss://voice-1.discord.media/?v=8"),
+			(
+				"voice-1.discord.media/ignored/path",
+				"wss://voice-1.discord.media/?v=8",
+			),
+			(
+				"wss://voice-1.discord.media/ignored",
+				"wss://voice-1.discord.media/?v=8",
+			),
+			(
+				"voice-1.discord.media:8443",
+				"wss://voice-1.discord.media:8443/?v=8",
+			),
+		] {
+			assert_eq!(endpoint(source).unwrap(), expected);
+		}
+		assert_eq!(
+			endpoint("  voice-1.discord.media:8443  ").unwrap(),
+			"wss://voice-1.discord.media:8443/?v=8"
+		);
 		for bad in [
 			"127.0.0.1",
 			"voice.discord.media.evil.test",
-			"voice.discord.media/path",
+			"voice.discord.media@evil.test",
 			"token@voice.discord.media",
 			"voice.discord.media?token=x",
 		] {
