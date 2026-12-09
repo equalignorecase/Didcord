@@ -1585,7 +1585,10 @@ async fn run_recoverable(
 				command=voice_controls.recv(), if voice_open && ready_at.is_some() => {
 					let Some(command)=command else {voice_open=false;continue;};
 					if let client_core::voice::Command::ConfirmSession {channel,request,revision}=command {
-						if let Some(event)=calls.confirm_session(channel,request,revision) {emit(event)?;}
+						match calls.confirm_session_result(channel,request,revision) {
+							Ok(event)=>emit(event)?,
+							Err(message)=>emit(Event::Voice(client_core::voice::Event::SessionConfirmationFailed{channel,request,revision,message}))?,
+						}
 						continue;
 					}
 					if let client_core::voice::Command::RequestSoundboardSounds { guild } = command {

@@ -58,16 +58,23 @@ fn negotiation_timeout(
 }
 
 fn endpoint(raw: &str) -> Result<String, &'static str> {
-	if raw.len() > 256
-		|| raw.contains('/')
-		|| raw.contains('@')
-		|| raw.contains('?')
-		|| raw.contains('#')
-	{
-		return Err("Invalid Discord voice endpoint");
+	if raw.len() > 256 {
+		return Err("Invalid Discord voice endpoint: too long");
+	}
+	if raw.contains('/') {
+		return Err("Invalid Discord voice endpoint: slash in host");
+	}
+	if raw.contains('@') {
+		return Err("Invalid Discord voice endpoint: @ in host");
+	}
+	if raw.contains('?') {
+		return Err("Invalid Discord voice endpoint: query in host");
+	}
+	if raw.contains('#') {
+		return Err("Invalid Discord voice endpoint: fragment in host");
 	}
 	let url = url::Url::parse(&format!("wss://{raw}/?v=8"))
-		.map_err(|_| "Invalid Discord voice endpoint")?;
+		.map_err(|_| "Invalid Discord voice endpoint: invalid URL syntax")?;
 	let host = url.host_str().ok_or("Missing Discord voice host")?;
 	if !host.ends_with(".discord.media") || url.username() != "" || url.password().is_some() {
 		return Err("Voice endpoint is outside Discord media");
@@ -2871,8 +2878,39 @@ mod tests {
 		}
 	}
 	#[test]
+	fn invalid_discord_voice_endpoint_rejection_is_specific() {
+		let too_long = "a".repeat(257);
+		for (raw, reason) in [
+			(
+				too_long.as_str(),
+				"Invalid Discord voice endpoint: too long",
+			),
+			(
+				"voice.discord.media/",
+				"Invalid Discord voice endpoint: slash in host",
+			),
+			(
+				"voice.discord.media@",
+				"Invalid Discord voice endpoint: @ in host",
+			),
+			(
+				"voice.discord.media?",
+				"Invalid Discord voice endpoint: query in host",
+			),
+			(
+				"voice.discord.media#",
+				"Invalid Discord voice endpoint: fragment in host",
+			),
+			("[", "Invalid Discord voice endpoint: invalid URL syntax"),
+		] {
+			assert_eq!(endpoint(raw).unwrap_err(), reason);
+		}
+	}
+
+	#[test]
 	fn validated_endpoints_discovery_and_real_opus() {
 		assert!(endpoint("voice-1.discord.media:443").is_ok());
+		assert!(endpoint("sweetwater-12345.discord.media:2048").is_ok());
 		for bad in [
 			"127.0.0.1",
 			"voice.discord.media.evil.test",
