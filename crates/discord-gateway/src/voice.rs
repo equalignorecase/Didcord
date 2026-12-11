@@ -267,25 +267,42 @@ impl Calls {
 		}
 		Ok(())
 	}
+	#[cfg(test)]
 	pub(super) fn confirm_session(
 		&mut self,
 		channel: Id,
 		request: u64,
 		revision: u64,
 	) -> Option<Event> {
-		if self.active != Some((channel, request))
-			|| self.allowed.get(&channel) != Some(&self.active_guild)
-			|| self.active_session.is_none()
-			|| self
-				.negotiation_server
-				.as_ref()
-				.is_none_or(|(_, endpoint)| endpoint.is_none())
-			|| self.negotiation_revision != revision
+		self.confirm_session_result(channel, request, revision).ok()
+	}
+	pub(super) fn confirm_session_result(
+		&mut self,
+		channel: Id,
+		request: u64,
+		revision: u64,
+	) -> Result<Event, &'static str> {
+		if self.active != Some((channel, request)) {
+			return Err("Call confirmation expired; no matching call");
+		}
+		if self.allowed.get(&channel) != Some(&self.active_guild) {
+			return Err("Call confirmation rejected; channel no longer allowed");
+		}
+		if self.active_session.is_none() {
+			return Err("Call confirmation rejected; Discord session is missing");
+		}
+		if self
+			.negotiation_server
+			.as_ref()
+			.is_none_or(|(_, endpoint)| endpoint.is_none())
 		{
-			return None;
+			return Err("Call confirmation rejected; voice server is missing");
+		}
+		if self.negotiation_revision != revision {
+			return Err("Call confirmation rejected; stale negotiation revision");
 		}
 		self.session_confirmed = true;
-		Some(Event::Voice(voice::Event::SessionConfirmed {
+		Ok(Event::Voice(voice::Event::SessionConfirmed {
 			channel,
 			request,
 			revision,
@@ -1849,11 +1866,10 @@ mod tests {
 				&emit,
 			)
 			.unwrap();
-		assert!(
-			calls
-				.confirm_session(Id(20), 5, calls.negotiation_revision)
-				.is_none()
-		);
+		assert!(matches!(
+			calls.confirm_session_result(Id(20), 5, calls.negotiation_revision),
+			Err("Call confirmation rejected; voice server is missing")
+		));
 		let server = |token, endpoint| {
 			serde_json::to_vec(&json!({ "channel_id":Id(20), "token":token, "endpoint":endpoint }))
 				.unwrap()

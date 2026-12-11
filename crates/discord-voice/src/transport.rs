@@ -8,7 +8,7 @@ use crate::{
 		retain_sources, spawn_decoder,
 	},
 };
-use client_core::voice::VoiceConnection;
+use client_core::{fingerprint::WebSocketFailure, voice::VoiceConnection};
 use futures_util::{SinkExt, StreamExt};
 use opus2::{Application, Bitrate, Channels, Encoder, SoftClip};
 use serde_json::{Value, json};
@@ -32,6 +32,26 @@ use tokio_tungstenite::{
 };
 use zeroize::Zeroizing;
 type Socket = WebSocketStream<wreq::Upgraded>;
+
+fn note_websocket_failure(attempt: &'static str, failure: WebSocketFailure) {
+	use ::diagnostics::{Category, Level, record_fields};
+	let fields = [("attempt", attempt.into()), ("stage", failure.stage.into())];
+	if let Some(status) = failure.status {
+		record_fields(
+			Category::Voice,
+			Level::Warn,
+			"signaling connection failed",
+			&[fields[0], fields[1], ("http_status", status.into())],
+		);
+	} else {
+		record_fields(
+			Category::Voice,
+			Level::Warn,
+			"signaling connection failed",
+			&fields,
+		);
+	}
+}
 /// Time a sole member gives the roster announcement before waiting for a peer.
 const PEER_GRACE: Duration = Duration::from_millis(500);
 
@@ -58,20 +78,46 @@ fn negotiation_timeout(
 }
 
 fn endpoint(raw: &str) -> Result<String, &'static str> {
-	if raw.len() > 256
-		|| raw.contains('/')
-		|| raw.contains('@')
-		|| raw.contains('?')
-		|| raw.contains('#')
-	{
-		return Err("Invalid Discord voice endpoint");
+	let raw = raw.trim();
+	if raw.len() > 256 {
+		return Err("Invalid Discord voice endpoint: too long");
 	}
-	let url = url::Url::parse(&format!("wss://{raw}/?v=8"))
-		.map_err(|_| "Invalid Discord voice endpoint")?;
+	if raw.contains('@') {
+		return Err("Invalid Discord voice endpoint: @ in host");
+	}
+	if raw.contains('?') {
+		return Err("Invalid Discord voice endpoint: query in host");
+	}
+	if raw.contains('#') {
+		return Err("Invalid Discord voice endpoint: fragment in host");
+	}
+	if raw.contains('\\')
+		|| raw
+			.bytes()
+			.any(|byte| byte.is_ascii_control() || byte.is_ascii_whitespace())
+	{
+		return Err("Invalid Discord voice endpoint: invalid URL characters");
+	}
+	let source = if raw.starts_with("//") {
+		format!("wss:{raw}")
+	} else if raw
+		.split_once("://")
+		.is_some_and(|(prefix, _)| !prefix.contains('/'))
+	{
+		raw.to_owned()
+	} else {
+		format!("wss://{raw}")
+	};
+	let mut url = url::Url::parse(&source)
+		.map_err(|_| "Invalid Discord voice endpoint: invalid URL syntax")?;
 	let host = url.host_str().ok_or("Missing Discord voice host")?;
 	if !host.ends_with(".discord.media") || url.username() != "" || url.password().is_some() {
 		return Err("Voice endpoint is outside Discord media");
 	}
+	if url.scheme() != "wss" {
+		return Err("Invalid Discord voice endpoint: insecure or unsupported scheme");
+	}
+	url.set_query(Some("v=8"));
 	Ok(url.into())
 }
 fn public_ip(ip: IpAddr) -> bool {
@@ -426,7 +472,10 @@ async fn run_inner(
 	)
 	.await
 	.map_err(|_| "Voice connection timed out")?
-	.map_err(|_| "Voice TLS connection failed")?;
+	.map_err(|failure| {
+		note_websocket_failure("join", failure);
+		"Voice TLS connection failed"
+	})?;
 	// Only voice-scoped credentials go to this validated endpoint; no account Authorization header.
 	json_send(&mut ws,json!({"op":0,"d":{"server_id":credentials.guild.unwrap_or(credentials.channel).to_string(),"user_id":credentials.user.to_string(),"session_id":credentials.session.expose(),"token":credentials.token.expose(),"video":video_capable,"streams":if camera.is_some(){vec![json!({"type":"video","rid":"100","quality":100})]}else{vec![]},"max_dave_protocol_version":1}})).await?;
 	let mut dave = Dave::with_identity(
@@ -573,12 +622,13 @@ async fn run_inner(
 			.await
 			{
 				Ok(Ok(replacement)) => replacement,
-				result => {
-					reconnect = Some(if result.is_err() {
-						"Voice resume timed out; rejoin the call"
-					} else {
-						"Voice resume failed; rejoin the call"
-					});
+				Ok(Err(failure)) => {
+					note_websocket_failure("resume", failure);
+					reconnect = Some("Voice resume failed; rejoin the call");
+					continue;
+				}
+				Err(_) => {
+					reconnect = Some("Voice resume timed out; rejoin the call");
 					continue;
 				}
 			};
@@ -1515,7 +1565,10 @@ async fn run_stream_inner(
 	)
 	.await
 	.map_err(|_| "Stream connection timed out")?
-	.map_err(|_| "Stream TLS connection failed")?;
+	.map_err(|failure| {
+		note_websocket_failure("stream", failure);
+		"Stream TLS connection failed"
+	})?;
 	json_send(
 		&mut ws,
 		json!({"op":0,"d":{
@@ -2871,12 +2924,80 @@ mod tests {
 		}
 	}
 	#[test]
+	fn invalid_discord_voice_endpoint_rejection_is_specific() {
+		let too_long = "a".repeat(257);
+		for (raw, reason) in [
+			(
+				too_long.as_str(),
+				"Invalid Discord voice endpoint: too long",
+			),
+			(
+				"voice.discord.media@",
+				"Invalid Discord voice endpoint: @ in host",
+			),
+			(
+				"voice.discord.media?",
+				"Invalid Discord voice endpoint: query in host",
+			),
+			(
+				"voice.discord.media#",
+				"Invalid Discord voice endpoint: fragment in host",
+			),
+			("[", "Invalid Discord voice endpoint: invalid URL syntax"),
+			(
+				"ws://voice.discord.media/rtc",
+				"Invalid Discord voice endpoint: insecure or unsupported scheme",
+			),
+			(
+				"voice.discord.media/rt\tc",
+				"Invalid Discord voice endpoint: invalid URL characters",
+			),
+			(
+				"voice.discord.media\\rtc",
+				"Invalid Discord voice endpoint: invalid URL characters",
+			),
+		] {
+			assert_eq!(endpoint(raw).unwrap_err(), reason);
+		}
+	}
+
+	#[test]
 	fn validated_endpoints_discovery_and_real_opus() {
 		assert!(endpoint("voice-1.discord.media:443").is_ok());
+		assert!(endpoint("sweetwater-12345.discord.media:2048").is_ok());
+		assert!(endpoint("voice-1.discord.media/").is_ok());
+		assert!(endpoint("wss://voice-1.discord.media").is_ok());
+		assert!(endpoint("wss://voice-1.discord.media/").is_ok());
+		for (source, expected) in [
+			("voice-1.discord.media", "wss://voice-1.discord.media/?v=8"),
+			("voice-1.discord.media/", "wss://voice-1.discord.media/?v=8"),
+			(
+				"voice-1.discord.media:443/rtc/path/",
+				"wss://voice-1.discord.media/rtc/path/?v=8",
+			),
+			(
+				"wss://voice-1.discord.media:8443/rtc%2Fpath",
+				"wss://voice-1.discord.media:8443/rtc%2Fpath?v=8",
+			),
+			(
+				"//voice-1.discord.media/rtc",
+				"wss://voice-1.discord.media/rtc?v=8",
+			),
+			(
+				"voice-1.discord.media:8443",
+				"wss://voice-1.discord.media:8443/?v=8",
+			),
+		] {
+			assert_eq!(endpoint(source).unwrap(), expected);
+		}
+		assert_eq!(
+			endpoint("  voice-1.discord.media:8443  ").unwrap(),
+			"wss://voice-1.discord.media:8443/?v=8"
+		);
 		for bad in [
 			"127.0.0.1",
 			"voice.discord.media.evil.test",
-			"voice.discord.media/path",
+			"voice.discord.media@evil.test",
 			"token@voice.discord.media",
 			"voice.discord.media?token=x",
 		] {
@@ -2914,6 +3035,58 @@ mod tests {
 		}
 	}
 	#[tokio::test]
+	#[expect(
+		clippy::result_large_err,
+		reason = "tungstenite requires an unboxed HTTP response"
+	)]
+	async fn voice_websocket_reports_rejected_upgrade_for_path_specific_server() {
+		use tokio::net::TcpListener;
+		use tokio_tungstenite::{
+			accept_hdr_async,
+			tungstenite::{
+				handshake::server::{Request, Response},
+				http,
+			},
+		};
+
+		let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let address = listener.local_addr().unwrap();
+		let server = tokio::spawn(async move {
+			for expected in ["/", "/rtc"] {
+				let (tcp, _) = listener.accept().await.unwrap();
+				let upgraded = accept_hdr_async(tcp, |request: &Request, response: Response| {
+					assert_eq!(request.uri().path(), expected);
+					if request.uri().path() == "/rtc" {
+						Ok(response)
+					} else {
+						Err(http::Response::builder().status(404).body(None).unwrap())
+					}
+				})
+				.await;
+				assert_eq!(upgraded.is_ok(), expected == "/rtc");
+			}
+		});
+
+		let normalized = endpoint("voice-1.discord.media/rtc").unwrap();
+		let normalized =
+			normalized.replacen("wss://voice-1.discord.media", &format!("ws://{address}"), 1);
+		let dial = |url| async move {
+			timeout(
+				Duration::from_secs(5),
+				client_core::fingerprint::websocket(url, WebSocketConfig::default()),
+			)
+			.await
+			.unwrap()
+		};
+		let root = format!("ws://{address}/?v=8");
+		let failure = dial(&root).await.unwrap_err();
+		assert_eq!(failure.stage, "WebSocket upgrade");
+		assert_eq!(failure.status, Some(404));
+		assert!(dial(&normalized).await.is_ok());
+		server.await.unwrap();
+	}
+
+	#[tokio::test]
 	async fn local_voice_websocket_udp_dave_and_opus_exchange() {
 		local_voice_exchange(false, 4014).await;
 	}
@@ -2923,10 +3096,18 @@ mod tests {
 			local_voice_exchange(true, code).await;
 		}
 	}
+	#[expect(
+		clippy::result_large_err,
+		reason = "tungstenite requires an unboxed HTTP response"
+	)]
 	async fn local_voice_exchange(guild: bool, terminal_code: u16) {
 		use client_core::voice::Secret;
 		use model::Id;
 		use tokio::net::TcpListener;
+		use tokio_tungstenite::{
+			accept_hdr_async,
+			tungstenite::handshake::server::{Request, Response},
+		};
 		let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
 		let address = listener.local_addr().unwrap();
 		let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
@@ -2937,8 +3118,12 @@ mod tests {
 		let (heard_tx, heard_rx) = tokio::sync::oneshot::channel();
 		let (resumed_tx, resumed_rx) = tokio::sync::oneshot::channel();
 		let server = tokio::spawn(async move {
+			let check_route = |request: &Request, response: Response| {
+				assert_eq!(request.uri().path_and_query().unwrap().as_str(), "/rtc?v=8");
+				Ok(response)
+			};
 			let (tcp, _) = listener.accept().await.unwrap();
-			let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+			let mut ws = accept_hdr_async(tcp, check_route).await.unwrap();
 			let identify = ws.next().await.unwrap().unwrap().into_text().unwrap();
 			let identify: Value = serde_json::from_str(&identify).unwrap();
 			assert_eq!(identify["op"], 0);
@@ -3198,7 +3383,7 @@ mod tests {
 				drop(tcp);
 			}
 			let (tcp, _) = listener.accept().await.unwrap();
-			let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+			let mut ws = accept_hdr_async(tcp, check_route).await.unwrap();
 			let resume: Value =
 				serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
 			assert_eq!(resume["op"], 7);
@@ -3269,7 +3454,11 @@ mod tests {
 				status => status_tx.try_send(status).map_err(|_| ()),
 			},
 			Identity::generate(),
-			format!("ws://{address}"),
+			endpoint("voice-1.discord.media/rtc").unwrap().replacen(
+				"wss://voice-1.discord.media",
+				&format!("ws://{address}"),
+				1,
+			),
 			true,
 		));
 		let pcm = timeout(Duration::from_secs(10), async {

@@ -48,6 +48,7 @@ fn end_negotiation(channel: Id, request: u64, established: bool) -> voice::Comma
 }
 
 const DEVICE_OPEN_TIMEOUT: Duration = Duration::from_secs(20);
+const VOICE_JOIN_TIMEOUT: &str = "Discord did not answer the voice join within 30 seconds; the account may still be in the channel";
 
 fn device_wait(
 	deadline: &mut Option<Instant>,
@@ -81,6 +82,7 @@ struct Pending {
 	server: Option<(Secret, String)>,
 	started: Instant,
 	failed_candidate: bool,
+	failed_reason: Option<&'static str>,
 }
 impl Pending {
 	fn confirm_transport(&self, revision: u64) -> Option<Command> {
@@ -481,6 +483,7 @@ impl Voice {
 			server: None,
 			started: Instant::now(),
 			failed_candidate: false,
+			failed_reason: None,
 		});
 		note(
 			Level::Info,
@@ -550,6 +553,7 @@ impl Voice {
 				pending.server = None;
 				pending.negotiation_revision = None;
 				pending.failed_candidate = false;
+				pending.failed_reason = None;
 				pending.started = Instant::now();
 			}
 			return None;
@@ -694,6 +698,7 @@ impl Voice {
 		let changed = pending.changed(event);
 		if changed {
 			pending.failed_candidate = false;
+			pending.failed_reason = None;
 		}
 		match event {
 			voice::Event::State {
@@ -764,6 +769,7 @@ impl Voice {
 			server: None,
 			started: Instant::now(),
 			failed_candidate: false,
+			failed_reason: None,
 		};
 		note(Level::Info, "following channel move", &[]);
 		self.stop();
@@ -1121,10 +1127,12 @@ impl Voice {
 						("redial", pending.failed_candidate.into()),
 					],
 				);
-				return self.fail_or_rejoin(
-                    state,
-                    "Discord did not answer the voice join within 30 seconds; the account may still be in the channel",
-                );
+				let reason = if pending.failed_candidate {
+					pending.failed_reason.unwrap_or(VOICE_JOIN_TIMEOUT)
+				} else {
+					VOICE_JOIN_TIMEOUT
+				};
+				return self.fail_or_rejoin(state, reason);
 			}
 			ctx.request_repaint_after(
 				Duration::from_secs(30).saturating_sub(pending.started.elapsed()),
@@ -1150,7 +1158,10 @@ impl Voice {
 				Ok(()) => note(Level::Info, "media started", &[("wait_ms", waited.into())]),
 				// Initial unconfirmed candidates can belong to another device. Only a rejoin
 				// owns a previously established call that this device must explicitly leave.
-				Err(error) => return self.give_up_rejoin(state, error, self.rejoin.is_some()),
+				Err(error) => {
+					note(Level::Warn, "candidate failed", &[("reason", error.into())]);
+					return self.give_up_rejoin(state, error, self.rejoin.is_some());
+				}
 			}
 		}
 		if self.pending.is_some() && self.retiring.is_some() {
@@ -1219,6 +1230,11 @@ impl Voice {
 							.negotiation
 							.as_ref()
 							.and_then(|pending| pending.confirm_transport(revision));
+						note(
+							Level::Info,
+							"transport ready",
+							&[("confirm_transport", command.is_some().into())],
+						);
 					}
 					Notice::WaitingForPeer => {
 						live.waiting_for_peer = true;
@@ -1421,14 +1437,16 @@ impl Voice {
 			note(Level::Error, "removed by the service", &[]);
 			return self.give_up_rejoin(state, discord_voice::DISCONNECTED_BY_DISCORD, true);
 		}
-		if failure.is_some()
+		if let Some(error) = failure
 			&& self
 				.live
 				.as_ref()
 				.is_some_and(|live| live.negotiation.is_some())
 		{
+			note(Level::Warn, "candidate failed", &[("reason", error.into())]);
 			let mut pending = self.live.as_mut().unwrap().negotiation.take().unwrap();
 			pending.failed_candidate = true;
+			pending.failed_reason = Some(error);
 			self.stop();
 			self.pending = Some(pending);
 			// Only new service credentials can retry. Do not hang up another client's candidate.
@@ -3298,6 +3316,30 @@ mod tests {
 			manager.stop();
 		}
 	}
+	#[test]
+	fn candidate_failure_reason_survives_instead_of_generic_timeout() {
+		let mut state = test_support::demo_state();
+		state.demo = false;
+		state.gateway_connected = true;
+		state.start_call(Id(22), false).unwrap();
+		let request = state.voice.active.as_ref().unwrap().request;
+		let mut manager = Voice::default();
+		manager.begin(&state, false).unwrap();
+		let pending = manager.pending.as_mut().unwrap();
+		pending.failed_candidate = true;
+		pending.failed_reason = Some("Synthetic transport failure");
+		pending.started = Instant::now() - Duration::from_secs(31);
+		let runtime = Runtime::new().unwrap();
+		let mut view = ui::MessagingUi::default();
+		let ctx = egui::Context::default();
+		assert!(
+			matches!(manager.poll(&runtime, &mut state, &mut view, &ctx), Some(Command::Voice(voice::Command::AbandonSession { channel:Id(22), request:r })) if r == request)
+		);
+		let call = state.voice.active.as_ref().unwrap();
+		assert_eq!(call.phase, Phase::Failed);
+		assert_eq!(call.error, Some("Synthetic transport failure"));
+	}
+
 	#[test]
 	fn unconfirmed_startup_failure_abandons_locally_and_established_failure_keeps_hangup() {
 		let mut state = test_support::demo_state();

@@ -74,23 +74,33 @@ const WEBSOCKET_HEADER_ORDER: [&str; 12] = [
 	"Sec-WebSocket-Extensions",
 ];
 
+/// Only fixed labels and numeric status can cross the error boundary.
+#[derive(Debug)]
+pub struct WebSocketFailure {
+	pub stage: &'static str,
+	pub status: Option<u16>,
+}
+
 /// Opens a WebSocket from discord.com's page origin with the browser TLS handshake.
 /// Proxies are not used, matching the previous direct Gateway and voice dialing.
 pub async fn websocket(
 	url: &str,
 	config: tokio_tungstenite::tungstenite::protocol::WebSocketConfig,
-) -> Result<tokio_tungstenite::WebSocketStream<wreq::Upgraded>, &'static str> {
+) -> Result<tokio_tungstenite::WebSocketStream<wreq::Upgraded>, WebSocketFailure> {
 	let mut casing = wreq::header::OrigHeaderMap::new();
 	for name in WEBSOCKET_HEADER_ORDER {
 		casing.insert(name);
 	}
-	let socket = wreq::Client::builder()
+	let response = wreq::Client::builder()
 		.emulation(emulation())
 		.no_proxy()
 		.redirect(wreq::redirect::Policy::none())
 		.retry(wreq::retry::Policy::never())
 		.build()
-		.map_err(|_| "WebSocket client unavailable")?
+		.map_err(|_| WebSocketFailure {
+			stage: "client setup",
+			status: None,
+		})?
 		.websocket(url)
 		.header(wreq::header::USER_AGENT, super::user_agent())
 		.header(wreq::header::ORIGIN, "https://discord.com")
@@ -100,10 +110,26 @@ pub async fn websocket(
 		.orig_headers(casing)
 		.send()
 		.await
-		.map_err(|_| "WebSocket connection failed")?
+		.map_err(|error| WebSocketFailure {
+			stage: if error.is_dns() {
+				"DNS"
+			} else if error.is_tls() {
+				"TLS"
+			} else if error.is_connect() {
+				"connect"
+			} else {
+				"request"
+			},
+			status: None,
+		})?;
+	let status = response.status().as_u16();
+	let socket = response
 		.into_websocket()
 		.await
-		.map_err(|_| "WebSocket handshake rejected")?;
+		.map_err(|_| WebSocketFailure {
+			stage: "WebSocket upgrade",
+			status: Some(status),
+		})?;
 	// Hand the upgraded stream to the caller's tungstenite with its own frame limits.
 	Ok(tokio_tungstenite::WebSocketStream::from_raw_socket(
 		socket.into_inner(),
