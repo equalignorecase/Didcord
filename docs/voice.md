@@ -313,6 +313,11 @@ static status messages; no identifiers, tokens, audio or raw signaling are logge
 When the signaling WebSocket fails, the opt-in diagnostic log records the attempt and failure
 stage. If an HTTP response reached the upgrade step, the log includes its numeric status.
 
+Discord media endpoints can include a routing path. Calls and Go Live retain that path
+when adding `v=8` to the WebSocket URL. The parser requires `wss` and a `.discord.media`
+subdomain, with a 256-byte input limit after trimming. Bare and scheme-relative authorities
+receive the secure scheme automatically.
+
 For DM calls, the opt-in diagnostic log records `voice session confirmed` when Didcord
 accepts confirmation for the current attempt. The initial ringing and stop-ringing requests
 record their outcomes separately, with a fixed failure reason and the numeric Discord
