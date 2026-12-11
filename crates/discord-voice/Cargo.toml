@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 client-core.workspace = true
+diagnostics.workspace = true
 model.workspace = true
 platform.workspace = true
 tokio.workspace = true

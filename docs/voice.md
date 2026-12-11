@@ -310,6 +310,8 @@ Call progress distinguishes requesting allocation, connecting to the voice serve
 UDP network path, securing audio, and opening audio devices. Negotiation errors identify the
 missing server Hello/Ready, transport key, DAVE group or transition execution. These are bounded,
 static status messages; no identifiers, tokens, audio or raw signaling are logged.
+When the signaling WebSocket fails, the opt-in diagnostic log records the attempt and failure
+stage. If an HTTP response reached the upgrade step, the log includes its numeric status.
 
 For DM calls, the opt-in diagnostic log records `voice session confirmed` when Didcord
 accepts confirmation for the current attempt. The initial ringing and stop-ringing requests

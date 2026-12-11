@@ -1,5 +1,20 @@
 # Performance findings
 
+## Voice signaling diagnostics (December 11, 2026)
+
+Compared PR #34's previous head `c61eb5d` with the signaling diagnostics follow-up.
+Both standard voice-enabled release packages used `cargo xtask package` with
+pinned Rust 1.99.1 on macOS 27.2.1 arm64. App bundle size sums regular-file
+lengths. Both ZIPs use `ditto -c -k --sequesterRsrc --keepParent`.
+
+| Release size | Baseline | Follow-up | Delta |
+| --- | ---: | ---: | ---: |
+| Executable | 78,090,944 B | 78,090,976 B | +32 B |
+| App bundle | 83,728,711 B | 83,728,743 B | +32 B |
+| ZIP | 52,510,592 B | 52,498,845 B | −11,747 B |
+
+Connection latency and media performance remain unmeasured.
+
 ## Voice connection timer (December 3, 2026)
 
 Compared `e653c5b` and `d4b5c23` with locked debug builds using `--features demo`.

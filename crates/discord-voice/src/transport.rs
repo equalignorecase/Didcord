@@ -8,7 +8,7 @@ use crate::{
 		retain_sources, spawn_decoder,
 	},
 };
-use client_core::voice::VoiceConnection;
+use client_core::{fingerprint::WebSocketFailure, voice::VoiceConnection};
 use futures_util::{SinkExt, StreamExt};
 use opus2::{Application, Bitrate, Channels, Encoder, SoftClip};
 use serde_json::{Value, json};
@@ -32,6 +32,26 @@ use tokio_tungstenite::{
 };
 use zeroize::Zeroizing;
 type Socket = WebSocketStream<wreq::Upgraded>;
+
+fn note_websocket_failure(attempt: &'static str, failure: WebSocketFailure) {
+	use ::diagnostics::{Category, Level, record_fields};
+	let fields = [("attempt", attempt.into()), ("stage", failure.stage.into())];
+	if let Some(status) = failure.status {
+		record_fields(
+			Category::Voice,
+			Level::Warn,
+			"signaling connection failed",
+			&[fields[0], fields[1], ("http_status", status.into())],
+		);
+	} else {
+		record_fields(
+			Category::Voice,
+			Level::Warn,
+			"signaling connection failed",
+			&fields,
+		);
+	}
+}
 /// Time a sole member gives the roster announcement before waiting for a peer.
 const PEER_GRACE: Duration = Duration::from_millis(500);
 
@@ -440,7 +460,10 @@ async fn run_inner(
 	)
 	.await
 	.map_err(|_| "Voice connection timed out")?
-	.map_err(|_| "Voice TLS connection failed")?;
+	.map_err(|failure| {
+		note_websocket_failure("join", failure);
+		"Voice TLS connection failed"
+	})?;
 	// Only voice-scoped credentials go to this validated endpoint; no account Authorization header.
 	json_send(&mut ws,json!({"op":0,"d":{"server_id":credentials.guild.unwrap_or(credentials.channel).to_string(),"user_id":credentials.user.to_string(),"session_id":credentials.session.expose(),"token":credentials.token.expose(),"video":video_capable,"streams":if camera.is_some(){vec![json!({"type":"video","rid":"100","quality":100})]}else{vec![]},"max_dave_protocol_version":1}})).await?;
 	let mut dave = Dave::with_identity(
@@ -587,12 +610,13 @@ async fn run_inner(
 			.await
 			{
 				Ok(Ok(replacement)) => replacement,
-				result => {
-					reconnect = Some(if result.is_err() {
-						"Voice resume timed out; rejoin the call"
-					} else {
-						"Voice resume failed; rejoin the call"
-					});
+				Ok(Err(failure)) => {
+					note_websocket_failure("resume", failure);
+					reconnect = Some("Voice resume failed; rejoin the call");
+					continue;
+				}
+				Err(_) => {
+					reconnect = Some("Voice resume timed out; rejoin the call");
 					continue;
 				}
 			};
@@ -1529,7 +1553,10 @@ async fn run_stream_inner(
 	)
 	.await
 	.map_err(|_| "Stream connection timed out")?
-	.map_err(|_| "Stream TLS connection failed")?;
+	.map_err(|failure| {
+		note_websocket_failure("stream", failure);
+		"Stream TLS connection failed"
+	})?;
 	json_send(
 		&mut ws,
 		json!({"op":0,"d":{
@@ -2979,6 +3006,57 @@ mod tests {
 			));
 		}
 	}
+	#[tokio::test]
+	#[expect(
+		clippy::result_large_err,
+		reason = "tungstenite requires an unboxed HTTP response"
+	)]
+	async fn voice_websocket_reports_rejected_upgrade_for_path_specific_server() {
+		use tokio::net::TcpListener;
+		use tokio_tungstenite::{
+			accept_hdr_async,
+			tungstenite::{
+				handshake::server::{Request, Response},
+				http,
+			},
+		};
+
+		let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let address = listener.local_addr().unwrap();
+		let server = tokio::spawn(async move {
+			for expected in ["/", "/rtc"] {
+				let (tcp, _) = listener.accept().await.unwrap();
+				let upgraded = accept_hdr_async(tcp, |request: &Request, response: Response| {
+					assert_eq!(request.uri().path(), expected);
+					if request.uri().path() == "/rtc" {
+						Ok(response)
+					} else {
+						Err(http::Response::builder().status(404).body(None).unwrap())
+					}
+				})
+				.await;
+				assert_eq!(upgraded.is_ok(), expected == "/rtc");
+			}
+		});
+
+		let normalized = endpoint("voice-1.discord.media/rtc").unwrap();
+		let normalized =
+			normalized.replacen("wss://voice-1.discord.media", &format!("ws://{address}"), 1);
+		let dial = |url| async move {
+			timeout(
+				Duration::from_secs(5),
+				client_core::fingerprint::websocket(url, WebSocketConfig::default()),
+			)
+			.await
+			.unwrap()
+		};
+		let failure = dial(&normalized).await.unwrap_err();
+		assert_eq!(failure.stage, "WebSocket upgrade");
+		assert_eq!(failure.status, Some(404));
+		assert!(dial(&format!("ws://{address}/rtc?v=8")).await.is_ok());
+		server.await.unwrap();
+	}
+
 	#[tokio::test]
 	async fn local_voice_websocket_udp_dave_and_opus_exchange() {
 		local_voice_exchange(false, 4014).await;
