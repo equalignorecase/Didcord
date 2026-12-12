@@ -789,10 +789,10 @@ async fn run_inner(
 							   }
 							   soft_clip.apply(&mut stereo);
 							   let length=encoder.encode_float(&stereo,&mut encoded).map_err(|_|"Opus encoding failed")?;
-							   dave.session.encrypt_opus(&encoded[..length]).map_err(|_|"DAVE audio encryption failed")?.into_owned()
-						   } else {silence-=1;davey::OPUS_SILENCE_PACKET.to_vec()};
+							   dave.session.encrypt_opus(&encoded[..length]).map_err(|_|"DAVE audio encryption failed")?
+						   } else {silence-=1;std::borrow::Cow::<[u8]>::Borrowed(&davey::OPUS_SILENCE_PACKET)};
 						   let mut header=[0;12];header[0]=0x80;header[1]=120;header[2..4].copy_from_slice(&sequence.to_be_bytes());header[4..8].copy_from_slice(&timestamp.to_be_bytes());header[8..12].copy_from_slice(&ssrc.to_be_bytes());
-						   let wire=encryption.as_mut().ok_or("Missing voice transport key")?.seal(&header,&data)?;
+						   let wire=encryption.as_mut().ok_or("Missing voice transport key")?.seal(&header,data.as_ref())?;
 						   metrics.finish(crate::diagnostics::Stage::Encode, start);
 						   if let Some(socket)=&udp {udp_failures.send(socket,&wire,"Voice UDP send failed")?;}
 						   sequence=sequence.wrapping_add(1);

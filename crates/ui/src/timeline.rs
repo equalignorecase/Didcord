@@ -499,9 +499,13 @@ pub(crate) fn fill_header_line(ui: &mut egui::Ui, compact: bool, text_line: egui
 	}
 }
 // Discord snowflakes carry milliseconds since 2015-01-01. All u64 IDs fit time's range.
+fn snowflake_seconds(id: Id) -> i64 {
+	((id.0 >> 22) / 1000) as i64 + 1_420_070_400
+}
+
 fn timestamp(id: Id) -> time::OffsetDateTime {
 	crate::local_time::local(
-		time::OffsetDateTime::from_unix_timestamp(((id.0 >> 22) / 1000) as i64 + 1_420_070_400)
+		time::OffsetDateTime::from_unix_timestamp(snowflake_seconds(id))
 			.expect("snowflake timestamp is in range"),
 	)
 }
@@ -1406,23 +1410,27 @@ fn reference_spine(ui: &mut egui::Ui, colors: &crate::design::Palette) {
 		stroke,
 	);
 }
+fn groupable(previous: &Message, message: &Message, boundary: Option<Id>) -> bool {
+	previous.author.id == message.author.id
+		&& previous.author.account_label() == message.author.account_label()
+		&& (previous.author.kind == model::AccountKind::VerifiedBot)
+			== (message.author.kind == model::AccountKind::VerifiedBot)
+		&& message.reply_to.is_none()
+		&& message.interaction.is_none()
+		&& !message.ephemeral
+		&& !previous.ephemeral
+		&& !message.unsupported
+		&& !previous.unsupported
+		&& !message.extra_content.any()
+		&& !previous.extra_content.any()
+		&& boundary != Some(message.id)
+		&& snowflake_seconds(message.id) - snowflake_seconds(previous.id) < 300
+}
+
 fn grouped(previous: Option<&Message>, message: &Message, boundary: Option<Id>) -> bool {
 	previous.is_some_and(|previous| {
-		previous.author.id == message.author.id
-			&& previous.author.account_label() == message.author.account_label()
-			&& (previous.author.kind == model::AccountKind::VerifiedBot)
-				== (message.author.kind == model::AccountKind::VerifiedBot)
-			&& message.reply_to.is_none()
-			&& message.interaction.is_none()
-			&& !message.ephemeral
-			&& !previous.ephemeral
-			&& !message.unsupported
-			&& !previous.unsupported
-			&& !message.extra_content.any()
-			&& !previous.extra_content.any()
-			&& boundary != Some(message.id)
+		groupable(previous, message, boundary)
 			&& timestamp(previous.id).date() == timestamp(message.id).date()
-			&& (timestamp(message.id) - timestamp(previous.id)).whole_seconds() < 300
 	})
 }
 
@@ -1454,10 +1462,11 @@ fn row_key(
 ) -> u64 {
 	let mut key = DefaultHasher::new();
 	layout_key(message).hash(&mut key);
-	grouped(previous, message, boundary).hash(&mut key);
-	previous
-		.is_none_or(|previous| timestamp(previous.id).date() != timestamp(message.id).date())
+	let new_day = previous
+		.is_none_or(|previous| timestamp(previous.id).date() != timestamp(message.id).date());
+	(!new_day && previous.is_some_and(|previous| groupable(previous, message, boundary)))
 		.hash(&mut key);
+	new_day.hash(&mut key);
 	(boundary == Some(message.id)).hash(&mut key);
 	crate::mentions::presentation_fingerprint(state, message).hash(&mut key);
 	key.finish()
@@ -2693,7 +2702,8 @@ impl TimelineView {
 				message_visible(state, message.author.id, hide_blocked, hide_ignored)
 			});
 		let starter_id = starter.map(|m| m.id);
-		let intro_empty = state.timeline.display_iter().next().is_none()
+		let has_messages = state.timeline.display_iter().next().is_some();
+		let intro_empty = !has_messages
 			&& !state
 				.pending
 				.iter()
@@ -2705,7 +2715,7 @@ impl TimelineView {
 		let older_row = intro.is_none()
 			&& state.history_pending
 			&& state.history_before.is_some()
-			&& state.timeline.display_iter().next().is_some();
+			&& has_messages;
 		let mut layout_changed = false;
 		if self.revision != state.revision {
 			// Member/presence and other unrelated updates must not restore the scroll
@@ -3303,13 +3313,15 @@ impl TimelineView {
 					self.leading_rendered += 1;
 				}
 
-				let compact =
-					self.compact_messages || grouped(previous, message, self.unread_boundary);
-				let new_day = previous
-					.is_none_or(|previous| timestamp(previous.id).date() != timestamp(id).date());
+				let date = timestamp(id).date();
+				let new_day = previous.is_none_or(|previous| timestamp(previous.id).date() != date);
+				let compact = self.compact_messages
+					|| (!new_day
+						&& previous.is_some_and(|previous| {
+							groupable(previous, message, self.unread_boundary)
+						}));
 				let response = ui.scope_builder(egui::UiBuilder::new().scope_id(row_id), |ui| {
 					if new_day {
-						let date = timestamp(id);
 						divider(
 							ui,
 							format!("{} {}, {}", date.month(), date.day(), date.year()),
@@ -5134,18 +5146,18 @@ impl TimelineView {
 		let whole_conversation_visible =
 			state.older_exhausted && packed <= output.inner_rect.height() + 3.0;
 		let at_bottom = distance_from_bottom <= 3.0 || whole_conversation_visible;
-		// The live edge counts even when service latest metadata outlived a deleted message;
-		// otherwise the unread banners could never resolve for that channel.
-		self.at_current_latest = state.live_edge_latest().is_some()
-			|| state.timeline.iter().next_back().is_some_and(|message| {
-				state.channels.iter().any(|channel| {
-					Some(channel.id) == state.selected && channel.last_message == Some(message.id)
-				})
-			});
 		let channel_latest = state
 			.selected
 			.and_then(|channel| state.channel(channel))
 			.and_then(|channel| channel.last_message);
+		// The live edge counts even when service latest metadata outlived a deleted message;
+		// otherwise the unread banners could never resolve for that channel.
+		self.at_current_latest = state.live_edge_latest().is_some()
+			|| state
+				.timeline
+				.iter()
+				.next_back()
+				.is_some_and(|message| channel_latest == Some(message.id));
 		let scrolled_toward_bottom = ui.input(|input| {
 			(scroll_delta < 0.0
 				&& (session.holding()

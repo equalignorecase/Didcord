@@ -4,7 +4,7 @@
 //! no per-pixel colour work runs on the CPU. Without a wgpu renderer (tests), the CPU
 //! fallback in [`platform::video::Picture::to_rgba`] feeds an ordinary egui texture.
 use eframe::{egui, egui_wgpu, wgpu};
-use platform::video::{Layout, Picture};
+use platform::video::{Color, Layout, Picture};
 use std::sync::{Arc, OnceLock};
 
 /// The window's one wgpu device; every video texture converts through it.
@@ -251,6 +251,7 @@ struct Planes {
 	luma: wgpu::Texture,
 	chroma: [wgpu::Texture; 2],
 	params: wgpu::Buffer,
+	color_rotation: Option<(Color, u16)>,
 	bind_group: wgpu::BindGroup,
 }
 
@@ -258,6 +259,7 @@ struct Gpu {
 	converter: Arc<Converter>,
 	id: egui::TextureId,
 	output: wgpu::Texture,
+	view: wgpu::TextureView,
 	planes: Option<Planes>,
 }
 
@@ -336,6 +338,7 @@ impl VideoTexture {
 						gpu.id,
 					);
 					gpu.output = output;
+					gpu.view = view;
 				}
 				None => {
 					let id = renderer.register_native_texture(
@@ -347,6 +350,7 @@ impl VideoTexture {
 						converter: converter.clone(),
 						id,
 						output,
+						view,
 						planes: None,
 					});
 				}
@@ -371,7 +375,7 @@ impl VideoTexture {
 		{
 			gpu.planes = Some(planes(converter, picture.layout, size));
 		}
-		let planes = gpu.planes.as_ref().expect("planes allocated");
+		let planes = gpu.planes.as_mut().expect("planes allocated");
 		let (chroma_width, chroma_height) = picture.chroma_size();
 		let (luma, chroma) = picture.data.split_at((size.0 * size.1) as usize);
 		converter.write(&planes.luma, luma, size.0);
@@ -383,20 +387,21 @@ impl VideoTexture {
 				converter.write(&planes.chroma[1], cr, chroma_width);
 			}
 		}
-		let mut params = [0_u8; 64];
-		for (slot, value) in params
-			.as_chunks_mut::<4>()
-			.0
-			.iter_mut()
-			.zip(picture.color.coefficients().into_iter().flatten())
-		{
-			*slot = value.to_le_bytes();
+		let color_rotation = (picture.color, picture.rotation);
+		if planes.color_rotation != Some(color_rotation) {
+			let mut params = [0_u8; 64];
+			for (slot, value) in params
+				.as_chunks_mut::<4>()
+				.0
+				.iter_mut()
+				.zip(picture.color.coefficients().into_iter().flatten())
+			{
+				*slot = value.to_le_bytes();
+			}
+			params[48..52].copy_from_slice(&u32::from(picture.rotation).to_le_bytes());
+			converter.queue.write_buffer(&planes.params, 0, &params);
+			planes.color_rotation = Some(color_rotation);
 		}
-		params[48..52].copy_from_slice(&u32::from(picture.rotation).to_le_bytes());
-		converter.queue.write_buffer(&planes.params, 0, &params);
-		let view = gpu
-			.output
-			.create_view(&wgpu::TextureViewDescriptor::default());
 		let mut encoder = converter
 			.device
 			.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(name) });
@@ -404,7 +409,7 @@ impl VideoTexture {
 			let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
 				label: Some(name),
 				color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-					view: &view,
+					view: &gpu.view,
 					depth_slice: None,
 					resolve_target: None,
 					ops: wgpu::Operations {
@@ -488,6 +493,7 @@ fn planes(converter: &Converter, layout: Layout, size: (u32, u32)) -> Planes {
 		luma,
 		chroma,
 		params,
+		color_rotation: None,
 		bind_group,
 	}
 }

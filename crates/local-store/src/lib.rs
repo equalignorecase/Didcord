@@ -295,6 +295,27 @@ impl From<rusqlite::Error> for StoreError {
 	}
 }
 
+fn existing_columns<const N: usize>(
+	connection: &Connection,
+	table: &str,
+	columns: [&str; N],
+) -> Result<[bool; N]> {
+	use rusqlite::types::ValueRef;
+	let mut present = [false; N];
+	let mut statement = connection.prepare("SELECT name FROM pragma_table_info(?1)")?;
+	let mut rows = statement.query([table])?;
+	while let Some(row) = rows.next()? {
+		let name = row.get_ref(0)?;
+		if let Some(index) = columns
+			.iter()
+			.position(|column| name == ValueRef::Text(column.as_bytes()))
+		{
+			present[index] = true;
+		}
+	}
+	Ok(present)
+}
+
 /// Resolves an explicit absolute root without falling back when it is invalid.
 fn resolve_data_dir(configured: Option<OsString>, default: Option<PathBuf>) -> Result<PathBuf> {
 	match configured {
@@ -401,37 +422,22 @@ impl LocalStore {
             CREATE TABLE IF NOT EXISTS theme_variant(singleton INTEGER PRIMARY KEY CHECK(singleton=1),variant TEXT NOT NULL CHECK(length(variant) BETWEEN 1 AND 32));
             CREATE TABLE IF NOT EXISTS gif_favorites(account TEXT NOT NULL,position INTEGER NOT NULL CHECK(typeof(position)='integer' AND position BETWEEN 0 AND 99),id TEXT NOT NULL CHECK(length(id) BETWEEN 1 AND 64),title TEXT NOT NULL CHECK(length(title) <= 256),url TEXT NOT NULL CHECK(length(url) BETWEEN 1 AND 512),preview TEXT NOT NULL CHECK(length(preview) BETWEEN 1 AND 512),width INTEGER NOT NULL CHECK(typeof(width)='integer' AND width BETWEEN 1 AND 4096),height INTEGER NOT NULL CHECK(typeof(height)='integer' AND height BETWEEN 1 AND 4096),PRIMARY KEY(account,position));
             ")?;
-		let has_avatar: bool = connection.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='avatar')",
-			[],
-			|row| row.get(0),
+		let [has_avatar, has_embeds, has_attachments, has_mentions] = existing_columns(
+			&connection,
+			"messages",
+			["avatar", "embeds", "attachments", "mentions"],
 		)?;
 		if !has_avatar {
 			connection.execute_batch("BEGIN; ALTER TABLE messages ADD COLUMN avatar TEXT; ALTER TABLE messages ADD COLUMN discriminator INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=3; COMMIT;")?;
 		}
-		let has_embeds: bool = connection.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='embeds')",
-			[],
-			|row| row.get(0),
-		)?;
 		if !has_embeds {
 			connection.execute_batch("BEGIN; ALTER TABLE messages ADD COLUMN embeds TEXT NOT NULL DEFAULT '[]'; ALTER TABLE messages ADD COLUMN embeds_suppressed INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=4; COMMIT;")?;
 		}
-		let has_attachments: bool = connection.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='attachments')",
-			[],
-			|row| row.get(0),
-		)?;
 		if !has_attachments {
 			connection.execute_batch("BEGIN; ALTER TABLE messages ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'; PRAGMA user_version=5; COMMIT;")?;
 		} else if version < 5 {
 			connection.pragma_update(None, "user_version", 5)?;
 		}
-		let has_mentions: bool = connection.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='mentions')",
-			[],
-			|row| row.get(0),
-		)?;
 		if !has_mentions {
 			connection.execute_batch("BEGIN; ALTER TABLE messages ADD COLUMN mentions TEXT NOT NULL DEFAULT '[]'; PRAGMA user_version=6; COMMIT;")?;
 		} else if version < 6 {
@@ -439,70 +445,38 @@ impl LocalStore {
 		}
 		// Schema 7 was used independently for markers and system-message kinds.
 		// Detect both columns and commit their union with reading preferences atomically.
-		let has_extra_content: bool = connection.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='extra_content')",
-			[],
-			|row| row.get(0),
-		)?;
-		let has_message_kind: bool = connection.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='message_kind')",
-			[],
-			|row| row.get(0),
-		)?;
-		let has_reply_deleted: bool = connection.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='reply_deleted')",
-			[],
-			|row| row.get(0),
-		)?;
-		let has_account_kind: bool = connection.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='account_kind')",
-			[],
-			|row| row.get(0),
-		)?;
-		let has_forwarded: bool = connection.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='forwarded')",
-			[],
-			|row| row.get(0),
-		)?;
-		let has_webhook: bool = connection.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='webhook')",
-			[],
-			|row| row.get(0),
-		)?;
-		let has_verified_bot: bool = connection.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='verified_bot')",
-			[],
-			|row| row.get(0),
-		)?;
-		let has_stickers: bool = connection.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='sticker_items')",
-			[],
-			|row| row.get(0),
-		)?;
-		let has_reactions: bool = connection.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='reactions')",
-			[],
-			|row| row.get(0),
-		)?;
-		let has_components: bool = connection.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='components')",
-			[],
-			|row| row.get(0),
-		)?;
-		let has_application_id: bool = connection.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='application_id')",
-			[],
-			|row| row.get(0),
-		)?;
-		let has_original_flags: bool = connection.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='original_flags')",
-			[],
-			|row| row.get(0),
-		)?;
-		let has_interaction: bool = connection.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='interaction')",
-			[],
-			|row| row.get(0),
+		let [
+			has_extra_content,
+			has_message_kind,
+			has_reply_deleted,
+			has_account_kind,
+			has_forwarded,
+			has_webhook,
+			has_verified_bot,
+			has_reactions,
+			has_components,
+			has_application_id,
+			has_original_flags,
+			has_interaction,
+			has_stickers,
+		] = existing_columns(
+			&connection,
+			"messages",
+			[
+				"extra_content",
+				"message_kind",
+				"reply_deleted",
+				"account_kind",
+				"forwarded",
+				"webhook",
+				"verified_bot",
+				"reactions",
+				"components",
+				"application_id",
+				"original_flags",
+				"interaction",
+				"sticker_items",
+			],
 		)?;
 		let transaction = connection.transaction()?;
 		if !has_interaction {
@@ -607,49 +581,52 @@ impl LocalStore {
 			// the next switch instead.
 			transaction.execute_batch("ALTER TABLE accounts ADD COLUMN has_token INTEGER NOT NULL DEFAULT 0 CHECK(typeof(has_token)='integer' AND has_token IN (0,1)); UPDATE accounts SET has_token=1;")?;
 		}
-		transaction.pragma_update(None, "user_version", version.max(NATIVE_SCHEMA))?;
-		let has_animate_gifs: bool = transaction.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('reading_preferences') WHERE name='animate_gifs')",
-			[],
-			|row| row.get(0),
+		let current_version: u32 =
+			transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
+		let target_version = version.max(NATIVE_SCHEMA);
+		if current_version != target_version {
+			transaction.pragma_update(None, "user_version", target_version)?;
+		}
+		let [
+			has_animate_gifs,
+			has_hide_media_links,
+			has_confirm_external_links,
+			has_smooth_scrolling,
+			has_scroll_speed,
+			has_show_members_dms,
+			has_compact_messages,
+		] = existing_columns(
+			&transaction,
+			"reading_preferences",
+			[
+				"animate_gifs",
+				"hide_media_links",
+				"confirm_external_links",
+				"smooth_scrolling",
+				"scroll_speed_percent",
+				"show_members_dms",
+				"compact_messages",
+			],
 		)?;
 		if !has_animate_gifs {
 			transaction.execute_batch("ALTER TABLE reading_preferences ADD COLUMN animate_gifs INTEGER NOT NULL DEFAULT 0 CHECK(typeof(animate_gifs)='integer' AND animate_gifs IN (0,1));")?;
 		}
-		let has_hide_media_links: bool = transaction.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('reading_preferences') WHERE name='hide_media_links')", [], |row| row.get(0),
-		)?;
 		if !has_hide_media_links {
 			transaction.execute_batch("ALTER TABLE reading_preferences ADD COLUMN hide_media_links INTEGER NOT NULL DEFAULT 1 CHECK(typeof(hide_media_links)='integer' AND hide_media_links IN (0,1));")?;
 		}
-		let has_confirm_external_links: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('reading_preferences') WHERE name='confirm_external_links')", [], |row| row.get(0),
-        )?;
 		if !has_confirm_external_links {
 			transaction.execute_batch("ALTER TABLE reading_preferences ADD COLUMN confirm_external_links INTEGER NOT NULL DEFAULT 1 CHECK(typeof(confirm_external_links)='integer' AND confirm_external_links IN (0,1));")?;
 		}
-		let has_smooth_scrolling: bool = transaction.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('reading_preferences') WHERE name='smooth_scrolling')", [], |row| row.get(0),
-		)?;
 		if !has_smooth_scrolling {
 			transaction.execute_batch("ALTER TABLE reading_preferences ADD COLUMN smooth_scrolling INTEGER NOT NULL DEFAULT 1 CHECK(typeof(smooth_scrolling)='integer' AND smooth_scrolling IN (0,1));")?;
 		}
-		let has_scroll_speed: bool = transaction.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('reading_preferences') WHERE name='scroll_speed_percent')", [], |row| row.get(0),
-		)?;
 		if !has_scroll_speed {
 			transaction.execute_batch("ALTER TABLE reading_preferences ADD COLUMN scroll_speed_percent INTEGER NOT NULL DEFAULT 100 CHECK(typeof(scroll_speed_percent)='integer' AND scroll_speed_percent BETWEEN 25 AND 300);")?;
 		}
-		let has_show_members_dms: bool = transaction.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('reading_preferences') WHERE name='show_members_dms')", [], |row| row.get(0),
-		)?;
 		if !has_show_members_dms {
 			// Direct messages start from the single member-list choice saved before the split.
 			transaction.execute_batch("ALTER TABLE reading_preferences ADD COLUMN show_members_dms INTEGER NOT NULL DEFAULT 1 CHECK(typeof(show_members_dms)='integer' AND show_members_dms IN (0,1)); UPDATE reading_preferences SET show_members_dms=show_members;")?;
 		}
-		let has_compact_messages: bool = transaction.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('reading_preferences') WHERE name='compact_messages')", [], |row| row.get(0),
-		)?;
 		if !has_compact_messages {
 			transaction.execute_batch("ALTER TABLE reading_preferences ADD COLUMN compact_messages INTEGER NOT NULL DEFAULT 0 CHECK(typeof(compact_messages)='integer' AND compact_messages IN (0,1));")?;
 		}
@@ -671,33 +648,24 @@ impl LocalStore {
 			); INSERT INTO reading_preferences_zoom SELECT singleton,zoom_percent,sidebar_width,show_members,animate_gifs,hide_media_links,confirm_external_links,smooth_scrolling,scroll_speed_percent,show_members_dms,compact_messages FROM reading_preferences;
 			DROP TABLE reading_preferences; ALTER TABLE reading_preferences_zoom RENAME TO reading_preferences;")?;
 		}
-		let has_double_click_reaction: bool = transaction.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('reading_preferences') WHERE name='double_click_reaction')", [], |row| row.get(0),
+		let [has_double_click_reaction, has_double_click_enabled] = existing_columns(
+			&transaction,
+			"reading_preferences",
+			["double_click_reaction", "double_click_reaction_enabled"],
 		)?;
 		if !has_double_click_reaction {
 			transaction.execute_batch("ALTER TABLE reading_preferences ADD COLUMN double_click_reaction INTEGER NOT NULL DEFAULT 0 CHECK(typeof(double_click_reaction)='integer' AND double_click_reaction BETWEEN 0 AND 5);")?;
 		}
-		let has_double_click_enabled: bool = transaction.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('reading_preferences') WHERE name='double_click_reaction_enabled')", [], |row| row.get(0),
-		)?;
 		if !has_double_click_enabled {
 			transaction.execute_batch("ALTER TABLE reading_preferences ADD COLUMN double_click_reaction_enabled INTEGER NOT NULL DEFAULT 0 CHECK(typeof(double_click_reaction_enabled)='integer' AND double_click_reaction_enabled IN (0,1));")?;
 		}
-		let has_author_roles: bool = transaction.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='author_roles')",
-			[],
-			|row| row.get(0),
-		)?;
+		let [has_author_roles, has_author_nick] =
+			existing_columns(&transaction, "messages", ["author_roles", "author_nick"])?;
 		if !has_author_roles {
 			transaction.execute_batch(
 				"ALTER TABLE messages ADD COLUMN author_roles TEXT NOT NULL DEFAULT '[]';",
 			)?;
 		}
-		let has_author_nick: bool = transaction.query_row(
-			"SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='author_nick')",
-			[],
-			|row| row.get(0),
-		)?;
 		if !has_author_nick {
 			transaction.execute_batch("ALTER TABLE messages ADD COLUMN author_nick TEXT;")?;
 		}
