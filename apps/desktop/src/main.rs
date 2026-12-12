@@ -1196,7 +1196,11 @@ fn access_candidates(state: &State, event: &Event) -> Vec<model::Id> {
 			| Permission::Member { guild, .. }
 			| Permission::Owner { guild, .. }
 			| Permission::UnavailableGuild(guild) => (Some(vec![*guild]), None),
-			Permission::Members(members) => (Some(members.iter().map(|m| m.0).collect()), None),
+			Permission::Members(members) => {
+				let mut guilds: Vec<_> = members.iter().map(|member| member.0).collect();
+				guilds.sort_unstable();
+				(Some(guilds), None)
+			}
 			Permission::Channel { channel, .. } => (None, Some(*channel)),
 			Permission::Snapshot(_) => unreachable!(),
 		},
@@ -1244,7 +1248,7 @@ fn access_candidates(state: &State, event: &Event) -> Vec<model::Id> {
 				&& channel.is_none_or(|id| c.id == id || c.parent_id == Some(id))
 				&& guilds
 					.as_ref()
-					.is_none_or(|ids| c.guild.is_some_and(|id| ids.contains(&id)))
+					.is_none_or(|ids| c.guild.is_some_and(|id| ids.binary_search(&id).is_ok()))
 		})
 		.map(|c| c.id)
 		.collect()
@@ -1299,10 +1303,7 @@ fn wants_cached_history(state: &State, channel: model::Id, request: u64) -> bool
 		&& state.freshness == model::Freshness::Loading
 		&& state.timeline.row_count() == 0
 		&& state.can_read_history(channel)
-		&& state
-			.channels
-			.iter()
-			.any(|c| c.id == channel && c.supports_text())
+		&& state.channel(channel).is_some_and(|c| c.supports_text())
 }
 impl Desktop {
 	/// Shows the selected conversation's cached window while its recent page loads.
@@ -5501,7 +5502,7 @@ impl Desktop {
 				|| matches!(&event.event, Event::HistoryFailed { channel, request, failure: Failure::Forbidden }
                 if self.state.selected == Some(*channel) && self.state.request == self.state.history_request(*request) && self.state.history_pending);
 			let history_changed = changes_active_history(&self.state, &event.event);
-			if history_changed {
+			if history_changed && !full_window {
 				match &event.event {
 					Event::Message(message)
 					| Event::SendResult {
@@ -5674,12 +5675,12 @@ impl Desktop {
 			}
 			if (ready || resumed)
 				&& self.state.auth == AuthState::Authenticated
-				&& self.state.selected.is_some_and(|selected| {
-					self.state
-						.channels
-						.iter()
-						.any(|channel| channel.id == selected && channel.supports_text())
-				}) {
+				&& self
+					.state
+					.selected
+					.and_then(|selected| self.state.channel(selected))
+					.is_some_and(|channel| channel.supports_text())
+			{
 				let command = self.state.history(None);
 				self.command(command);
 			}
@@ -5689,25 +5690,23 @@ impl Desktop {
 			&& let Some(channel) = self.state.selected
 			&& self.state.can_read_history(channel)
 		{
-			let messages = self
-				.state
-				.timeline
-				.iter()
-				.filter(|m| full_window || changed_messages.contains(&m.id))
-				.cloned()
-				.collect();
-			let start = self.state.older_exhausted && !self.state.timeline.older_evicted();
+			let timeline = &self.state.timeline;
+			let start = self.state.older_exhausted && !timeline.older_evicted();
 			let operation = if full_window {
 				cache::Operation::SaveChannel {
 					channel,
-					messages,
+					messages: timeline.iter().cloned().collect(),
 					start,
 				}
 			} else {
 				cache::Operation::SaveChanges {
 					channel,
-					messages,
-					retained: self.state.timeline.iter().map(|m| m.id).collect(),
+					messages: changed_messages
+						.into_iter()
+						.filter_map(|id| timeline.get(id))
+						.cloned()
+						.collect(),
+					retained: timeline.iter().map(|m| m.id).collect(),
 					start,
 				}
 			};
