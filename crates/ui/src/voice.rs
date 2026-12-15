@@ -5319,6 +5319,7 @@ fn stage_participants(state: &State, channel: Id) -> Vec<RosterEntry> {
 			);
 		}
 	}
+	entries.sort_by_key(|entry| !entry.participant.streaming);
 	entries
 }
 
@@ -6426,6 +6427,36 @@ mod tests {
 			})]
 		));
 		assert!(inactive_recipient(&state, Id(22), Id(2)));
+	}
+
+	#[test]
+	fn live_participants_precede_self_and_return_to_normal_order_when_stopped() {
+		let mut state = test_support::call_demo_state();
+		let call = state.voice.active.as_mut().unwrap();
+		let channel = call.channel;
+		let own = state.user.as_ref().unwrap().id;
+		let peer = call
+			.participants
+			.iter_mut()
+			.find(|p| p.user != own)
+			.unwrap();
+		let live = peer.user;
+		peer.streaming = true;
+		assert_eq!(
+			stage_participants(&state, channel)[0].participant.user,
+			live
+		);
+		state
+			.voice
+			.active
+			.as_mut()
+			.unwrap()
+			.participants
+			.iter_mut()
+			.find(|p| p.user == live)
+			.unwrap()
+			.streaming = false;
+		assert_eq!(stage_participants(&state, channel)[0].participant.user, own);
 	}
 
 	#[test]
