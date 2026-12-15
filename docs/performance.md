@@ -1,5 +1,38 @@
 # Performance findings
 
+## Per-person voice observation clocks (December 15, 2026)
+
+Compared verified `fdfa39b` packages with `e6e7356` on macOS arm64, pinned Rust
+1.99.1, using standard voice-enabled `cargo xtask package` release settings
+(`--locked --no-default-features`). One build/archive per revision. File totals
+sum logical lengths of regular files. ZIPs use
+`ditto -c -k --sequesterRsrc dist <archive.zip>` and include notices beside the app.
+This comparison covers the observation-clock follow-up, not the earlier live ordering.
+
+| Size / bytes | Baseline | Observation clocks | Delta |
+| --- | ---: | ---: | ---: |
+| Executable | 78,090,912 | 78,107,360 | +16,448 (+0.021%) |
+| App files | 83,728,680 | 83,745,128 | +16,448 (+0.020%) |
+| Full distribution files | 83,784,644 | 83,801,092 | +16,448 (+0.020%) |
+| ZIP | 52,545,684 | 52,552,604 | +6,920 (+0.013%) |
+
+The standard synthetic reducer replay (`cargo run --release --locked -p
+replay-bench`, equivalent to `cargo replay`) used one warmup and five measured
+runs of the produced binary per revision, sequentially. The 100,000-message
+workload retained 500 records and 401,492..401,977 estimated timeline bytes on
+both revisions. Median elapsed time was 61.039 ms before and 60.112 ms after
+(-0.927 ms, -1.52%). Baseline range: 60.792..65.027 ms;
+after range: 59.855..62.701 ms. This short workload does not
+exercise voice membership updates. Treat timing differences as noisy general
+reducer observations, not evidence of voice latency, RSS or UI improvements.
+
+Archive/signing metadata can affect compressed sizes. No native CPU, RSS or frame
+measurements were collected, and no performance improvement is claimed. The new
+cache holds at most 4096 fixed-size guild/channel/user/Instant records in RAM,
+reconciled only for membership-related events. Synthetic regressions verify
+snapshot preservation, moves, departures, channel deletion, disconnect and the
+record bound; they do not measure native performance or prove live interoperability.
+
 ## Voice endpoint routing (December 11, 2026)
 
 Compared `81c9a24` with the routing-path fix using standard voice-enabled
