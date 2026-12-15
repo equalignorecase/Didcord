@@ -897,15 +897,25 @@ impl MessagingUi {
 						egui::vec2(ui.available_width(), 28.0),
 						egui::Layout::left_to_right(egui::Align::Center),
 						|ui| {
-							let label = ui.add(
-								egui::Label::new(RichText::new(name).color(name_color))
-									.truncate()
-									.show_tooltip_when_elided(false)
-									.selectable(false),
-							);
-							if !dragging_any {
-								label.on_hover_text(name);
-							}
+							ui.vertical(|ui| {
+								ui.spacing_mut().item_spacing.y = 0.0;
+								let label = ui.add(
+									egui::Label::new(RichText::new(name).color(name_color))
+										.truncate()
+										.show_tooltip_when_elided(false)
+										.selectable(false),
+								);
+								if !dragging_any {
+									label.on_hover_text(name);
+								}
+								participant_duration(
+									ui,
+									state,
+									entry.guild,
+									entry.channel,
+									entry.participant.user,
+								);
+							});
 						},
 					);
 				});
@@ -5452,6 +5462,38 @@ fn gain_controls(ui: &mut egui::Ui, gain: &mut crate::VoiceGain) -> [egui::Respo
 			slider(ui, &mut gain.output_percent, "Speaker volume"),
 		]
 	}
+}
+
+/// A locally observed lower bound; never substitute the room start for a person's join time.
+pub(crate) fn participant_duration(
+	ui: &mut egui::Ui,
+	state: &State,
+	guild: Id,
+	channel: Id,
+	user: Id,
+) {
+	if !state.gateway_connected && !state.demo {
+		return;
+	}
+	let Some(started) = state.voice.participant_observed_since(guild, channel, user) else {
+		return;
+	};
+	let duration = format_elapsed(started.elapsed().as_secs(), 1);
+	let response = ui.add(
+		egui::Label::new(
+			RichText::new(format!("≥{duration}"))
+				.monospace()
+				.size(11.0)
+				.color(design::palette(ui).muted),
+		)
+		.selectable(false),
+	);
+	response.on_hover_text(crate::i18n::translate_args(
+		"voice-participant-observed-duration",
+		&[("duration", duration.as_str())],
+	));
+	ui.ctx()
+		.request_repaint_after(std::time::Duration::from_secs(1));
 }
 
 fn elapsed_label(call: &client_core::voice::Call) -> Option<String> {

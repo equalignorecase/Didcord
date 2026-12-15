@@ -3374,3 +3374,14 @@ Speculative reads do not wait for occupied admission. Cancellation releases a
 reservation, and security stops wake admission/cooldown waiters before dispatch.
 A solved verification is rechecked for expiry after both waits, before submission.
 There are no new writes, retries, persistence, telemetry or proxy-routing changes.
+
+## Per-person voice observation time
+
+Guild roster rows and the profile's In voice card show a locally observed lower bound (`≥`).
+The current integration has an unofficial room-wide `voice_start_time`, not a per-person join
+timestamp. It must not be reused as someone's join time. Each person's monotonic clock begins
+when their membership is first observed in this process. Same-channel snapshots and mute/video
+updates preserve it; moves, departures, disconnects and account changes clear it. Time before
+observation is unknown, and the tooltip says so. This is local UI evidence, not a documented
+Discord duration or verified live interoperability claim. Private-call observation times are
+not exposed by this guild-roster feature.

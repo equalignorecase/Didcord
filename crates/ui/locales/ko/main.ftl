@@ -5184,3 +5184,5 @@ reading-chat-reading-settings-hide-ignored-messages = 무시한 사용자의 메
 # Context: reading_chat
 reading-chat-reading-settings-hide-ignored-messages-description = 무시한 작성자도 로컬 필터에 포함합니다. 관계 상태를 알 수 없으면 메시지를 숨기지 않습니다.
 
+
+voice-participant-observed-duration = 이 음성 채널에서 { $duration } 동안 확인되었습니다. Didcord가 이 사용자를 확인하기 전의 시간은 알 수 없습니다.

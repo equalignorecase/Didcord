@@ -552,6 +552,13 @@ fn voice_card(
 							.truncate(),
 					)
 					.on_hover_text(&server);
+					crate::voice::participant_duration(
+						ui,
+						state,
+						spot.guild.id,
+						spot.channel.id,
+						user.id,
+					);
 					ui.add_space(6.0);
 					let blocked = spot.blocked.as_deref();
 					let mut join = ui

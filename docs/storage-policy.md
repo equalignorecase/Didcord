@@ -2106,3 +2106,12 @@ reused; a full active tracker returns a local capacity failure. Session teardown
 drops the tracker. The existing semaphore allows at most four admitted REST
 requests; caller queues retain their own bounds. There is no new disk storage
 or logging.
+
+### Voice participant observation clocks
+
+RAM only: at most 4096 fixed-size `(guild, channel, user, Instant)` records in a BTreeMap,
+keyed by guild/channel/user and reconciled against the bounded roster. Keys and values contain
+no variable-size payload; both retained records and tree allocation are bounded by that item
+limit. Observation records disappear on departure, channel deletion, disconnect and account
+reset. No timestamps go to disk, logs, network, or extensions. UI repaint requests update visible
+elapsed labels once per second; no timer thread or audio callback work is added.

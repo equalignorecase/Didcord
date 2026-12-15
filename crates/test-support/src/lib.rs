@@ -872,6 +872,11 @@ pub fn voice_demo_state() -> State {
 	});
 	state.select(Id(25));
 	load_page(&mut state, None);
+	state.apply_voice(client_core::voice::Event::Snapshot {
+		partial: false,
+		guild: Some(Id(10)),
+		participants: state.voice.roster.clone(),
+	});
 	state.status = "Offline voice fixture · no microphone or network access";
 	state
 }
