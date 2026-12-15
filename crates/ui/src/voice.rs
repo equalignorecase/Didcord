@@ -4493,7 +4493,7 @@ impl MessagingUi {
 				} else if server_muted || !state.can_speak(channel_id) {
 					Some("voice-call-microphone-channel-permission")
 				} else if local_muted || self.voice_ptm_active {
-					Some("voice-call-microphone-muted")
+					None
 				} else if self.voice_microphone_unavailable {
 					Some("voice-voice-card-section-microphone-unavailable-a-still-connected-choose-another-input-in-audio")
 				} else if self.voice_push_to_talk && !self.voice_ptt_active {
