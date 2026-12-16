@@ -685,6 +685,10 @@ impl Connection {
                                 })));
                                 continue;
                             }
+							if let Command::Voice(control @ client_core::voice::Command::RequestChannelInfo { .. }) = &command {
+								let _ = voice_send.try_send(*control);
+								continue;
+							}
 							if let Command::Voice(control @ client_core::voice::Command::RequestSoundboardSounds { .. }) = &command {
 								if *voice_availability.borrow() {
 									let _ = voice_send.try_send(*control);
@@ -769,7 +773,7 @@ impl Connection {
                             }
 							if let Command::Voice(control)=command {
                                 use client_core::voice::{Command as V,Event as E};
-                                let (channel,request)=match control {V::AbandonSession{channel,request}|V::ConfirmSession{channel,request,..}|V::Join{channel,request,..}|V::Ring{channel,request}|V::Leave{channel,request}|V::SetMute{channel,request,..}|V::SetCamera{channel,request,..}=>(channel,request),V::Decline{channel}=>(channel,0),V::RingRecipient{..}|V::Sync{..}|V::StartStream{..}|V::StopStream{..}|V::WatchStream{..}|V::StopWatching{..}|V::RequestSoundboardSounds{..}=>unreachable!("sync and stream actions routed above")};
+                                let (channel,request)=match control {V::AbandonSession{channel,request}|V::ConfirmSession{channel,request,..}|V::Join{channel,request,..}|V::Ring{channel,request}|V::Leave{channel,request}|V::SetMute{channel,request,..}|V::SetCamera{channel,request,..}=>(channel,request),V::Decline{channel}=>(channel,0),V::RingRecipient{..}|V::Sync{..}|V::StartStream{..}|V::StopStream{..}|V::WatchStream{..}|V::StopWatching{..}|V::RequestSoundboardSounds{..}|V::RequestChannelInfo{..}=>unreachable!("sync and stream actions routed above")};
                                 if let V::AbandonSession{channel,request}=control {
                                     let owner=voice_request.map(|(channel,request,_)|(channel,request));
                                     if voice_request.is_some_and(|(id,r,_)|id==channel && r==request) {
@@ -1994,7 +1998,8 @@ fn ring_action(
 			| V::StopStream { .. }
 			| V::WatchStream { .. }
 			| V::StopWatching { .. }
-			| V::RequestSoundboardSounds { .. } => Ok(None),
+			| V::RequestSoundboardSounds { .. }
+			| V::RequestChannelInfo { .. } => Ok(None),
 		};
 	}
 	match control {
@@ -2029,7 +2034,8 @@ fn ring_action(
 		| V::StopStream { .. }
 		| V::WatchStream { .. }
 		| V::StopWatching { .. }
-		| V::RequestSoundboardSounds { .. } => Ok(None),
+		| V::RequestSoundboardSounds { .. }
+		| V::RequestChannelInfo { .. } => Ok(None),
 	}
 }
 

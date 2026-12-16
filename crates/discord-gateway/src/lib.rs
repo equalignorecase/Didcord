@@ -1429,6 +1429,7 @@ async fn run_recoverable(
 					if !subscription.thread && !validate_member_ranges(&subscription.ranges) {
 						return Err(Failure::Protocol);
 					}
+
 					let ranges = subscription_packet(
 						subscription.guild,
 						true,
@@ -1584,6 +1585,11 @@ async fn run_recoverable(
 				}
 				command=voice_controls.recv(), if voice_open && ready_at.is_some() => {
 					let Some(command)=command else {voice_open=false;continue;};
+					if let client_core::voice::Command::RequestChannelInfo { guild } = command {
+						if let Some(packet) = calls.guild_info_packet(guild)
+							&& !matches!(timeout(Duration::from_secs(5), socket.send(packet)).await, Ok(Ok(()))) { break; }
+						continue;
+					}
 					if let client_core::voice::Command::ConfirmSession {channel,request,revision}=command {
 						match calls.confirm_session_result(channel,request,revision) {
 							Ok(event)=>emit(event)?,

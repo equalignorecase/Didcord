@@ -405,6 +405,23 @@ impl MessagingUi {
 			}) && self.voice_speaking.contains(&participant.user)
 	}
 
+	pub(super) fn request_voice_room_times(&mut self, state: &State, commands: &mut Vec<Command>) {
+		let current = self
+			.guild
+			.filter(|_| {
+				state.gateway_connected && state.auth == AuthState::Authenticated && !state.demo
+			})
+			.map(|guild| (state.generation, guild));
+		if current != self.voice_info_guild {
+			self.voice_info_guild = current;
+			if let Some((_, guild)) = current {
+				commands.push(Command::Voice(
+					client_core::voice::Command::RequestChannelInfo { guild },
+				));
+			}
+		}
+	}
+
 	pub(super) fn voice_channel_button(
 		&mut self,
 		ui: &mut egui::Ui,
@@ -420,9 +437,14 @@ impl MessagingUi {
 			.as_ref()
 			.filter(|c| c.channel == channel.id);
 		let connected = call.is_some_and(|c| matches!(c.phase, Phase::Waiting | Phase::Connected));
-		let elapsed = call.and_then(elapsed_label);
+		let elapsed = channel
+			.guild
+			.and_then(|guild| state.voice.channel_elapsed(guild, channel.id))
+			.map(|elapsed| format_elapsed(elapsed.as_secs(), 1))
+			.or_else(|| call.and_then(elapsed_label));
 		let access = state.channel_access(channel.id);
 		let viewable = !access.hidden();
+		let elapsed = elapsed.filter(|_| viewable);
 		let (rect, response) = ui
 			.push_id(channel.id, |ui| {
 				ui.allocate_exact_size(
@@ -4493,7 +4515,7 @@ impl MessagingUi {
 				} else if server_muted || !state.can_speak(channel_id) {
 					Some("voice-call-microphone-channel-permission")
 				} else if local_muted || self.voice_ptm_active {
-					Some("voice-call-microphone-muted")
+					None
 				} else if self.voice_microphone_unavailable {
 					Some("voice-voice-card-section-microphone-unavailable-a-still-connected-choose-another-input-in-audio")
 				} else if self.voice_push_to_talk && !self.voice_ptt_active {
@@ -5319,6 +5341,7 @@ fn stage_participants(state: &State, channel: Id) -> Vec<RosterEntry> {
 			);
 		}
 	}
+	entries.sort_by_key(|entry| !entry.participant.streaming);
 	entries
 }
 
@@ -5599,6 +5622,38 @@ fn user_limit_pill(ui: &egui::Ui, right: egui::Pos2, people: usize, limit: u16) 
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn room_metadata_is_requested_from_sidebar_without_joining_or_audio_availability() {
+		let mut state = test_support::voice_demo_state();
+		state.demo = false;
+		state.gateway_connected = true;
+		state.auth = AuthState::Authenticated;
+		state.voice.active = None;
+		let mut view = MessagingUi {
+			guild: Some(Id(10)),
+			voice_available: false,
+			..Default::default()
+		};
+		let mut commands = Vec::new();
+		view.request_voice_room_times(&state, &mut commands);
+		assert!(matches!(
+			commands.as_slice(),
+			[Command::Voice(
+				client_core::voice::Command::RequestChannelInfo { guild: Id(10) }
+			)]
+		));
+		commands.clear();
+		view.request_voice_room_times(&state, &mut commands);
+		assert!(commands.is_empty());
+		state.gateway_connected = false;
+		view.request_voice_room_times(&state, &mut commands);
+		assert!(commands.is_empty());
+		state.gateway_connected = true;
+		view.request_voice_room_times(&state, &mut commands);
+		assert_eq!(commands.len(), 1);
+		assert!(state.voice.active.is_none());
+	}
 
 	#[test]
 	fn roster_camera_follows_local_toggle_before_the_gateway_echo() {
@@ -6426,6 +6481,36 @@ mod tests {
 			})]
 		));
 		assert!(inactive_recipient(&state, Id(22), Id(2)));
+	}
+
+	#[test]
+	fn live_participants_precede_self_and_return_to_normal_order_when_stopped() {
+		let mut state = test_support::call_demo_state();
+		let call = state.voice.active.as_mut().unwrap();
+		let channel = call.channel;
+		let own = state.user.as_ref().unwrap().id;
+		let peer = call
+			.participants
+			.iter_mut()
+			.find(|p| p.user != own)
+			.unwrap();
+		let live = peer.user;
+		peer.streaming = true;
+		assert_eq!(
+			stage_participants(&state, channel)[0].participant.user,
+			live
+		);
+		state
+			.voice
+			.active
+			.as_mut()
+			.unwrap()
+			.participants
+			.iter_mut()
+			.find(|p| p.user == live)
+			.unwrap()
+			.streaming = false;
+		assert_eq!(stage_participants(&state, channel)[0].participant.user, own);
 	}
 
 	#[test]

@@ -2106,3 +2106,11 @@ reused; a full active tracker returns a local capacity failure. Session teardown
 drops the tracker. The existing semaphore allows at most four admitted REST
 requests; caller queues retain their own bounds. There is no new disk storage
 or logging.
+
+### Voice room start metadata
+
+At most 4096 fixed-size channel/guild/Instant/Duration records are retained in RAM. There is no
+variable-size payload; the record cap also bounds tree allocation. Old channel keys are evicted
+at capacity. Unset/invalid room starts, channel removal and session invalidation clear metadata.
+Only one last-requested guild ID is retained for gateway request deduplication. No per-person
+observation timestamps, persistence, logs, telemetry, timer worker or audio callback work is added.
