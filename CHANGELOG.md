@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.11
+
+- Add independent widths for the server rail, channel sidebar and member/search panels.
+- Add compact, comfortable and spacious chat density with adjustable message text size.
+- Add an unread inbox that opens a conversation without marking it read.
+
 ## 0.1.10
 
 - Batch local SQLite schema checks and skip rewriting the schema version when it already matches.
