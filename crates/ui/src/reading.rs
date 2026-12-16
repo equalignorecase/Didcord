@@ -70,7 +70,7 @@ impl MessagingUi {
 		clicked
 	}
 
-	/// Zoom, sidebar width and member list: the Layout group of the Appearance page.
+	/// Zoom and navigation widths: the Layout group of the Appearance page.
 	pub fn layout_settings(&mut self, ui: &mut egui::Ui, demo: bool) {
 		let mut value = self.reading_preferences;
 		let reset = Self::header_with_reset(
@@ -83,10 +83,28 @@ impl MessagingUi {
 			ui.add_space(10.0);
 			design::slider_row(
 				ui,
+				"reading-layout-settings-server-rail-width",
+				Some("reading-layout-settings-server-rail-width-description"),
+				&mut value.rail_width,
+				48..=96,
+				" px",
+			);
+			design::card_divider(ui);
+			design::slider_row(
+				ui,
 				"reading-layout-settings-sidebar-width",
 				Some("reading-layout-settings-channel-and-conversation-list-width-in-wide-windows"),
 				&mut value.sidebar_width,
 				190..=360,
+				" px",
+			);
+			design::card_divider(ui);
+			design::slider_row(
+				ui,
+				"reading-layout-settings-member-list-width",
+				Some("reading-layout-settings-member-list-width-description"),
+				&mut value.member_width,
+				180..=360,
 				" px",
 			);
 			design::card_divider(ui);
@@ -107,7 +125,9 @@ impl MessagingUi {
 		if reset {
 			let defaults = ReadingPreferences::default();
 			value.zoom_percent = defaults.zoom_percent;
+			value.rail_width = defaults.rail_width;
 			value.sidebar_width = defaults.sidebar_width;
+			value.member_width = defaults.member_width;
 			value.show_members = defaults.show_members;
 			value.show_members_dms = defaults.show_members_dms;
 			self.reading_save_requested = true;
@@ -159,11 +179,34 @@ impl MessagingUi {
 				);
 			});
 			design::card_divider(ui);
-			design::switch(
+			design::row(ui, "reading-chat-message-density", None, |ui| {
+				let labels = [
+					"reading-chat-message-density-compact",
+					"reading-chat-message-density-comfortable",
+					"reading-chat-message-density-spacious",
+				];
+				egui::ComboBox::from_id_salt("reading-chat-message-density")
+					.selected_text(crate::i18n::translate(
+						labels[value.message_density.min(2) as usize],
+					))
+					.show_ui(ui, |ui| {
+						for (density, label) in labels.iter().enumerate() {
+							ui.selectable_value(
+								&mut value.message_density,
+								density as u8,
+								crate::i18n::translate(label),
+							);
+						}
+					});
+			});
+			ui.add_space(8.0);
+			design::slider_row(
 				ui,
-				"reading-chat-reading-settings-compact-message-spacing",
-				Some("reading-chat-reading-settings-tighter-gaps-between-message-groups"),
-				&mut value.compact_messages,
+				"reading-chat-message-text-size",
+				Some("reading-chat-message-text-size-description"),
+				&mut value.message_text_percent,
+				80..=140,
+				"%",
 			);
 			design::card_divider(ui);
 			design::switch(
@@ -235,9 +278,10 @@ impl MessagingUi {
 			let defaults = ReadingPreferences::default();
 			value.animate_gifs = defaults.animate_gifs;
 			value.hide_media_links = defaults.hide_media_links;
+			value.message_density = defaults.message_density;
+			value.message_text_percent = defaults.message_text_percent;
 			self.hide_blocked_messages = false;
 			self.hide_ignored_messages = false;
-			value.compact_messages = defaults.compact_messages;
 			value.double_click_reaction_enabled = defaults.double_click_reaction_enabled;
 			value.double_click_reaction = defaults.double_click_reaction;
 			value.confirm_external_links = defaults.confirm_external_links;
@@ -355,10 +399,13 @@ mod tests {
 		};
 		let custom = ReadingPreferences {
 			zoom_percent: 125,
+			rail_width: 64,
 			sidebar_width: 300,
+			member_width: 240,
+			message_text_percent: 100,
 			show_members: false,
 			show_members_dms: false,
-			compact_messages: true,
+			message_density: 0,
 			double_click_reaction_enabled: false,
 			double_click_reaction: 0,
 			animate_gifs: false,

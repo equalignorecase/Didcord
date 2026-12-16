@@ -1177,7 +1177,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 				messaging.apply_reading_preferences(
 					&cc.egui_ctx,
 					model::ReadingPreferences {
-						compact_messages: true,
+						message_density: 0,
 						..messaging.reading_preferences
 					},
 				);

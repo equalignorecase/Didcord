@@ -2,12 +2,18 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReadingPreferences {
 	pub zoom_percent: u16,
+	/// Server rail width; bounded so 40px tiles remain usable.
+	pub rail_width: u16,
 	pub sidebar_width: u16,
+	/// Member list and search result pane width.
+	pub member_width: u16,
 	/// Member list in servers; direct and group messages keep their own choice.
 	pub show_members: bool,
 	pub show_members_dms: bool,
-	/// Tighter gaps between message groups.
-	pub compact_messages: bool,
+	/// Message spacing: 0 compact, 1 comfortable, 2 spacious.
+	pub message_density: u8,
+	/// Message text size, independent of control and layout zoom.
+	pub message_text_percent: u16,
 	/// Explicit opt-in; double-clicks do not react by default.
 	pub double_click_reaction_enabled: bool,
 	/// Stable index into DOUBLE_CLICK_REACTIONS, independent of emoji usage rankings.
@@ -22,10 +28,13 @@ impl Default for ReadingPreferences {
 	fn default() -> Self {
 		Self {
 			zoom_percent: 100,
+			rail_width: 64,
 			sidebar_width: 236,
+			member_width: 240,
 			show_members: true,
 			show_members_dms: true,
-			compact_messages: false,
+			message_density: 1,
+			message_text_percent: 100,
 			double_click_reaction_enabled: false,
 			double_click_reaction: 0,
 			animate_gifs: true,
@@ -48,7 +57,11 @@ impl ReadingPreferences {
 
 	pub fn is_valid(self) -> bool {
 		(50..=150).contains(&self.zoom_percent)
+			&& (48..=96).contains(&self.rail_width)
 			&& (190..=360).contains(&self.sidebar_width)
+			&& (180..=360).contains(&self.member_width)
+			&& self.message_density <= 2
+			&& (80..=140).contains(&self.message_text_percent)
 			&& (25..=300).contains(&self.scroll_speed_percent)
 			&& usize::from(self.double_click_reaction) < Self::DOUBLE_CLICK_REACTIONS.len()
 	}
@@ -63,16 +76,20 @@ mod tests {
 		let defaults = ReadingPreferences::default();
 		assert_eq!(defaults.zoom_percent, 100);
 		assert_eq!(defaults.sidebar_width, 236);
+		assert_eq!(defaults.member_width, 240);
 		assert!(defaults.show_members && defaults.smooth_scrolling && defaults.is_valid());
 		for zoom_percent in [0, 49, 50, 79, 80, 150, 151, u16::MAX] {
 			for sidebar_width in [0, 189, 190, 360, 361, u16::MAX] {
 				for show_members in [false, true] {
 					let preferences = ReadingPreferences {
 						zoom_percent,
+						rail_width: 64,
 						sidebar_width,
+						member_width: 240,
 						show_members,
 						show_members_dms: show_members,
-						compact_messages: false,
+						message_density: 1,
+						message_text_percent: 100,
 						double_click_reaction_enabled: false,
 						double_click_reaction: 0,
 						animate_gifs: false,
@@ -88,6 +105,26 @@ mod tests {
 					);
 				}
 			}
+		}
+		for invalid in [
+			ReadingPreferences {
+				rail_width: 47,
+				..defaults
+			},
+			ReadingPreferences {
+				member_width: 361,
+				..defaults
+			},
+			ReadingPreferences {
+				message_density: 3,
+				..defaults
+			},
+			ReadingPreferences {
+				message_text_percent: 141,
+				..defaults
+			},
+		] {
+			assert!(!invalid.is_valid());
 		}
 	}
 }

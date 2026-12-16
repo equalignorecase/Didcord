@@ -1906,6 +1906,9 @@ notifications-notification-rail-in-a-call = , in a call
 notifications-notification-rail-notifications = notifications
 # Context: notification_rail
 notifications-notification-rail-open = Open
+notifications-unread-inbox = Unread conversations
+notifications-unread-empty = All caught up.
+notifications-unread-hint = Select a conversation to open its unread messages. Showing up to 200 conversations.
 # Context: notification_rail
 notifications-notification-rail-unread = , unread
 
@@ -2342,6 +2345,16 @@ reading-layout-settings-show-people-in-servers = Show People in servers
 reading-layout-settings-show-people-in-direct-messages = Show People in direct messages
 # Context: layout_settings
 reading-layout-settings-sidebar-width = Sidebar width
+reading-layout-settings-server-rail-width = Server rail width
+reading-layout-settings-server-rail-width-description = Width of the server and direct-message icon rail.
+reading-layout-settings-member-list-width = Member list width
+reading-layout-settings-member-list-width-description = Width of the member list and search panel.
+reading-chat-message-density = Message spacing
+reading-chat-message-density-compact = Compact
+reading-chat-message-density-comfortable = Comfortable
+reading-chat-message-density-spacious = Spacious
+reading-chat-message-text-size = Message text size
+reading-chat-message-text-size-description = Changes message text size without scaling buttons or panels.
 # Context: reading_save_notice
 reading-reading-save-notice-retry-saving-reading-settings = Retry saving reading settings
 # Context: zoom_row
