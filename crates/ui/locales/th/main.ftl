@@ -2825,5 +2825,3 @@ forum-composer-attached-files = { $count ->
     [one] แนบไฟล์ { $count } ไฟล์
    *[other] แนบไฟล์ { $count } ไฟล์
     }
-
-voice-participant-observed-duration = พบในห้องเสียงนี้มาแล้ว { $duration } ไม่ทราบเวลาที่อยู่ก่อน Didcord เห็นบุคคลนี้

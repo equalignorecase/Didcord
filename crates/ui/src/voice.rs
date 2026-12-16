@@ -405,6 +405,23 @@ impl MessagingUi {
 			}) && self.voice_speaking.contains(&participant.user)
 	}
 
+	pub(super) fn request_voice_room_times(&mut self, state: &State, commands: &mut Vec<Command>) {
+		let current = self
+			.guild
+			.filter(|_| {
+				state.gateway_connected && state.auth == AuthState::Authenticated && !state.demo
+			})
+			.map(|guild| (state.generation, guild));
+		if current != self.voice_info_guild {
+			self.voice_info_guild = current;
+			if let Some((_, guild)) = current {
+				commands.push(Command::Voice(
+					client_core::voice::Command::RequestChannelInfo { guild },
+				));
+			}
+		}
+	}
+
 	pub(super) fn voice_channel_button(
 		&mut self,
 		ui: &mut egui::Ui,
@@ -420,9 +437,14 @@ impl MessagingUi {
 			.as_ref()
 			.filter(|c| c.channel == channel.id);
 		let connected = call.is_some_and(|c| matches!(c.phase, Phase::Waiting | Phase::Connected));
-		let elapsed = call.and_then(elapsed_label);
+		let elapsed = channel
+			.guild
+			.and_then(|guild| state.voice.channel_elapsed(guild, channel.id))
+			.map(|elapsed| format_elapsed(elapsed.as_secs(), 1))
+			.or_else(|| call.and_then(elapsed_label));
 		let access = state.channel_access(channel.id);
 		let viewable = !access.hidden();
+		let elapsed = elapsed.filter(|_| viewable);
 		let (rect, response) = ui
 			.push_id(channel.id, |ui| {
 				ui.allocate_exact_size(
@@ -897,25 +919,15 @@ impl MessagingUi {
 						egui::vec2(ui.available_width(), 28.0),
 						egui::Layout::left_to_right(egui::Align::Center),
 						|ui| {
-							ui.vertical(|ui| {
-								ui.spacing_mut().item_spacing.y = 0.0;
-								let label = ui.add(
-									egui::Label::new(RichText::new(name).color(name_color))
-										.truncate()
-										.show_tooltip_when_elided(false)
-										.selectable(false),
-								);
-								if !dragging_any {
-									label.on_hover_text(name);
-								}
-								participant_duration(
-									ui,
-									state,
-									entry.guild,
-									entry.channel,
-									entry.participant.user,
-								);
-							});
+							let label = ui.add(
+								egui::Label::new(RichText::new(name).color(name_color))
+									.truncate()
+									.show_tooltip_when_elided(false)
+									.selectable(false),
+							);
+							if !dragging_any {
+								label.on_hover_text(name);
+							}
 						},
 					);
 				});
@@ -5464,38 +5476,6 @@ fn gain_controls(ui: &mut egui::Ui, gain: &mut crate::VoiceGain) -> [egui::Respo
 	}
 }
 
-/// A locally observed lower bound; never substitute the room start for a person's join time.
-pub(crate) fn participant_duration(
-	ui: &mut egui::Ui,
-	state: &State,
-	guild: Id,
-	channel: Id,
-	user: Id,
-) {
-	if !state.gateway_connected && !state.demo {
-		return;
-	}
-	let Some(started) = state.voice.participant_observed_since(guild, channel, user) else {
-		return;
-	};
-	let duration = format_elapsed(started.elapsed().as_secs(), 1);
-	let response = ui.add(
-		egui::Label::new(
-			RichText::new(format!("≥{duration}"))
-				.monospace()
-				.size(11.0)
-				.color(design::palette(ui).muted),
-		)
-		.selectable(false),
-	);
-	response.on_hover_text(crate::i18n::translate_args(
-		"voice-participant-observed-duration",
-		&[("duration", duration.as_str())],
-	));
-	ui.ctx()
-		.request_repaint_after(std::time::Duration::from_secs(1));
-}
-
 fn elapsed_label(call: &client_core::voice::Call) -> Option<String> {
 	if !matches!(call.phase, Phase::Waiting | Phase::Connected) {
 		return None;
@@ -5642,6 +5622,38 @@ fn user_limit_pill(ui: &egui::Ui, right: egui::Pos2, people: usize, limit: u16) 
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn room_metadata_is_requested_from_sidebar_without_joining_or_audio_availability() {
+		let mut state = test_support::voice_demo_state();
+		state.demo = false;
+		state.gateway_connected = true;
+		state.auth = AuthState::Authenticated;
+		state.voice.active = None;
+		let mut view = MessagingUi {
+			guild: Some(Id(10)),
+			voice_available: false,
+			..Default::default()
+		};
+		let mut commands = Vec::new();
+		view.request_voice_room_times(&state, &mut commands);
+		assert!(matches!(
+			commands.as_slice(),
+			[Command::Voice(
+				client_core::voice::Command::RequestChannelInfo { guild: Id(10) }
+			)]
+		));
+		commands.clear();
+		view.request_voice_room_times(&state, &mut commands);
+		assert!(commands.is_empty());
+		state.gateway_connected = false;
+		view.request_voice_room_times(&state, &mut commands);
+		assert!(commands.is_empty());
+		state.gateway_connected = true;
+		view.request_voice_room_times(&state, &mut commands);
+		assert_eq!(commands.len(), 1);
+		assert!(state.voice.active.is_none());
+	}
 
 	#[test]
 	fn roster_camera_follows_local_toggle_before_the_gateway_echo() {

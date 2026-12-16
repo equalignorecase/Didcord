@@ -5208,5 +5208,3 @@ moderation-delete-week = Previous 7 days
 moderation-confirm-timeout = Timeout
 # Context: moderation
 moderation-confirm-ban = Ban
-
-voice-participant-observed-duration = Observed in this voice channel for { $duration }. Time before Didcord saw this person is unknown.

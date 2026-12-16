@@ -872,11 +872,17 @@ pub fn voice_demo_state() -> State {
 	});
 	state.select(Id(25));
 	load_page(&mut state, None);
-	state.apply_voice(client_core::voice::Event::Snapshot {
-		partial: false,
-		guild: Some(Id(10)),
-		participants: state.voice.roster.clone(),
-	});
+	let now = std::time::SystemTime::now()
+		.duration_since(std::time::UNIX_EPOCH)
+		.unwrap()
+		.as_secs();
+	for (channel, age) in [(Id(25), 3663), (Id(26), 125)] {
+		state.apply_voice(client_core::voice::Event::ChannelStarted {
+			guild: Id(10),
+			channel,
+			unix_seconds: Some(now - age),
+		});
+	}
 	state.status = "Offline voice fixture · no microphone or network access";
 	state
 }

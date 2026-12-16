@@ -3375,13 +3375,15 @@ reservation, and security stops wake admission/cooldown waiters before dispatch.
 A solved verification is rechecked for expiry after both waits, before submission.
 There are no new writes, retries, persistence, telemetry or proxy-routing changes.
 
-## Per-person voice observation time
+## Voice room elapsed time before joining
 
-Guild roster rows and the profile's In voice card show a locally observed lower bound (`≥`).
-The current integration has an unofficial room-wide `voice_start_time`, not a per-person join
-timestamp. It must not be reused as someone's join time. Each person's monotonic clock begins
-when their membership is first observed in this process. Same-channel snapshots and mute/video
-updates preserve it; moves, departures, disconnects and account changes clear it. Time before
-observation is unknown, and the tooltip says so. This is local UI evidence, not a documented
-Discord duration or verified live interoperability claim. Private-call observation times are
-not exposed by this guild-roster feature.
+The channel sidebar shows the room-wide elapsed time beside its name, including before this
+device joins voice. Opening a server sidebar requests the existing **unofficial**
+opcode 43 `voice_start_time` metadata once for that server view, independently of the member list and audio-device availability. Known guild voice channels accept
+`CHANNEL_INFO` and `VOICE_CHANNEL_START_TIME_UPDATE` independently of the active call; mismatched
+guild/channel IDs are ignored. This is room time, not per-person membership time. No local
+observation counter substitutes for missing service metadata. Live service delivery is unverified.
+A bounded RAM cache keeps the initial age and monotonic observation time, including starts older
+than system uptime. Explicit unset/future timestamps, channel removal and fresh session resets
+clear the corresponding metadata. The existing active-call fallback remains when room metadata
+is absent. No voice join, ringing, media device or new REST request is required by metadata reads.

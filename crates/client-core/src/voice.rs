@@ -176,27 +176,18 @@ pub struct State {
 	pub(crate) dm_ringing: Vec<(Id, Vec<Id>)>,
 	pub ring_error: Option<(Id, u64, &'static str)>,
 	pub roster: Vec<RosterEntry>,
-	/// Fixed-size, RAM-only observations: at most MAX_ROSTER records, never join timestamps.
-	pub(crate) observed_roster: std::collections::BTreeMap<(Id, Id, Id), Instant>,
+	/// Server-reported room starts, at most MAX_ROSTER fixed-size records in RAM.
+	pub(crate) channel_starts: std::collections::BTreeMap<Id, (Id, Instant, Duration)>,
 	pub preview: Option<StreamPreview>,
 	sequence: u64,
 }
 impl State {
-	/// Lower bound on presence in this guild channel, measured only while observed locally.
-	pub fn participant_observed_since(&self, guild: Id, channel: Id, user: Id) -> Option<Instant> {
-		self.observed_roster.get(&(guild, channel, user)).copied()
-	}
-	fn reconcile_observed_roster(&mut self, now: Instant) {
-		let members: std::collections::BTreeSet<_> = self
-			.roster
-			.iter()
-			.take(MAX_ROSTER)
-			.map(|entry| (entry.guild, entry.channel, entry.participant.user))
-			.collect();
-		self.observed_roster.retain(|key, _| members.contains(key));
-		for key in members {
-			self.observed_roster.entry(key).or_insert(now);
-		}
+	/// Elapsed room time from server metadata, independent of this device joining it.
+	pub fn channel_elapsed(&self, guild: Id, channel: Id) -> Option<Duration> {
+		self.channel_starts
+			.get(&channel)
+			.filter(|(owner, _, _)| *owner == guild)
+			.map(|(_, observed, age)| age.saturating_add(observed.elapsed()))
 	}
 	/// Bounded, retained private-call membership across conversations.
 	pub fn dm_call_participants(&self) -> impl Iterator<Item = (Id, &[Participant])> {
@@ -231,6 +222,9 @@ impl State {
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Command {
+	RequestChannelInfo {
+		guild: Id,
+	},
 	/// Retire an unconfirmed local negotiation without changing service voice state.
 	AbandonSession {
 		channel: Id,
@@ -845,16 +839,6 @@ impl ClientState {
 		}
 	}
 	pub fn apply_voice(&mut self, event: Event) {
-		let membership = matches!(
-			event,
-			Event::Snapshot { .. } | Event::State { .. } | Event::Deleted { .. }
-		);
-		self.apply_voice_event(event);
-		if membership {
-			self.voice.reconcile_observed_roster(Instant::now());
-		}
-	}
-	fn apply_voice_event(&mut self, event: Event) {
 		match event {
 			Event::RingFailed {
 				channel,
@@ -1071,18 +1055,35 @@ impl ClientState {
 				channel,
 				unix_seconds,
 			} => {
+				if !self
+					.channels
+					.iter()
+					.any(|c| c.id == channel && c.guild == Some(guild) && c.kind == 2)
+				{
+					return;
+				}
+				let age = unix_seconds.and_then(|timestamp| {
+					let age = SystemTime::now()
+						.duration_since(UNIX_EPOCH)
+						.ok()?
+						.as_secs()
+						.checked_sub(timestamp)?;
+					Some(Duration::from_secs(age))
+				});
+				self.voice.channel_starts.remove(&channel);
+				if let Some(age) = age {
+					if self.voice.channel_starts.len() >= MAX_ROSTER {
+						self.voice.channel_starts.pop_first();
+					}
+					self.voice
+						.channel_starts
+						.insert(channel, (guild, Instant::now(), age));
+				}
 				if let Some(call) = &mut self.voice.active
 					&& call.guild == Some(guild)
 					&& call.channel == channel
 				{
-					call.channel_started_at = unix_seconds.and_then(|timestamp| {
-						let age = SystemTime::now()
-							.duration_since(UNIX_EPOCH)
-							.ok()?
-							.as_secs()
-							.checked_sub(timestamp)?;
-						Instant::now().checked_sub(Duration::from_secs(age))
-					});
+					call.channel_started_at = age.and_then(|age| Instant::now().checked_sub(age));
 				}
 			}
 			Event::State {
@@ -1406,9 +1407,7 @@ impl ClientState {
 		self.voice.dm_participants.retain(|(id, _)| *id != channel);
 		self.voice.dm_ringing.retain(|(id, _)| *id != channel);
 		self.voice.roster.retain(|r| r.channel != channel);
-		self.voice
-			.observed_roster
-			.retain(|(_, id, _), _| *id != channel);
+		self.voice.channel_starts.remove(&channel);
 		if self
 			.voice
 			.preview
@@ -1436,7 +1435,7 @@ impl ClientState {
 		self.voice.dm_ringing.clear();
 		self.voice.ring_error = None;
 		self.voice.roster.clear();
-		self.voice.observed_roster.clear();
+		self.voice.channel_starts.clear();
 		self.voice.preview = None;
 		self.voice.incoming = None;
 		if let Some(call) = &mut self.voice.active {
@@ -1518,73 +1517,61 @@ mod tests {
 	}
 
 	#[test]
-	fn observed_participant_time_survives_snapshots_but_not_moves_departures_or_disconnect() {
+	fn room_time_is_available_before_join_and_validates_scope_clear_and_capacity() {
 		let mut state = stream_preview_state();
-		let started = Instant::now() - Duration::from_secs(300);
-		state.voice.reconcile_observed_roster(started);
-		let key = (Id(10), Id(20), Id(30));
-		let mut peer = state.voice.roster[0].clone();
-		peer.participant.muted = true;
-		state.apply_voice(Event::Snapshot {
-			partial: false,
-			guild: Some(Id(10)),
-			participants: vec![peer.clone()],
+		let now = SystemTime::now()
+			.duration_since(UNIX_EPOCH)
+			.unwrap()
+			.as_secs();
+		state.apply_voice(Event::ChannelStarted {
+			guild: Id(10),
+			channel: Id(20),
+			unix_seconds: Some(1),
 		});
-		assert_eq!(
-			state.voice.participant_observed_since(key.0, key.1, key.2),
-			Some(started)
-		);
-		let mut other = state.channels[0].clone();
-		other.id = Id(21);
-		state.channels.push(other);
-		peer.channel = Id(21);
-		state.apply_voice(Event::Snapshot {
-			partial: true,
-			guild: Some(Id(10)),
-			participants: vec![peer.clone()],
-		});
+		assert!(state.voice.active.is_none());
 		assert!(
 			state
 				.voice
-				.participant_observed_since(key.0, key.1, key.2)
+				.channel_elapsed(Id(10), Id(20))
+				.unwrap()
+				.as_secs() >= now - 1
+		);
+		assert!(state.voice.channel_elapsed(Id(99), Id(20)).is_none());
+		state.apply_voice(Event::ChannelStarted {
+			guild: Id(99),
+			channel: Id(20),
+			unix_seconds: None,
+		});
+		assert!(state.voice.channel_elapsed(Id(10), Id(20)).is_some());
+		for timestamp in [None, Some(u64::MAX)] {
+			state.apply_voice(Event::ChannelStarted {
+				guild: Id(10),
+				channel: Id(20),
+				unix_seconds: timestamp,
+			});
+			assert!(state.voice.channel_elapsed(Id(10), Id(20)).is_none());
+		}
+		let template = state.channels[0].clone();
+		for id in 100..100 + MAX_ROSTER as u64 + 1 {
+			let mut channel = template.clone();
+			channel.id = Id(id);
+			state.channels.push(channel);
+			state.apply_voice(Event::ChannelStarted {
+				guild: Id(10),
+				channel: Id(id),
+				unix_seconds: Some(now - 60),
+			});
+		}
+		assert_eq!(state.voice.channel_starts.len(), MAX_ROSTER);
+		state.end_voice_channel(Id(100 + MAX_ROSTER as u64));
+		assert!(
+			state
+				.voice
+				.channel_elapsed(Id(10), Id(100 + MAX_ROSTER as u64))
 				.is_none()
 		);
-		let moved = state
-			.voice
-			.participant_observed_since(Id(10), Id(21), Id(30))
-			.unwrap();
-		assert!(moved > started);
-		state.apply_voice(Event::Snapshot {
-			partial: false,
-			guild: Some(Id(10)),
-			participants: vec![],
-		});
-		assert!(state.voice.observed_roster.is_empty());
-		state.apply_voice(Event::Snapshot {
-			partial: true,
-			guild: Some(Id(10)),
-			participants: vec![peer],
-		});
-		assert!(
-			state
-				.voice
-				.participant_observed_since(Id(10), Id(21), Id(30))
-				.unwrap() >= moved
-		);
-		state.end_voice_channel(Id(21));
-		assert!(state.voice.observed_roster.is_empty());
-		let template = stream_preview_state().voice.roster.remove(0);
-		state.voice.roster = (0..MAX_ROSTER + 1)
-			.map(|index| {
-				let mut peer = template.clone();
-				peer.participant.user = Id(index as u64 + 1);
-				peer
-			})
-			.collect();
-		state.voice.reconcile_observed_roster(started);
-		assert_eq!(state.voice.observed_roster.len(), MAX_ROSTER);
 		state.disconnect_voice("Synthetic disconnect");
-		assert!(state.voice.observed_roster.is_empty());
+		assert!(state.voice.channel_starts.is_empty());
 	}
 
 	#[test]
