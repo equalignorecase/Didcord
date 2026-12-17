@@ -1918,8 +1918,12 @@ impl Desktop {
 		if demo {
 			// Fixtures never show first-run setup unless a capture asks for it.
 			messaging.setup_pending = false;
-			messaging.reading_preferences.compact_messages =
-				std::env::args().any(|arg| arg == "--demo-compact");
+			messaging.reading_preferences.message_density =
+				if std::env::args().any(|arg| arg == "--demo-compact") {
+					0
+				} else {
+					1
+				};
 			if let Some(step) = std::env::args().find_map(|arg| {
 				arg.strip_prefix("--demo-setup")
 					.map(|rest| rest.trim_start_matches('=').parse().unwrap_or(0))

@@ -1876,6 +1876,9 @@ notifications-notification-rail-in-a-call = , 통화 중
 notifications-notification-rail-notifications = 알림
 # Context: notification_rail
 notifications-notification-rail-open = 열기
+notifications-unread-inbox = 읽지 않은 대화
+notifications-unread-empty = 모두 확인했습니다.
+notifications-unread-hint = 대화를 선택해 읽지 않은 메시지를 엽니다. 최대 200개 대화를 표시합니다.
 # Context: notification_rail
 notifications-notification-rail-unread = , 읽지 않음
 
@@ -2304,6 +2307,16 @@ reading-layout-settings-show-people-in-servers = 서버에 참여자 표시
 reading-layout-settings-show-people-in-direct-messages = 다이렉트 메시지에 참여자 표시
 # Context: layout_settings
 reading-layout-settings-sidebar-width = 사이드바 너비
+reading-layout-settings-server-rail-width = 서버 레일 너비
+reading-layout-settings-server-rail-width-description = 서버 및 다이렉트 메시지 아이콘 레일의 너비입니다.
+reading-layout-settings-member-list-width = 멤버 목록 너비
+reading-layout-settings-member-list-width-description = 멤버 목록과 검색 패널의 너비입니다.
+reading-chat-message-density = 메시지 간격
+reading-chat-message-density-compact = 좁게
+reading-chat-message-density-comfortable = 보통
+reading-chat-message-density-spacious = 넓게
+reading-chat-message-text-size = 메시지 글자 크기
+reading-chat-message-text-size-description = 버튼이나 패널 크기를 바꾸지 않고 메시지 글자만 조정합니다.
 # Context: reading_save_notice
 reading-reading-save-notice-retry-saving-reading-settings = 읽기 설정 저장 다시 시도
 # Context: zoom_row

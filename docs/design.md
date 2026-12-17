@@ -90,6 +90,9 @@ The bundled faces remain upstream's hinted TrueType builds. See `assets/README.m
   32px rows with `#`/speaker/forum/thread glyphs, `selected`/`hover` fills, unread edge pill,
   mention badge; DM rows are 44px with 32px avatars. Forum rows open their post archive.
   Account card at the bottom (`raised`, avatar with presence dot, name, status, settings gear).
+  Appearance → Layout stores server rail (48–96px), channel sidebar (190–360px) and member/search
+  pane (180–360px) widths independently. The Unread rail button opens up to 200 visible unread
+  conversations, newest first; selecting one opens it without marking it read.
 - Conversation header (48px): channel glyph or DM avatar, semibold name, then icon buttons
   (reload, threads/archive, pins, member list toggle), a 144px search field and DM call/voice
   controls. A thin notice strip appears only for loading/stale/archive/history states.
@@ -102,6 +105,8 @@ The bundled faces remain upstream's hinted TrueType builds. See `assets/README.m
   that menu. Translate hands at most 2 KiB of the selected text to the ordinary external-link
   confirmation flow for Google Translate in the user's browser; Didcord does not make a translation
   request itself. A bookmark is not shown because Didcord has no bookmark store/service path.
+  Chat settings offer compact, comfortable or spacious group spacing and message text size
+  (80–140%) independently of application zoom.
 - Composer: rounded `raised` bar with attach (+), placeholder `Message #channel`, emoji picker
   and send icons; a character counter appears within 200 characters of the limit.
   Typing `@game` offers a game-search option. Selecting it leaves an `@game` filter chip

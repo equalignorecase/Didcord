@@ -322,6 +322,8 @@ pub struct MessagingUi {
 	join_server: join_server::JoinDialog,
 	folder_ui: guild_folders::FolderUi,
 	rail_cache: notifications::RailCache,
+	/// Device-local visibility of the cross-conversation unread list.
+	unread_open: bool,
 	composer_layout: composer_text::Layout,
 	channel_cache: categories::Cache,
 	/// Rows the server banner holds at the head of the channel list; zero without one.
@@ -5234,7 +5236,7 @@ impl MessagingUi {
 		}
 		// Server rail and channel list share one resizable column so the account card can
 		// span both, like Discord's bottom-left user pill.
-		let rail = notifications::RAIL_WIDTH;
+		let rail = f32::from(self.reading_preferences.rail_width);
 		let sidebar_max = self.prepare_reading_sidebar(ui, "navigation", rail);
 		// See-through chrome paints each section once; a shared column coat would stack under
 		// the rail and account strip and make them denser than the title bar.
@@ -5283,7 +5285,12 @@ impl MessagingUi {
 							}),
 					)
 					.show(ui, |ui| self.account_card(ui, state, &mut commands));
-				self.notification_rail(ui, state, &mut commands);
+				self.notification_rail(
+					ui,
+					state,
+					&mut commands,
+					f32::from(self.reading_preferences.rail_width),
+				);
 				// The lists sit on their own rounded surface beside the rail, above the card.
 				let lists = ui.available_rect_before_wrap();
 				// A window image continues the lists into the card strip, so only it stays square.
@@ -5426,7 +5433,7 @@ impl MessagingUi {
 				&mut commands,
 			);
 			let width = if wide_members {
-				search::PANE_WIDTH.min(ui.available_width() * 0.45)
+				f32::from(self.reading_preferences.member_width).min(ui.available_width() * 0.45)
 			} else {
 				(ui.available_width() * 0.6).max(240.0)
 			};
@@ -5494,7 +5501,7 @@ impl MessagingUi {
 				egui::Panel::right("people-pane")
 					.resizable(false)
 					.show_separator_line(!design::has_window_background(ui))
-					.exact_size(240.0)
+					.exact_size(f32::from(self.reading_preferences.member_width))
 					.frame(
 						egui::Frame::new()
 							.fill(design::section_surface(
@@ -5792,7 +5799,19 @@ impl MessagingUi {
 						self.timeline.hide_media_links = self.reading_preferences.hide_media_links;
 						self.timeline.hide_blocked_messages = self.hide_blocked_messages;
 						self.timeline.hide_ignored_messages = self.hide_ignored_messages;
-						self.timeline.compact_messages = self.reading_preferences.compact_messages;
+						self.timeline.message_density =
+							match self.reading_preferences.message_density {
+								0 => 1,
+								2 => 2,
+								_ => 0,
+							};
+						let font_scale =
+							f32::from(self.reading_preferences.message_text_percent) / 100.0;
+						let mut style = (**ui.style()).clone();
+						for font in style.text_styles.values_mut() {
+							font.size *= font_scale;
+						}
+						ui.set_style(style);
 						self.timeline.double_click_reaction = self
 							.reading_preferences
 							.double_click_reaction_enabled

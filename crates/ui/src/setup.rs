@@ -241,12 +241,26 @@ impl MessagingUi {
 		design::card(ui, |ui| {
 			self.zoom_row(ui, &mut value);
 			design::card_divider(ui);
-			design::switch(
-				ui,
-				"reading-chat-reading-settings-compact-message-spacing",
-				Some("reading-chat-reading-settings-tighter-gaps-between-message-groups"),
-				&mut value.compact_messages,
-			);
+			design::row(ui, "reading-chat-message-density", None, |ui| {
+				let labels = [
+					"reading-chat-message-density-compact",
+					"reading-chat-message-density-comfortable",
+					"reading-chat-message-density-spacious",
+				];
+				egui::ComboBox::from_id_salt("setup-message-density")
+					.selected_text(crate::i18n::translate(
+						labels[value.message_density.min(2) as usize],
+					))
+					.show_ui(ui, |ui| {
+						for (density, label) in labels.iter().enumerate() {
+							ui.selectable_value(
+								&mut value.message_density,
+								density as u8,
+								crate::i18n::translate(label),
+							);
+						}
+					});
+			});
 			design::card_divider(ui);
 			design::switch(
 				ui,

@@ -3,14 +3,17 @@ use client_core::{Command, State};
 use egui::{Align2, Color32, FontId};
 use model::Id;
 
-/// Fixed width of the server rail column.
+/// Default width of the server rail column.
+#[cfg(test)]
 pub(super) const RAIL_WIDTH: f32 = 64.0;
 /// Home, server and folder tiles on the rail.
 pub(super) const RAIL_TILE: f32 = 40.0;
 /// Direct-message avatars, a touch larger than server tiles like Discord's.
 pub(super) const RAIL_AVATAR: f32 = 42.0;
 /// Inset from the rail edge; centres a tile in the column.
-const RAIL_MARGIN: i8 = ((RAIL_WIDTH - RAIL_TILE) / 2.0) as i8;
+pub(super) fn rail_margin(width: f32) -> i8 {
+	((width - RAIL_TILE) / 2.0).round() as i8
+}
 
 #[derive(Default)]
 pub(super) struct RailCache {
@@ -21,6 +24,9 @@ pub(super) struct RailCache {
 	guild_badges: Box<[(Id, (bool, u32))]>,
 	direct: Box<[Id]>,
 	voice_guilds: Box<[Id]>,
+	/// First 200 visible unread conversations; no timeline text is retained here.
+	unread: Box<[Id]>,
+	unread_count: u32,
 }
 impl RailCache {
 	pub(super) fn sync(&mut self, state: &State) -> bool {
@@ -59,6 +65,17 @@ impl RailCache {
 		voice.dedup();
 		self.voice_guilds = voice.into_boxed_slice();
 		self.direct = state.unread_directs(call).into_boxed_slice();
+		let mut unread: Vec<_> = state
+			.channels
+			.iter()
+			.take(client_core::MAX_NAV)
+			.filter(|channel| state.can_view(channel.id) && row_activity(state, channel, true).0)
+			.map(|channel| (channel.last_message.unwrap_or(Id(0)), channel.id))
+			.collect();
+		unread.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+		self.unread_count = unread.len().min(u32::MAX as usize) as u32;
+		unread.truncate(200);
+		self.unread = unread.into_iter().map(|(_, id)| id).collect();
 		self.key = Some(key);
 		true
 	}
@@ -70,6 +87,12 @@ impl RailCache {
 	}
 	pub(super) fn guild_voice(&self, guild: Id) -> bool {
 		self.voice_guilds.binary_search(&guild).is_ok()
+	}
+	pub(super) fn unread(&self) -> &[Id] {
+		&self.unread
+	}
+	pub(super) fn unread_count(&self) -> u32 {
+		self.unread_count
 	}
 }
 fn direct_call(state: &State) -> Option<Id> {
@@ -173,6 +196,7 @@ pub(super) fn rail_indicator(
 	selected: bool,
 	hovered: bool,
 	unread: bool,
+	rail_margin: i8,
 ) {
 	// The rail is not virtualized; scrolled-out rows skip the animation lookup too.
 	if !ui.is_rect_visible(rect.expand2(egui::vec2(16.0, 0.0))) {
@@ -194,7 +218,7 @@ pub(super) fn rail_indicator(
 		return;
 	}
 	let pill = egui::Rect::from_center_size(
-		egui::pos2(rect.left() - f32::from(RAIL_MARGIN) + 1.0, rect.center().y),
+		egui::pos2(rect.left() - f32::from(rail_margin) + 1.0, rect.center().y),
 		egui::vec2(8.0, height),
 	);
 	ui.painter()
@@ -251,9 +275,16 @@ fn speaker_badge(ui: &egui::Ui, rect: egui::Rect, fill: Color32, glyph: Color32)
 		glyph,
 	);
 }
-fn indicator(ui: &egui::Ui, id: egui::Id, response: &egui::Response, unread: bool, count: u32) {
+fn indicator(
+	ui: &egui::Ui,
+	id: egui::Id,
+	response: &egui::Response,
+	unread: bool,
+	count: u32,
+	rail_margin: i8,
+) {
 	let hovered = response.hovered() || response.has_focus();
-	rail_indicator(ui, id, response.rect, false, hovered, unread);
+	rail_indicator(ui, id, response.rect, false, hovered, unread, rail_margin);
 	rail_badge(ui, id, response.rect, count, design::palette(ui).base);
 }
 impl MessagingUi {
@@ -267,13 +298,15 @@ impl MessagingUi {
 		ui: &mut egui::Ui,
 		state: &mut State,
 		commands: &mut Vec<Command>,
+		rail_width: f32,
 	) {
 		let colors = design::palette(ui);
+		let rail_margin = rail_margin(rail_width);
 		let mut selected = None;
 		self.rail_cache.sync(state);
 		egui::Panel::left("guilds")
 			.resizable(false)
-			.exact_size(RAIL_WIDTH)
+			.exact_size(rail_width)
 			.show_separator_line(false)
 			.frame(
 				egui::Frame::new()
@@ -283,8 +316,8 @@ impl MessagingUi {
 						design::ImageSection::ServerList,
 					))
 					.inner_margin(egui::Margin {
-						left: RAIL_MARGIN,
-						right: RAIL_MARGIN,
+						left: rail_margin,
+						right: rail_margin,
 						top: 4,
 						bottom: 8,
 					}),
@@ -315,7 +348,7 @@ impl MessagingUi {
 					rect.shrink(9.0),
 					colors.text.lerp_to_gamma(colors.accent_text, lit),
 				);
-				rail_indicator(ui, response.id, rect, home, hovered, false);
+				rail_indicator(ui, response.id, rect, home, hovered, false, rail_margin);
 				let (friends, messages) = if crate::interface_tweaks::on(
 					ui.ctx(),
 					extensions::InterfaceTweak::HiddenRequestCounts,
@@ -347,6 +380,47 @@ impl MessagingUi {
 						commands.push(command);
 					}
 					self.search.open = false;
+				}
+				let (unread_rect, unread_response) =
+					ui.allocate_exact_size(egui::Vec2::splat(RAIL_TILE), egui::Sense::click());
+				let unread_hovered = unread_response.hovered() || unread_response.has_focus();
+				ui.painter().rect_filled(
+					unread_rect,
+					12,
+					if self.unread_open || unread_hovered {
+						colors.accent
+					} else {
+						colors.raised
+					},
+				);
+				crate::icons::paint(
+					ui.painter(),
+					crate::icons::Icon::Inbox,
+					unread_rect.shrink(10.0),
+					if self.unread_open || unread_hovered {
+						colors.accent_text
+					} else {
+						colors.text
+					},
+				);
+				rail_badge(
+					ui,
+					unread_response.id,
+					unread_rect,
+					self.rail_cache.unread_count(),
+					design::window_palette(ui).base,
+				);
+				let unread_label = format!(
+					"{} · {}",
+					crate::i18n::translate("notifications-unread-inbox"),
+					self.rail_cache.unread_count()
+				);
+				unread_response.widget_info(|| {
+					egui::WidgetInfo::labeled(egui::Role::Button, true, unread_label.clone())
+				});
+				design::rail_name(&unread_response, &unread_label);
+				if unread_response.clicked() {
+					self.unread_open = !self.unread_open;
 				}
 				self.scroll
 					.attach(
@@ -394,7 +468,7 @@ impl MessagingUi {
 							let (unread, count) = row_activity(state, channel, true);
 							// Keyed by channel: auto ids shift as unread conversations come and go.
 							let id = ui.scope_id().with(("rail-direct", channel.id));
-							indicator(ui, id, &response, unread, count);
+							indicator(ui, id, &response, unread, count, rail_margin);
 							if in_call {
 								call_badge(ui, response.rect);
 							}
@@ -440,7 +514,7 @@ impl MessagingUi {
 							1,
 							colors.raised,
 						);
-						self.server_folders(ui, state, commands);
+						self.server_folders(ui, state, commands, rail_margin);
 						let (rect, response) = ui.allocate_exact_size(
 							egui::Vec2::splat(RAIL_TILE),
 							egui::Sense::click(),
@@ -488,6 +562,80 @@ impl MessagingUi {
 		{
 			commands.push(command);
 		}
+		self.unread_window(ui.ctx(), state, commands);
+	}
+
+	fn unread_window(
+		&mut self,
+		ctx: &egui::Context,
+		state: &mut State,
+		commands: &mut Vec<Command>,
+	) {
+		let mut open = self.unread_open;
+		let ids = self.rail_cache.unread().to_vec();
+		let mut selected = None;
+		egui::Window::new(crate::i18n::translate("notifications-unread-inbox"))
+			.id(egui::Id::unique("unread-inbox"))
+			.open(&mut open)
+			.default_width(380.0)
+			.resizable(true)
+			.show(ctx, |ui| {
+				if ids.is_empty() {
+					ui.label(crate::i18n::translate("notifications-unread-empty"));
+					return;
+				}
+				ui.label(crate::i18n::translate("notifications-unread-hint"));
+				ui.separator();
+				egui::ScrollArea::vertical().show(ui, |ui| {
+					for id in &ids {
+						let Some(channel) = state.channel(*id) else {
+							continue;
+						};
+						let server = channel
+							.guild
+							.and_then(|guild| state.guild(guild))
+							.map(|guild| guild.name.as_str());
+						let name = if channel.name.is_empty() {
+							channel
+								.recipients
+								.first()
+								.map(|user| user.name.as_str())
+								.unwrap_or("Direct Message")
+						} else {
+							channel.name.as_str()
+						};
+						let label = server.map_or_else(
+							|| name.to_owned(),
+							|server| format!("{server}  ·  #{name}"),
+						);
+						let count = state
+							.unread_count(channel.id)
+							.max(state.mention_count(channel.id));
+						ui.horizontal(|ui| {
+							if ui
+								.selectable_label(state.selected == Some(channel.id), label)
+								.clicked()
+							{
+								selected = Some(channel.id);
+							}
+							ui.with_layout(
+								egui::Layout::right_to_left(egui::Align::Center),
+								|ui| {
+									ui.label(count.to_string());
+								},
+							);
+						});
+					}
+				});
+			});
+		self.unread_open = open;
+		if let Some(channel) = selected {
+			self.guild = state.channel(channel).and_then(|channel| channel.guild);
+			self.unread_open = false;
+			if let Some(command) = state.select(channel) {
+				commands.push(command);
+			}
+		}
 	}
 }
 
@@ -525,7 +673,7 @@ mod tests {
 					events,
 					..Default::default()
 				},
-				|ui| view.notification_rail(ui, &mut state, &mut vec![]),
+				|ui| view.notification_rail(ui, &mut state, &mut vec![], RAIL_WIDTH),
 			);
 			output.drop_without_applying_deltas();
 		};
@@ -685,6 +833,8 @@ mod tests {
 			Some(true),
 			"Threads omitted from known read-state start unread"
 		);
+		assert!(cache.unread().contains(&Id(27)));
+		assert_eq!(cache.unread_count(), cache.unread().len() as u32);
 		assert_eq!(&*cache.direct, &[Id(22)]);
 		assert!(!cache.direct.contains(&Id(43)));
 		assert_eq!(state.home_request_count(), 3);

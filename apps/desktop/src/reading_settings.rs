@@ -149,10 +149,13 @@ mod tests {
 			settings
 				.restore(Ok(ReadingPreferences {
 					zoom_percent: 150,
+					rail_width: 64,
 					sidebar_width: 360,
+					member_width: 240,
+					message_text_percent: 100,
 					show_members: false,
 					show_members_dms: false,
-					compact_messages: false,
+					message_density: 1,
 					double_click_reaction_enabled: false,
 					double_click_reaction: 0,
 					animate_gifs: false,

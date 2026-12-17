@@ -361,6 +361,7 @@ impl MessagingUi {
 		ui: &mut egui::Ui,
 		state: &mut State,
 		commands: &mut Vec<Command>,
+		rail_margin: i8,
 	) {
 		if self.folder_ui.generation != state.generation {
 			self.folder_ui = FolderUi {
@@ -493,6 +494,7 @@ impl MessagingUi {
 								self.guild == Some(id),
 								response.hovered() || response.has_focus(),
 								unread,
+								rail_margin,
 							);
 							if call_guild == Some(id) || self.rail_cache.guild_voice(id) {
 								voice_badge(ui, response.rect, call_guild == Some(id));
@@ -573,6 +575,7 @@ impl MessagingUi {
 								false,
 								!open && (response.hovered() || response.has_focus()),
 								!open && unread,
+								rail_margin,
 							);
 							if !open {
 								let own = call_guild.is_some_and(|g| folder.guild_ids.contains(&g));
@@ -1072,7 +1075,14 @@ mod tests {
 						events,
 						..Default::default()
 					},
-					|ui| view.server_folders(ui, state, &mut commands),
+					|ui| {
+						view.server_folders(
+							ui,
+							state,
+							&mut commands,
+							crate::notifications::rail_margin(crate::notifications::RAIL_WIDTH),
+						)
+					},
 				);
 				let position = output
 					.shapes
@@ -1471,7 +1481,14 @@ mod tests {
 					)),
 					..Default::default()
 				},
-				|ui| view.server_folders(ui, state, &mut commands),
+				|ui| {
+					view.server_folders(
+						ui,
+						state,
+						&mut commands,
+						crate::notifications::rail_margin(crate::notifications::RAIL_WIDTH),
+					)
+				},
 			);
 			let shapes = output.shapes.clone();
 			output.drop_without_applying_deltas();

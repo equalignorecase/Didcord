@@ -58,8 +58,8 @@ pub struct TimelineView {
 	pub(super) hide_ignored_messages: bool,
 	applied_hide_blocked_messages: bool,
 	applied_hide_ignored_messages: bool,
-	pub(super) compact_messages: bool,
-	applied_compact_messages: bool,
+	pub(super) message_density: u8,
+	applied_message_density: u8,
 	pub(super) gif_favorite: Option<model::Gif>,
 	pub(super) invite_requests: Vec<String>,
 	pub(super) invite_action: Option<crate::invites::Action>,
@@ -470,9 +470,13 @@ pub(crate) fn compact_header(
 }
 const GROUPED_ROW_SAVINGS: f32 = 52.0;
 
-/// Space above a new message group: cozy by default, tighter when compact spacing is on.
-pub(crate) fn group_gap(compact_messages: bool) -> i8 {
-	if compact_messages { 4 } else { 16 }
+/// Space above a new message group for compact, comfortable and spacious layouts.
+pub(crate) fn group_gap(message_density: u8) -> i8 {
+	match message_density {
+		1 => 4,
+		2.. => 26,
+		_ => 16,
+	}
 }
 
 fn reserved_chrome(ui: &egui::Ui, message: &Message, width: f32) -> f32 {
@@ -892,7 +896,7 @@ fn starter_row(
 		.inner_margin(egui::Margin {
 			left: 16,
 			right: 16,
-			top: group_gap(false),
+			top: group_gap(0),
 			bottom: 6,
 		})
 		.show(ui, |ui| {
@@ -2565,7 +2569,7 @@ impl TimelineView {
 				extension_actions: self.extension_actions.clone(),
 				quick_reactions: self.quick_reactions,
 				double_click_reaction: self.double_click_reaction,
-				compact_messages: self.compact_messages,
+				message_density: self.message_density,
 				hide_media_links: self.hide_media_links,
 				hide_blocked_messages: self.hide_blocked_messages,
 				hide_ignored_messages: self.hide_ignored_messages,
@@ -2678,12 +2682,12 @@ impl TimelineView {
 			|| self.hide_media_links != self.applied_hide_media_links
 			|| self.hide_blocked_messages != self.applied_hide_blocked_messages
 			|| self.hide_ignored_messages != self.applied_hide_ignored_messages
-			|| self.compact_messages != self.applied_compact_messages;
+			|| self.message_density != self.applied_message_density;
 		let dimensions_changed = width_changed || content_dimensions_changed;
 		self.applied_hide_media_links = self.hide_media_links;
 		self.applied_hide_blocked_messages = self.hide_blocked_messages;
 		self.applied_hide_ignored_messages = self.hide_ignored_messages;
-		self.applied_compact_messages = self.compact_messages;
+		self.applied_message_density = self.message_density;
 		// The extension tweak and the device preference are alternatives for the same filter; a
 		// plugin can only turn blocked rows off, and only the preference widens it to ignored
 		// authors.
@@ -2816,7 +2820,7 @@ impl TimelineView {
 						&m.attachments,
 						(width - 88.0).max(1.0),
 					) + 58.0 + 18.0 * lines.min(128.0);
-					if self.compact_messages || grouped(prior, m, self.unread_boundary) {
+					if self.message_density == 1 || grouped(prior, m, self.unread_boundary) {
 						estimate = (estimate - GROUPED_ROW_SAVINGS).max(24.0);
 					}
 					estimate += reserved_chrome(ui, m, width);
@@ -2848,7 +2852,7 @@ impl TimelineView {
 				lead_basis += height;
 			}
 			if older_row {
-				let height = placeholder_pitch(self.compact_messages) * OLDER_ROWS as f32;
+				let height = placeholder_pitch(self.message_density == 1) * OLDER_ROWS as f32;
 				self.rows.insert(0, (OLDER, height));
 				lead_basis += height;
 			}
@@ -2888,7 +2892,7 @@ impl TimelineView {
 		}
 		if history_available && state.freshness == model::Freshness::Loading && empty {
 			let area = ui.available_rect_before_wrap().intersect(ui.clip_rect());
-			loading_messages(ui, self.compact_messages);
+			loading_messages(ui, self.message_density == 1);
 			session.bind(ui, ui.scope_id().with(("timeline", state.selected)), area);
 			let latest = state
 				.selected
@@ -3214,7 +3218,7 @@ impl TimelineView {
 					let response = placeholder_messages(
 						ui,
 						&crate::i18n::translate("timeline-loading-messages-loading-messages"),
-						self.compact_messages,
+						self.message_density == 1,
 						OLDER_ROWS,
 						None,
 					);
@@ -3315,7 +3319,7 @@ impl TimelineView {
 
 				let date = timestamp(id).date();
 				let new_day = previous.is_none_or(|previous| timestamp(previous.id).date() != date);
-				let compact = self.compact_messages
+				let compact = self.message_density == 1
 					|| (!new_day
 						&& previous.is_some_and(|previous| {
 							groupable(previous, message, self.unread_boundary)
@@ -3326,19 +3330,19 @@ impl TimelineView {
 							ui,
 							format!("{} {}, {}", date.month(), date.day(), date.year()),
 							false,
-							self.compact_messages,
+							self.message_density == 1,
 						);
 					}
 					let unread_boundary = self.unread_boundary == Some(id);
 					if unread_boundary {
-						divider(ui, "New messages".into(), true, self.compact_messages);
+						divider(ui, "New messages".into(), true, self.message_density == 1);
 					}
 					// Like Discord, the gap above a group sits outside the row highlight;
 					// a divider already separates the group.
 					let group_lift = if compact || new_day || unread_boundary {
 						0
 					} else {
-						group_gap(false) - 2
+						group_gap(self.message_density) - 2
 					};
 					ui.add_space(f32::from(group_lift));
 					let colors = crate::design::palette(ui);
@@ -3352,7 +3356,7 @@ impl TimelineView {
 						.inner_margin(egui::Margin {
 							left: 16,
 							right: 16,
-							top: if self.compact_messages {
+							top: if self.message_density == 1 {
 								3
 							} else if compact {
 								1
@@ -3364,7 +3368,7 @@ impl TimelineView {
 						.show(ui, |ui| {
 							let mut surface = crate::select::Surface::new(ui, "row");
 							ui.spacing_mut().item_spacing =
-								egui::vec2(16.0, if self.compact_messages { 2.0 } else { 4.0 });
+								egui::vec2(16.0, if self.message_density == 1 { 2.0 } else { 4.0 });
 							if let Some(interaction) = message
 								.interaction
 								.as_deref()
@@ -3690,7 +3694,7 @@ impl TimelineView {
 										),
 										tint,
 									);
-								} else if self.compact_messages {
+								} else if self.message_density == 1 {
 									// Compact rows drop the avatar gutter: time, author, then
 									// the body in its own column so wrapped lines never run under the name.
 									let body_spacing = ui.spacing().item_spacing.x;
@@ -5071,8 +5075,8 @@ impl TimelineView {
 						pending,
 						(
 							compact,
-							group_gap(self.compact_messages),
-							self.compact_messages,
+							group_gap(self.message_density),
+							self.message_density == 1,
 						),
 						state,
 						(

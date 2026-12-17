@@ -659,6 +659,33 @@ impl LocalStore {
 		if !has_double_click_enabled {
 			transaction.execute_batch("ALTER TABLE reading_preferences ADD COLUMN double_click_reaction_enabled INTEGER NOT NULL DEFAULT 0 CHECK(typeof(double_click_reaction_enabled)='integer' AND double_click_reaction_enabled IN (0,1));")?;
 		}
+		let [
+			has_rail_width,
+			has_member_width,
+			has_message_density,
+			has_message_text_percent,
+		] = existing_columns(
+			&transaction,
+			"reading_preferences",
+			[
+				"rail_width",
+				"member_width",
+				"message_density",
+				"message_text_percent",
+			],
+		)?;
+		if !has_rail_width {
+			transaction.execute_batch("ALTER TABLE reading_preferences ADD COLUMN rail_width INTEGER NOT NULL DEFAULT 64 CHECK(typeof(rail_width)='integer' AND rail_width BETWEEN 48 AND 96);")?;
+		}
+		if !has_member_width {
+			transaction.execute_batch("ALTER TABLE reading_preferences ADD COLUMN member_width INTEGER NOT NULL DEFAULT 240 CHECK(typeof(member_width)='integer' AND member_width BETWEEN 180 AND 360);")?;
+		}
+		if !has_message_density {
+			transaction.execute_batch("ALTER TABLE reading_preferences ADD COLUMN message_density INTEGER NOT NULL DEFAULT 1 CHECK(typeof(message_density)='integer' AND message_density BETWEEN 0 AND 2); UPDATE reading_preferences SET message_density=CASE compact_messages WHEN 1 THEN 0 ELSE 1 END;")?;
+		}
+		if !has_message_text_percent {
+			transaction.execute_batch("ALTER TABLE reading_preferences ADD COLUMN message_text_percent INTEGER NOT NULL DEFAULT 100 CHECK(typeof(message_text_percent)='integer' AND message_text_percent BETWEEN 80 AND 140);")?;
+		}
 		let [has_author_roles, has_author_nick] =
 			existing_columns(&transaction, "messages", ["author_roles", "author_nick"])?;
 		if !has_author_roles {
@@ -813,7 +840,7 @@ impl LocalStore {
 		let stored = self
 			.0
 			.query_row(
-				"SELECT zoom_percent,sidebar_width,show_members,animate_gifs,hide_media_links,confirm_external_links,smooth_scrolling,scroll_speed_percent,show_members_dms,compact_messages,double_click_reaction,double_click_reaction_enabled FROM reading_preferences WHERE singleton=1",
+				"SELECT zoom_percent,sidebar_width,show_members,animate_gifs,hide_media_links,confirm_external_links,smooth_scrolling,scroll_speed_percent,show_members_dms,message_density,double_click_reaction,double_click_reaction_enabled,rail_width,member_width,message_text_percent FROM reading_preferences WHERE singleton=1",
 				[],
 				|row| {
 					Ok(match (
@@ -829,6 +856,9 @@ impl LocalStore {
 						row.get_ref(9)?,
 						row.get_ref(10)?,
 						row.get_ref(11)?,
+						row.get_ref(12)?,
+						row.get_ref(13)?,
+						row.get_ref(14)?,
 					) {
 						(
 							ValueRef::Integer(zoom @ 50..=150),
@@ -840,15 +870,21 @@ impl LocalStore {
 							ValueRef::Integer(smooth_scrolling @ 0..=1),
 							ValueRef::Integer(scroll_speed_percent @ 25..=300),
 							ValueRef::Integer(members_dms @ 0..=1),
-							ValueRef::Integer(compact_messages @ 0..=1),
+							ValueRef::Integer(message_density @ 0..=2),
 							ValueRef::Integer(double_click_reaction @ 0..=5),
 							ValueRef::Integer(double_click_enabled @ 0..=1),
+							ValueRef::Integer(rail_width @ 48..=96),
+							ValueRef::Integer(member_width @ 180..=360),
+							ValueRef::Integer(message_text_percent @ 80..=140),
 						) => Some(ReadingPreferences {
 							zoom_percent: zoom as u16,
+							rail_width: rail_width as u16,
 							sidebar_width: width as u16,
+							member_width: member_width as u16,
 							show_members: members == 1,
 							show_members_dms: members_dms == 1,
-							compact_messages: compact_messages == 1,
+							message_density: message_density as u8,
+							message_text_percent: message_text_percent as u16,
 							double_click_reaction: double_click_reaction as u8,
 							double_click_reaction_enabled: double_click_enabled == 1,
 							animate_gifs: animate_gifs == 1,
@@ -877,10 +913,10 @@ impl LocalStore {
 			self.0
 				.execute("DELETE FROM reading_preferences WHERE singleton=1", [])?;
 		} else {
-			self.0.execute("INSERT INTO reading_preferences(singleton,zoom_percent,sidebar_width,show_members,animate_gifs,hide_media_links,confirm_external_links,smooth_scrolling,scroll_speed_percent,show_members_dms,compact_messages,double_click_reaction,double_click_reaction_enabled)
-				VALUES(1,?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12) ON CONFLICT(singleton) DO UPDATE SET
-				zoom_percent=excluded.zoom_percent,sidebar_width=excluded.sidebar_width,show_members=excluded.show_members,animate_gifs=excluded.animate_gifs,hide_media_links=excluded.hide_media_links,confirm_external_links=excluded.confirm_external_links,smooth_scrolling=excluded.smooth_scrolling,scroll_speed_percent=excluded.scroll_speed_percent,show_members_dms=excluded.show_members_dms,compact_messages=excluded.compact_messages,double_click_reaction=excluded.double_click_reaction,double_click_reaction_enabled=excluded.double_click_reaction_enabled",
-				params![preferences.zoom_percent, preferences.sidebar_width, preferences.show_members, preferences.animate_gifs, preferences.hide_media_links, preferences.confirm_external_links, preferences.smooth_scrolling, preferences.scroll_speed_percent, preferences.show_members_dms, preferences.compact_messages, preferences.double_click_reaction, preferences.double_click_reaction_enabled])?;
+			self.0.execute("INSERT INTO reading_preferences(singleton,zoom_percent,sidebar_width,show_members,animate_gifs,hide_media_links,confirm_external_links,smooth_scrolling,scroll_speed_percent,show_members_dms,compact_messages,double_click_reaction,double_click_reaction_enabled,rail_width,member_width,message_density,message_text_percent)
+				VALUES(1,?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16) ON CONFLICT(singleton) DO UPDATE SET
+				zoom_percent=excluded.zoom_percent,sidebar_width=excluded.sidebar_width,show_members=excluded.show_members,animate_gifs=excluded.animate_gifs,hide_media_links=excluded.hide_media_links,confirm_external_links=excluded.confirm_external_links,smooth_scrolling=excluded.smooth_scrolling,scroll_speed_percent=excluded.scroll_speed_percent,show_members_dms=excluded.show_members_dms,compact_messages=excluded.compact_messages,double_click_reaction=excluded.double_click_reaction,double_click_reaction_enabled=excluded.double_click_reaction_enabled,rail_width=excluded.rail_width,member_width=excluded.member_width,message_density=excluded.message_density,message_text_percent=excluded.message_text_percent",
+				params![preferences.zoom_percent, preferences.sidebar_width, preferences.show_members, preferences.animate_gifs, preferences.hide_media_links, preferences.confirm_external_links, preferences.smooth_scrolling, preferences.scroll_speed_percent, preferences.show_members_dms, preferences.message_density == 0, preferences.double_click_reaction, preferences.double_click_reaction_enabled, preferences.rail_width, preferences.member_width, preferences.message_density, preferences.message_text_percent])?;
 		}
 		Ok(())
 	}
@@ -2755,9 +2791,12 @@ mod tests {
 		let preferences = ReadingPreferences {
 			zoom_percent: 125,
 			sidebar_width: 300,
+			rail_width: 64,
+			member_width: 240,
+			message_text_percent: 100,
 			show_members: false,
 			show_members_dms: false,
-			compact_messages: false,
+			message_density: 1,
 			double_click_reaction_enabled: false,
 			double_click_reaction: 0,
 			animate_gifs: false,
@@ -3083,9 +3122,12 @@ mod tests {
 		let preferences = ReadingPreferences {
 			zoom_percent: 125,
 			sidebar_width: 300,
+			rail_width: 64,
+			member_width: 240,
+			message_text_percent: 100,
 			show_members: false,
 			show_members_dms: false,
-			compact_messages: false,
+			message_density: 1,
 			double_click_reaction_enabled: false,
 			double_click_reaction: 0,
 			animate_gifs: false,
@@ -3105,9 +3147,12 @@ mod tests {
 			ReadingPreferences {
 				zoom_percent: 150,
 				sidebar_width: 360,
+				rail_width: 64,
+				member_width: 240,
+				message_text_percent: 100,
 				show_members: true,
 				show_members_dms: true,
-				compact_messages: false,
+				message_density: 1,
 				double_click_reaction_enabled: false,
 				double_click_reaction: 0,
 				animate_gifs: false,
@@ -3273,13 +3318,16 @@ mod tests {
 		let preferences = ReadingPreferences {
 			zoom_percent: 80,
 			sidebar_width: 310,
+			rail_width: 64,
+			member_width: 240,
+			message_text_percent: 100,
 			show_members: false,
 			show_members_dms: false,
 			animate_gifs: true,
 			hide_media_links: false,
 			confirm_external_links: false,
 			smooth_scrolling: false,
-			compact_messages: true,
+			message_density: 0,
 			double_click_reaction_enabled: false,
 			double_click_reaction: 0,
 			scroll_speed_percent: 140,
@@ -3340,6 +3388,33 @@ mod tests {
 	}
 
 	#[test]
+	fn reading_layout_round_trip_and_legacy_compact_density_migration() {
+		let store = LocalStore::initialize(Connection::open_in_memory().unwrap()).unwrap();
+		let preferences = ReadingPreferences {
+			rail_width: 80,
+			sidebar_width: 310,
+			member_width: 320,
+			message_density: 2,
+			message_text_percent: 125,
+			..ReadingPreferences::default()
+		};
+		store.save_reading_preferences(preferences).unwrap();
+		assert_eq!(store.reading_preferences().unwrap(), preferences);
+		store
+			.0
+			.execute_batch(
+				"ALTER TABLE reading_preferences DROP COLUMN message_density; UPDATE reading_preferences SET compact_messages=1;",
+			)
+			.unwrap();
+		let upgraded = LocalStore::initialize(store.0).unwrap();
+		let restored = upgraded.reading_preferences().unwrap();
+		assert_eq!(restored.message_density, 0);
+		assert_eq!(restored.rail_width, 80);
+		assert_eq!(restored.member_width, 320);
+		assert_eq!(restored.message_text_percent, 125);
+	}
+
+	#[test]
 	fn reading_preferences_validate_storage_types_bounds_and_atomic_replacement() {
 		let store = LocalStore::initialize(Connection::open_in_memory().unwrap()).unwrap();
 		for (zoom_percent, sidebar_width) in [(50, 190), (80, 190), (150, 360)] {
@@ -3347,9 +3422,12 @@ mod tests {
 				let preferences = ReadingPreferences {
 					zoom_percent,
 					sidebar_width,
+					rail_width: 64,
+					member_width: 240,
+					message_text_percent: 100,
 					show_members,
 					show_members_dms: show_members,
-					compact_messages: false,
+					message_density: 1,
 					double_click_reaction_enabled: false,
 					double_click_reaction: 0,
 					animate_gifs: false,
@@ -3376,9 +3454,12 @@ mod tests {
 				store.save_reading_preferences(ReadingPreferences {
 					zoom_percent,
 					sidebar_width,
+					rail_width: 64,
+					member_width: 240,
+					message_text_percent: 100,
 					show_members: false,
 					show_members_dms: false,
-					compact_messages: false,
+					message_density: 1,
 					double_click_reaction_enabled: false,
 					double_click_reaction: 0,
 					animate_gifs: false,
@@ -3396,9 +3477,12 @@ mod tests {
 			store.save_reading_preferences(ReadingPreferences {
 				zoom_percent: 90,
 				sidebar_width: 200,
+				rail_width: 64,
+				member_width: 240,
+				message_text_percent: 100,
 				show_members: false,
 				show_members_dms: false,
-				compact_messages: false,
+				message_density: 1,
 				double_click_reaction_enabled: false,
 				double_click_reaction: 0,
 				animate_gifs: false,

@@ -1070,10 +1070,13 @@ mod tests {
 			let mut store = Ok(LocalStore::open(std::path::Path::new(":memory:")).unwrap());
 			let value = model::ReadingPreferences {
 				zoom_percent: 125,
+				rail_width: 64,
 				sidebar_width: 300,
+				member_width: 240,
+				message_text_percent: 100,
 				show_members: false,
 				show_members_dms: false,
-				compact_messages: false,
+				message_density: 1,
 				double_click_reaction_enabled: false,
 				double_click_reaction: 0,
 				animate_gifs: false,
