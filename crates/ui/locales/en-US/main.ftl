@@ -1906,9 +1906,6 @@ notifications-notification-rail-in-a-call = , in a call
 notifications-notification-rail-notifications = notifications
 # Context: notification_rail
 notifications-notification-rail-open = Open
-notifications-unread-inbox = Unread conversations
-notifications-unread-empty = All caught up.
-notifications-unread-hint = Select a conversation to open its unread messages. Showing up to 200 conversations.
 # Context: notification_rail
 notifications-notification-rail-unread = , unread
 
@@ -4352,7 +4349,6 @@ voice-voice-card-section-dismiss-call = Dismiss call
 voice-voice-card-section-reconnect-attempt = { $reason } · attempt { $attempt } of { $total }
 # Context: voice_card_section
 voice-call-microphone-channel-permission = Microphone blocked by channel permissions or server mute.
-voice-call-microphone-muted = Microphone muted.
 voice-call-microphone-push-to-talk = Hold your Push to Talk key to speak.
 voice-call-microphone-requires-push-to-talk = Enable Push to Talk to speak in this channel.
 voice-voice-card-section-reconnecting = Reconnecting…

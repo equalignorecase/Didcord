@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.12
+
+- Hide the local microphone muted message in the voice connection panel. The mute icon stays visible.
+- Remove the unread inbox from the server rail. Per-channel unread indicators stay visible.
+
 ## 0.1.11
 
 - Add independent widths for the server rail, channel sidebar and member/search panels.

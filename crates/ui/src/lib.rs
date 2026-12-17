@@ -323,7 +323,6 @@ pub struct MessagingUi {
 	folder_ui: guild_folders::FolderUi,
 	rail_cache: notifications::RailCache,
 	/// Device-local visibility of the cross-conversation unread list.
-	unread_open: bool,
 	composer_layout: composer_text::Layout,
 	channel_cache: categories::Cache,
 	/// Rows the server banner holds at the head of the channel list; zero without one.
