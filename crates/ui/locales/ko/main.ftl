@@ -1876,9 +1876,6 @@ notifications-notification-rail-in-a-call = , 통화 중
 notifications-notification-rail-notifications = 알림
 # Context: notification_rail
 notifications-notification-rail-open = 열기
-notifications-unread-inbox = 읽지 않은 대화
-notifications-unread-empty = 모두 확인했습니다.
-notifications-unread-hint = 대화를 선택해 읽지 않은 메시지를 엽니다. 최대 200개 대화를 표시합니다.
 # Context: notification_rail
 notifications-notification-rail-unread = , 읽지 않음
 

@@ -91,8 +91,7 @@ The bundled faces remain upstream's hinted TrueType builds. See `assets/README.m
   mention badge; DM rows are 44px with 32px avatars. Forum rows open their post archive.
   Account card at the bottom (`raised`, avatar with presence dot, name, status, settings gear).
   Appearance → Layout stores server rail (48–96px), channel sidebar (190–360px) and member/search
-  pane (180–360px) widths independently. The Unread rail button opens up to 200 visible unread
-  conversations, newest first; selecting one opens it without marking it read.
+  pane (180–360px) widths independently.
 - Conversation header (48px): channel glyph or DM avatar, semibold name, then icon buttons
   (reload, threads/archive, pins, member list toggle), a 144px search field and DM call/voice
   controls. A thin notice strip appears only for loading/stale/archive/history states.

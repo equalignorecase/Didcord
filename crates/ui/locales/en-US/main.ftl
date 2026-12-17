@@ -1906,9 +1906,6 @@ notifications-notification-rail-in-a-call = , in a call
 notifications-notification-rail-notifications = notifications
 # Context: notification_rail
 notifications-notification-rail-open = Open
-notifications-unread-inbox = Unread conversations
-notifications-unread-empty = All caught up.
-notifications-unread-hint = Select a conversation to open its unread messages. Showing up to 200 conversations.
 # Context: notification_rail
 notifications-notification-rail-unread = , unread
 
