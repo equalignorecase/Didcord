@@ -176,10 +176,19 @@ pub struct State {
 	pub(crate) dm_ringing: Vec<(Id, Vec<Id>)>,
 	pub ring_error: Option<(Id, u64, &'static str)>,
 	pub roster: Vec<RosterEntry>,
+	/// Server-reported room starts, at most MAX_ROSTER fixed-size records in RAM.
+	pub(crate) channel_starts: std::collections::BTreeMap<Id, (Id, Instant, Duration)>,
 	pub preview: Option<StreamPreview>,
 	sequence: u64,
 }
 impl State {
+	/// Elapsed room time from server metadata, independent of this device joining it.
+	pub fn channel_elapsed(&self, guild: Id, channel: Id) -> Option<Duration> {
+		self.channel_starts
+			.get(&channel)
+			.filter(|(owner, _, _)| *owner == guild)
+			.map(|(_, observed, age)| age.saturating_add(observed.elapsed()))
+	}
 	/// Bounded, retained private-call membership across conversations.
 	pub fn dm_call_participants(&self) -> impl Iterator<Item = (Id, &[Participant])> {
 		self.dm_participants
@@ -213,6 +222,9 @@ impl State {
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Command {
+	RequestChannelInfo {
+		guild: Id,
+	},
 	/// Retire an unconfirmed local negotiation without changing service voice state.
 	AbandonSession {
 		channel: Id,
@@ -1043,18 +1055,35 @@ impl ClientState {
 				channel,
 				unix_seconds,
 			} => {
+				if !self
+					.channels
+					.iter()
+					.any(|c| c.id == channel && c.guild == Some(guild) && c.kind == 2)
+				{
+					return;
+				}
+				let age = unix_seconds.and_then(|timestamp| {
+					let age = SystemTime::now()
+						.duration_since(UNIX_EPOCH)
+						.ok()?
+						.as_secs()
+						.checked_sub(timestamp)?;
+					Some(Duration::from_secs(age))
+				});
+				self.voice.channel_starts.remove(&channel);
+				if let Some(age) = age {
+					if self.voice.channel_starts.len() >= MAX_ROSTER {
+						self.voice.channel_starts.pop_first();
+					}
+					self.voice
+						.channel_starts
+						.insert(channel, (guild, Instant::now(), age));
+				}
 				if let Some(call) = &mut self.voice.active
 					&& call.guild == Some(guild)
 					&& call.channel == channel
 				{
-					call.channel_started_at = unix_seconds.and_then(|timestamp| {
-						let age = SystemTime::now()
-							.duration_since(UNIX_EPOCH)
-							.ok()?
-							.as_secs()
-							.checked_sub(timestamp)?;
-						Instant::now().checked_sub(Duration::from_secs(age))
-					});
+					call.channel_started_at = age.and_then(|age| Instant::now().checked_sub(age));
 				}
 			}
 			Event::State {
@@ -1378,6 +1407,7 @@ impl ClientState {
 		self.voice.dm_participants.retain(|(id, _)| *id != channel);
 		self.voice.dm_ringing.retain(|(id, _)| *id != channel);
 		self.voice.roster.retain(|r| r.channel != channel);
+		self.voice.channel_starts.remove(&channel);
 		if self
 			.voice
 			.preview
@@ -1405,6 +1435,7 @@ impl ClientState {
 		self.voice.dm_ringing.clear();
 		self.voice.ring_error = None;
 		self.voice.roster.clear();
+		self.voice.channel_starts.clear();
 		self.voice.preview = None;
 		self.voice.incoming = None;
 		if let Some(call) = &mut self.voice.active {
@@ -1483,6 +1514,64 @@ mod tests {
 		};
 		crate::tests::grant_permissions(&mut state);
 		state
+	}
+
+	#[test]
+	fn room_time_is_available_before_join_and_validates_scope_clear_and_capacity() {
+		let mut state = stream_preview_state();
+		let now = SystemTime::now()
+			.duration_since(UNIX_EPOCH)
+			.unwrap()
+			.as_secs();
+		state.apply_voice(Event::ChannelStarted {
+			guild: Id(10),
+			channel: Id(20),
+			unix_seconds: Some(1),
+		});
+		assert!(state.voice.active.is_none());
+		assert!(
+			state
+				.voice
+				.channel_elapsed(Id(10), Id(20))
+				.unwrap()
+				.as_secs() >= now - 1
+		);
+		assert!(state.voice.channel_elapsed(Id(99), Id(20)).is_none());
+		state.apply_voice(Event::ChannelStarted {
+			guild: Id(99),
+			channel: Id(20),
+			unix_seconds: None,
+		});
+		assert!(state.voice.channel_elapsed(Id(10), Id(20)).is_some());
+		for timestamp in [None, Some(u64::MAX)] {
+			state.apply_voice(Event::ChannelStarted {
+				guild: Id(10),
+				channel: Id(20),
+				unix_seconds: timestamp,
+			});
+			assert!(state.voice.channel_elapsed(Id(10), Id(20)).is_none());
+		}
+		let template = state.channels[0].clone();
+		for id in 100..100 + MAX_ROSTER as u64 + 1 {
+			let mut channel = template.clone();
+			channel.id = Id(id);
+			state.channels.push(channel);
+			state.apply_voice(Event::ChannelStarted {
+				guild: Id(10),
+				channel: Id(id),
+				unix_seconds: Some(now - 60),
+			});
+		}
+		assert_eq!(state.voice.channel_starts.len(), MAX_ROSTER);
+		state.end_voice_channel(Id(100 + MAX_ROSTER as u64));
+		assert!(
+			state
+				.voice
+				.channel_elapsed(Id(10), Id(100 + MAX_ROSTER as u64))
+				.is_none()
+		);
+		state.disconnect_voice("Synthetic disconnect");
+		assert!(state.voice.channel_starts.is_empty());
 	}
 
 	#[test]

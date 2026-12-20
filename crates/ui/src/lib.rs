@@ -497,6 +497,7 @@ pub struct MessagingUi {
 	pending_upload: Option<pending::Upload>,
 	pub clear_cache_requested: bool,
 	pub voice_available: bool,
+	voice_info_guild: Option<(u64, Id)>,
 	pub voice_switch_ready: bool,
 	voice_switch: Option<voice::CallSwitch>,
 	pub screen: screen::ScreenUi,
@@ -2138,6 +2139,7 @@ impl MessagingUi {
 		title: &str,
 		commands: &mut Vec<Command>,
 	) {
+		self.request_voice_room_times(state, commands);
 		let colors = design::palette(ui);
 		let language = self.language;
 		const HEADER: f32 = 48.0;
@@ -9746,6 +9748,8 @@ mod composer_tests {
 		let mut messaging = MessagingUi {
 			navigation_channel: Some(channel),
 			guild: Some(guild),
+			// Server navigation already requested room metadata before this presence-only frame.
+			voice_info_guild: Some((state.generation, guild)),
 			profile: {
 				let mut profile = profiles::ProfileSession::default();
 				profile.command_open(user.clone());

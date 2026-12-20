@@ -40,6 +40,7 @@ struct WatchAttempt {
 #[derive(Default)]
 pub(super) struct Calls {
 	pub(super) allowed: BTreeMap<Id, Option<Id>>,
+	info_guild: Option<Id>,
 	pub(super) active: Option<(Id, u64)>,
 	active_guild: Option<Id>,
 	// One validated, redacted/zeroizing candidate; ownership requires transport confirmation.
@@ -73,6 +74,7 @@ impl Calls {
 	/// The gateway socket dropped. A RESUME keeps Discord's voice state, so the joined call
 	/// and its mute flags survive; only an unacknowledged hangup is abandoned.
 	pub(super) fn disconnected(&mut self) {
+		self.info_guild = None;
 		self.departing = None;
 		self.departing_session = None;
 		self.departure_deadline = None;
@@ -81,6 +83,7 @@ impl Calls {
 	}
 	/// A fresh READY: Discord dropped every voice state bound to the previous session.
 	pub(super) fn session_reset(&mut self) {
+		self.info_guild = None;
 		self.active = None;
 		self.active_guild = None;
 		self.active_session = None;
@@ -445,7 +448,8 @@ impl Calls {
 			| Command::Decline { .. }
 			| Command::Ring { .. }
 			| Command::RingRecipient { .. }
-			| Command::RequestSoundboardSounds { .. } => return Ok(None),
+			| Command::RequestSoundboardSounds { .. }
+			| Command::RequestChannelInfo { .. } => return Ok(None),
 		};
 		Ok(Some(self.state_frame(channel, guild)))
 	}
@@ -473,17 +477,22 @@ impl Calls {
 		}
 		Some(self.state_frame(Some(channel), self.active_guild))
 	}
-	pub(super) fn channel_info_packet(&self, channel: Id) -> Option<Frame> {
-		let guild = self.active_guild?;
-		(self.active.is_some_and(|(active, _)| active == channel)
-			&& self.allowed.get(&channel) == Some(&Some(guild)))
-		.then(|| {
-			Frame::Text(
-				json!({"op":43,"d":{"guild_id":guild,"fields":["voice_start_time"]}})
-					.to_string()
-					.into(),
-			)
-		})
+	pub(super) fn channel_info_packet(&mut self, channel: Id) -> Option<Frame> {
+		let guild = self.allowed.get(&channel).copied().flatten()?;
+		self.guild_info_packet(guild)
+	}
+	pub(super) fn guild_info_packet(&mut self, guild: Id) -> Option<Frame> {
+		if self.info_guild == Some(guild)
+			|| !self.allowed.values().any(|owner| *owner == Some(guild))
+		{
+			return None;
+		}
+		self.info_guild = Some(guild);
+		Some(Frame::Text(
+			json!({"op":43,"d":{"guild_id":guild,"fields":["voice_start_time"]}})
+				.to_string()
+				.into(),
+		))
 	}
 	fn channel_started(
 		&self,
@@ -492,10 +501,7 @@ impl Calls {
 		unix_seconds: Option<u64>,
 		emit: &impl Fn(Event) -> Result<(), Failure>,
 	) -> Result<(), Failure> {
-		if self.active.is_some_and(|(active, _)| active == channel)
-			&& self.active_guild == Some(guild)
-			&& self.allowed.get(&channel) == Some(&Some(guild))
-		{
+		if self.allowed.get(&channel) == Some(&Some(guild)) {
 			emit(Event::Voice(voice::Event::ChannelStarted {
 				guild,
 				channel,
@@ -1129,13 +1135,13 @@ impl Calls {
 				if info.channels.len() > client_core::MAX_NAV {
 					return Err(Failure::Capacity);
 				}
-				if let Some((channel, unix_seconds)) = info
-					.channels
-					.into_iter()
-					.find(|channel| self.active.is_some_and(|(active, _)| active == channel.id))
-					.map(|channel| (channel.id, channel.voice_start_time))
-				{
-					self.channel_started(info.guild_id, channel, unix_seconds, emit)?;
+				for channel in info.channels {
+					self.channel_started(
+						info.guild_id,
+						channel.id,
+						channel.voice_start_time,
+						emit,
+					)?;
 				}
 			}
 			"VOICE_CHANNEL_START_TIME_UPDATE" => {
@@ -2267,6 +2273,58 @@ mod tests {
 			);
 			assert_eq!(calls.active, Some((Id(21), 6)));
 		}
+	}
+
+	#[test]
+	fn room_metadata_requests_and_updates_do_not_require_joining_voice() {
+		let mut calls = Calls::default();
+		calls.allowed.insert(Id(20), Some(Id(10)));
+		calls.allowed.insert(Id(21), Some(Id(10)));
+		assert!(calls.guild_info_packet(Id(99)).is_none());
+		let Frame::Text(packet) = calls.guild_info_packet(Id(10)).unwrap() else {
+			panic!("room metadata")
+		};
+		let packet: serde_json::Value = serde_json::from_str(&packet).unwrap();
+		assert_eq!(
+			packet,
+			json!({"op":43,"d":{"guild_id":"10","fields":["voice_start_time"]}})
+		);
+		assert!(calls.guild_info_packet(Id(10)).is_none());
+		let events = std::sync::Mutex::new(Vec::new());
+		let emit = |event| {
+			events.lock().unwrap().push(event);
+			Ok(())
+		};
+		calls.dispatch("CHANNEL_INFO", br#"{"guild_id":"10","channels":[{"id":"20","voice_start_time":1700000000},{"id":"21","voice_start_time":1700000060},{"id":"99","voice_start_time":1700000000}]}"#, Some(Id(1)), &emit).unwrap();
+		assert_eq!(events.lock().unwrap().len(), 2);
+		calls
+			.dispatch(
+				"VOICE_CHANNEL_START_TIME_UPDATE",
+				br#"{"guild_id":"99","id":"20","voice_start_time":null}"#,
+				Some(Id(1)),
+				&emit,
+			)
+			.unwrap();
+		assert_eq!(events.lock().unwrap().len(), 2);
+		calls
+			.dispatch(
+				"VOICE_CHANNEL_START_TIME_UPDATE",
+				br#"{"guild_id":"10","id":"21","voice_start_time":null}"#,
+				Some(Id(1)),
+				&emit,
+			)
+			.unwrap();
+		assert!(matches!(
+			events.lock().unwrap()[2],
+			Event::Voice(voice::Event::ChannelStarted {
+				channel: Id(21),
+				unix_seconds: None,
+				..
+			})
+		));
+		assert!(calls.active.is_none());
+		calls.disconnected();
+		assert!(calls.guild_info_packet(Id(10)).is_some());
 	}
 
 	#[test]

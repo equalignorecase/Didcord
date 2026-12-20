@@ -154,12 +154,6 @@ impl Store {
 			}
 		}
 
-		if let Some((generation, _, deadline)) = self.loading
-			&& now >= deadline
-		{
-			self.loading = None;
-			return Some((generation, Outcome::Loaded(Err(CredentialError::TimedOut))));
-		}
 		for _ in 0..4 {
 			match self.receive.try_recv() {
 				Ok((generation, request, outcome)) => {
@@ -184,8 +178,16 @@ impl Store {
 						)
 					});
 				}
-				Err(mpsc::TryRecvError::Empty) => return None,
+				Err(mpsc::TryRecvError::Empty) => break,
 			}
+		}
+		// A suspended UI may resume after the deadline with a completed read already queued.
+		// Consume that completion before deciding the store has stopped responding.
+		if let Some((generation, _, deadline)) = self.loading
+			&& now >= deadline
+		{
+			self.loading = None;
+			return Some((generation, Outcome::Loaded(Err(CredentialError::TimedOut))));
 		}
 		None
 	}
@@ -230,6 +232,27 @@ pub fn loaded_status(result: &Result<Option<SessionSecret>, CredentialError>) ->
 #[cfg(test)]
 mod tests {
 	use super::*;
+	#[test]
+	fn completed_lookup_is_consumed_when_ui_resumes_after_deadline() {
+		let (send, commands) = mpsc::sync_channel(4);
+		let (events, receive) = mpsc::sync_channel(4);
+		let mut store = Store {
+			send,
+			receive,
+			loading: None,
+			next_request: 0,
+			retain_accounts: None,
+		};
+		let now = Instant::now();
+		assert!(store.load(1, now));
+		let (_, request, _) = commands.try_recv().unwrap();
+		assert!(events.send((1, request, Outcome::Loaded(Ok(None)))).is_ok());
+		assert!(matches!(
+			store.poll(now + LOAD_TIMEOUT, None),
+			Some((1, Outcome::Loaded(Ok(None))))
+		));
+	}
+
 	#[test]
 	fn saved_lookup_finishes_times_out_and_ignores_late_results() {
 		let (send, commands) = mpsc::sync_channel(4);

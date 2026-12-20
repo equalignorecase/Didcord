@@ -692,7 +692,8 @@ impl MessagingUi {
 					_ => None,
 				};
 				rows.push(row);
-				if let Some(entries) = channel.and_then(|id| participants.remove(&id)) {
+				if let Some(mut entries) = channel.and_then(|id| participants.remove(&id)) {
+					entries.sort_by_key(|entry| !entry.participant.streaming);
 					rows.extend(entries.into_iter().map(Row::Participant));
 				}
 			}
@@ -1797,6 +1798,54 @@ mod tests {
 			!click(egui::pos2(120.0, 22.0)),
 			"the caption itself is not a button"
 		);
+	}
+
+	#[test]
+	fn voice_rows_refresh_live_priority_without_reordering_other_channels() {
+		let mut state = test_support::voice_demo_state();
+		state.voice.roster[2].participant.streaming = false;
+		let mut view = MessagingUi {
+			guild: Some(Id(10)),
+			..Default::default()
+		};
+		let ctx = egui::Context::default();
+		let frame = |view: &mut MessagingUi, state: &mut State| {
+			ctx.run_ui(egui::RawInput::default(), |ui| {
+				view.channel_list(ui, state);
+			})
+			.drop_without_applying_deltas();
+			view.channel_cache
+				.rows
+				.iter()
+				.filter_map(|row| match row {
+					CachedRow::Participant(index) => {
+						Some(state.voice.roster[*index].participant.user.0)
+					}
+					_ => None,
+				})
+				.collect::<Vec<_>>()
+		};
+		assert_eq!(frame(&mut view, &mut state), [1, 2, 3, 4, 5]);
+		for streaming in [true, false] {
+			let mut participants = state.voice.roster.clone();
+			participants[2].participant.streaming = streaming;
+			state.apply(client_core::Envelope {
+				generation: state.generation,
+				event: client_core::Event::Voice(client_core::voice::Event::Snapshot {
+					partial: false,
+					guild: Some(Id(10)),
+					participants,
+				}),
+			});
+			assert_eq!(
+				frame(&mut view, &mut state),
+				if streaming {
+					[3, 1, 2, 4, 5]
+				} else {
+					[1, 2, 3, 4, 5]
+				}
+			);
+		}
 	}
 
 	#[test]

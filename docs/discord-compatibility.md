@@ -3374,3 +3374,16 @@ Speculative reads do not wait for occupied admission. Cancellation releases a
 reservation, and security stops wake admission/cooldown waiters before dispatch.
 A solved verification is rechecked for expiry after both waits, before submission.
 There are no new writes, retries, persistence, telemetry or proxy-routing changes.
+
+## Voice room elapsed time before joining
+
+The channel sidebar shows the room-wide elapsed time beside its name, including before this
+device joins voice. Opening a server sidebar requests the existing **unofficial**
+opcode 43 `voice_start_time` metadata once for that server view, independently of the member list and audio-device availability. Known guild voice channels accept
+`CHANNEL_INFO` and `VOICE_CHANNEL_START_TIME_UPDATE` independently of the active call; mismatched
+guild/channel IDs are ignored. This is room time, not per-person membership time. No local
+observation counter substitutes for missing service metadata. Live service delivery is unverified.
+A bounded RAM cache keeps the initial age and monotonic observation time, including starts older
+than system uptime. Explicit unset/future timestamps, channel removal and fresh session resets
+clear the corresponding metadata. The existing active-call fallback remains when room metadata
+is absent. No voice join, ringing, media device or new REST request is required by metadata reads.
