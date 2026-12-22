@@ -2923,6 +2923,8 @@ impl TimelineView {
 			&& !matches!(intro, Some(Intro::Direct(_) | Intro::Group(_)))
 		{
 			ui.label(crate::i18n::translate_if_key(match state.freshness {
+				// Reload cannot work without a session, so name what ended it instead.
+				model::Freshness::Stale if state.session_stopped() => state.status,
 				model::Freshness::Loading => "timeline-show-with-scroll-loading-messages",
 				model::Freshness::Unavailable => {
 					"timeline-show-with-scroll-you-cannot-view-this-conversation"
@@ -11247,6 +11249,33 @@ mod tests {
 					.all(|y| y.is_some_and(|y| (y - settled).abs() < 1.0)),
 				"opening onto loaded history walked the tail {arrived:?}, settled at {settled}"
 			);
+		}
+	}
+
+	#[test]
+	fn stopped_session_names_its_cause_instead_of_suggesting_reload() {
+		use client_core::auth::{AuthState, Failure};
+		let cause = "Gateway close 4008 (rate limited); connection stopped";
+		for (auth, stopped) in [
+			(AuthState::Failed, true),
+			// A live session that lost one request can still reload.
+			(AuthState::Authenticated, false),
+		] {
+			let ctx = egui::Context::default();
+			crate::design::apply(&ctx);
+			let mut state = channel_messages(22, 1);
+			state.demo = false;
+			state.timeline.clear();
+			state.apply(client_core::Envelope {
+				generation: state.generation,
+				event: client_core::Event::Failure(Failure::ProtocolAt(cause)),
+			});
+			state.auth = auth;
+			let shown = paint_timeline(&ctx, &mut TimelineView::default(), &mut state, 0)
+				.into_keys()
+				.collect::<String>();
+			assert_eq!(shown.contains(cause), stopped, "{shown}");
+			assert_eq!(shown.contains("Use Reload"), !stopped, "{shown}");
 		}
 	}
 }

@@ -128,6 +128,7 @@ impl Desktop {
 		self.pending_account_save = None;
 		let old_account = self.state.user.as_ref().filter(|_| !was_demo).map(|u| u.id);
 		self.switching = None;
+		self.restored_account = None;
 		self.roster_pending = false;
 		self.state.logout();
 		if intent.forgets()
@@ -1142,7 +1143,10 @@ impl Desktop {
 					if connect.clicked() && !self.fixture_only {
 						let input = std::mem::take(&mut *self.token_input);
 						match SessionSecret::from_owner_input(input) {
-							Ok(secret) => self.connect(secret, true, ctx),
+							Ok(secret) => {
+								self.restored_account = None;
+								self.connect(secret, true, ctx);
+							}
 							Err(failure) => self.state.status = failure.label(),
 						}
 					}

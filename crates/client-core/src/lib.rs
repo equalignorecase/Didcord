@@ -4446,6 +4446,14 @@ impl State {
 				.retain(|p| !(p.nonce == *nonce && p.channel == message.channel));
 		}
 	}
+	/// The session ended and only signing in again can resume it; nothing reconnects by itself.
+	pub fn session_stopped(&self) -> bool {
+		!self.demo
+			&& matches!(
+				self.auth,
+				auth::AuthState::Failed | auth::AuthState::Expired | auth::AuthState::Challenged
+			)
+	}
 	fn fail(&mut self, failure: auth::Failure) {
 		self.typing.clear_all();
 		self.status = failure.label();

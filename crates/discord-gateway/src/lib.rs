@@ -67,6 +67,25 @@ pub fn close_action(code: u16) -> Reconnect {
 		_ => Reconnect::Resume,
 	}
 }
+/// Fixed text for a close that stops the session, so the status, copied report and diagnostic
+/// log all name the code. Meanings are Discord's documented Gateway close codes.
+fn close_label(code: u16) -> &'static str {
+	match code {
+		1008 => "Gateway close 1008 (policy violation); connection stopped",
+		1009 => "Gateway close 1009 (message too big); connection stopped",
+		4001 => "Gateway close 4001 (unknown opcode); connection stopped",
+		4002 => "Gateway close 4002 (decode error); connection stopped",
+		4003 => "Gateway close 4003 (not authenticated); connection stopped",
+		4005 => "Gateway close 4005 (already authenticated); connection stopped",
+		4008 => "Gateway close 4008 (rate limited); connection stopped",
+		4010 => "Gateway close 4010 (invalid shard); connection stopped",
+		4011 => "Gateway close 4011 (sharding required); connection stopped",
+		4012 => "Gateway close 4012 (invalid API version); connection stopped",
+		4013 => "Gateway close 4013 (invalid intents); connection stopped",
+		4014 => "Gateway close 4014 (disallowed intents); connection stopped",
+		_ => "Gateway rejected the session or its traffic; connection stopped",
+	}
+}
 /// The Gateway address the web client's page config names (unofficial; observed as
 /// `GATEWAY_ENDPOINT`). Didcord does not ask REST for it. It still passes [`validated_url`].
 pub const GATEWAY_URL: &str = "wss://gateway.discord.gg";
@@ -160,9 +179,7 @@ impl ResumeState {
 				return Err(if code == 4004 {
 					Failure::Expired
 				} else {
-					Failure::ProtocolAt(
-						"Gateway rejected the session or its traffic; reconnect explicitly",
-					)
+					Failure::ProtocolAt(close_label(code))
 				});
 			}
 			Reconnect::Identify => *self = Self::default(),
@@ -3187,12 +3204,18 @@ mod tests {
 			assert_eq!(next_attempt(5, None), 6);
 			assert_eq!(next_attempt(6, None), 6);
 			assert_eq!(next_attempt(u32::MAX, None), 6);
-			for code in [4002, 4008] {
-				let mut resume = ResumeState::default();
-				assert!(
-					resume.close(code).is_err(),
-					"rejected traffic must terminate recovery"
-				);
+			// Every code that stops the session is identifiable from its failure; only 4004
+			// means the token itself was rejected.
+			for code in (1000..=1015).chain(4000..=4020) {
+				if close_action(code) != Reconnect::Stop {
+					continue;
+				}
+				let failure = ResumeState::default().close(code).unwrap_err();
+				if code == 4004 {
+					assert_eq!(failure, Failure::Expired);
+				} else {
+					assert!(failure.label().contains(&code.to_string()), "{code}");
+				}
 			}
 			assert_eq!(close_action(4004), Reconnect::Stop);
 			assert_eq!(close_action(4007), Reconnect::Identify);
