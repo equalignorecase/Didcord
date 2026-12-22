@@ -131,7 +131,9 @@ jobs:
         run: bash packaging/macos/sign-release.sh "$PACKAGE_ROOT/Didcord.app"
       - name: Archive Mac package
         if: runner.os == 'macOS'
-        run: ditto -c -k --sequesterRsrc "$PACKAGE_ROOT" "release-assets/$ASSET.zip"
+        run: |
+          ditto -c -k --sequesterRsrc "$PACKAGE_ROOT" "release-assets/$ASSET.zip"
+          bash packaging/macos/create-dmg.sh "$PACKAGE_ROOT" "release-assets/$ASSET.dmg"
       - name: Archive Windows package
         if: runner.os == 'Windows'
         shell: pwsh
