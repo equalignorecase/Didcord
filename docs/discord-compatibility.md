@@ -3255,13 +3255,19 @@ the SakuraCord desktop reference above and
 The public helper has request backoff and retry-after handling; this comparison
 does not establish the current Electron application's complete behavior.
 
-- Block responses and malformed/unstructured 429s cannot enter automatic message
-  resend. Only JSON 429s with a usable positive retry_after are retryable. Valid
-  API limits retain the bounded nonce-preserving send queue and shared cooldown.
+- Block responses and unscoped malformed/unstructured 429s cannot enter automatic
+  message resend. JSON 429s are retryable with a usable positive retry_after or a
+  `user`/`shared` scope (below). Valid API limits retain the bounded
+  nonce-preserving send queue and shared cooldown.
 - 40002 and 40004 latch an account-wide stop on reads or writes, reported as
   account attention required. Pending requests recheck the latch after admission,
   cooldown and proxy configuration waits. Already dispatched requests may finish.
   40001 stops the session as expired; 40012 remains a linked-resource refusal; a guild ban (40007) remains local.
+- A 429 whose `retry_after` is missing or unusable does not stop the session when
+  `x-ratelimit-scope` is `user` or `shared`
+  ([documented](https://docs.discord.com/developers/topics/rate-limits)). Requests wait
+  for the first usable delay header, or 60 seconds. Unscoped and `global` limits, code
+  40333 and Cloudflare blocks still stop it.
 - HTTP 401 stops the session as expired and records the response's JSON error code
   with the redacted route. The exception is 401 with code 60003, which the
   unofficial user-API notes describe as an MFA check on a valid token: it stops
@@ -3342,7 +3348,8 @@ or clear its error; a successful subsequent explicit edit clears the flag.
 Header-identifiable HTML/plain-text 403/429 blocks stop before response-size
 checks or body reads. Oversized JSON 429 responses stop conservatively both when
 Content-Length announces the excess and when streaming crosses the byte limit.
-Malformed scoped 429s are classified before their local route failure can return.
+Malformed 429s without a `user` or `shared` scope are classified as blocks before a
+local route failure can return.
 Other oversized replies retain the existing bounded-capacity failure.
 
 The existing staging replay fixture checks identical replay bodies and CAPTCHA

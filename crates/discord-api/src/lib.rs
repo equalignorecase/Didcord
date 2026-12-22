@@ -828,6 +828,13 @@ impl DiscordApi {
 				.get("retry-after")
 				.and_then(|v| v.to_str().ok())
 				.and_then(|s| s.parse::<f64>().ok());
+			// A user- or shared-scoped 429 limits one bucket; only a global or unscoped block is a
+			// reason to stop the whole session. Discord documents x-ratelimit-scope.
+			let route_scoped = response
+				.headers()
+				.get("x-ratelimit-scope")
+				.and_then(|v| v.to_str().ok())
+				.is_some_and(|scope| scope == "user" || scope == "shared");
 
 			if status == StatusCode::UNAUTHORIZED {
 				if advisory {
@@ -943,16 +950,25 @@ impl DiscordApi {
 					self.stop_with(Failure::Challenged);
 					return Err(Failure::Challenged);
 				}
-				if error.code == Some(40333)
-					|| (status == StatusCode::TOO_MANY_REQUESTS
-						&& !error
-							.retry_after
-							.is_some_and(|s| s.is_finite() && s > 0.0 && s <= 86400.0))
-				{
-					return Err(self.block_response(retry_header.or(reset)).await);
+				let unusable_retry = status == StatusCode::TOO_MANY_REQUESTS
+					&& !error
+						.retry_after
+						.is_some_and(|s| s.is_finite() && s > 0.0 && s <= 86400.0);
+				// One malformed header must not hide a usable one: take the first delay that parses
+				// into the accepted range, not merely the first header present.
+				let header_delay = [retry_header, reset]
+					.into_iter()
+					.flatten()
+					.find(|seconds| safe_delay(Some(*seconds)).is_ok());
+				// An unscoped 429 without a usable `retry_after` is malformed and stops all traffic,
+				// whatever code it carries.
+				if error.code == Some(40333) || (unusable_retry && !route_scoped) {
+					return Err(self.block_response(header_delay).await);
 				}
 				// Scoped restriction codes hold back the relevant writes and never reach
-				// the automatic resend of a rate-limited message.
+				// the automatic resend of a rate-limited message. They are read before the
+				// route-scoped fallback below, so such a 429 without a usable `retry_after`
+				// keeps its specific reason and hold.
 				let restricted = self
 					.restrictions
 					.lock()
@@ -960,12 +976,25 @@ impl DiscordApi {
 					.rejected(&method, path, error.code, error.retry_after, Instant::now());
 				if let Some(failure) = restricted {
 					if status == StatusCode::TOO_MANY_REQUESTS {
-						let delay = safe_delay(error.retry_after.or(retry_header).or(reset))
+						let body_delay = error.retry_after.filter(|_| !unusable_retry);
+						let delay = body_delay
+							.or(header_delay)
+							.and_then(|seconds| safe_delay(Some(seconds)).ok())
 							.unwrap_or(Duration::from_secs(60));
 						let mut next = self.cooldown.lock().await;
 						*next = (*next).max(Instant::now() + delay);
 					}
 					return Err(failure);
+				}
+				if unusable_retry {
+					// Route-scoped limit with no usable reset: wait the bucket out on a conservative
+					// cooldown without ending the session, as an unscoped block would.
+					let delay = header_delay
+						.and_then(|seconds| safe_delay(Some(seconds)).ok())
+						.unwrap_or(Duration::from_secs(60));
+					let mut next = self.cooldown.lock().await;
+					*next = (*next).max(Instant::now() + delay);
+					return Err(Failure::RateLimited);
 				}
 
 				if status == StatusCode::TOO_MANY_REQUESTS {
@@ -4158,6 +4187,97 @@ mod tests {
 				Err(Failure::ServiceBlocked)
 			);
 			assert_eq!(api.stop_reason(), Some(Failure::ServiceBlocked));
+			server.await.unwrap();
+		}
+	}
+
+	#[tokio::test]
+	async fn a_route_scoped_rate_limit_waits_without_stopping_the_session() {
+		// A 429 carrying no usable retry-after: a user/shared scope is one bucket and must not
+		// end the session, while a global or unscoped block still does.
+		for (scope, expected, stops) in [
+			("x-ratelimit-scope: user\r\n", Failure::RateLimited, false),
+			("x-ratelimit-scope: shared\r\n", Failure::RateLimited, false),
+			("", Failure::ServiceBlocked, true),
+			(
+				"x-ratelimit-scope: global\r\n",
+				Failure::ServiceBlocked,
+				true,
+			),
+		] {
+			let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+			let mut api = DiscordApi::new(Arc::new(
+				SessionSecret::from_owner_input("SYNTHETIC_SECRET_MARKER".into()).unwrap(),
+			))
+			.unwrap();
+			api.base = format!("http://{}", listener.local_addr().unwrap());
+			let server = tokio::spawn(async move {
+				let (mut socket, _) = listener.accept().await.unwrap();
+				let mut request = [0; 4096];
+				assert!(socket.read(&mut request).await.unwrap() > 0);
+				let response = format!(
+					"HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\n{scope}Content-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+				);
+				let _ = socket.write_all(response.as_bytes()).await;
+			});
+			assert_eq!(
+				api.request_with_content(
+					Method::POST,
+					"/channels/1/typing",
+					None,
+					64,
+					Extras::default()
+				)
+				.await,
+				Err(expected)
+			);
+			assert_eq!(api.stopped(), stops);
+			server.await.unwrap();
+		}
+	}
+
+	#[tokio::test]
+	async fn a_429_without_retry_after_keeps_its_restriction_and_usable_reset() {
+		// Regression: the route-scoped fallback ran before the restriction codes and took the first
+		// delay header present, so a malformed Retry-After hid a valid reset.
+		for (body, expected, stops) in [
+			(
+				r#"{"code":40003}"#,
+				Failure::ProtocolAt(restrictions::OPENING_TOO_FAST),
+				false,
+			),
+			("{}", Failure::RateLimited, false),
+		] {
+			let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+			let mut api = DiscordApi::new(Arc::new(
+				SessionSecret::from_owner_input("SYNTHETIC_SECRET_MARKER".into()).unwrap(),
+			))
+			.unwrap();
+			api.base = format!("http://{}", listener.local_addr().unwrap());
+			let server = tokio::spawn(async move {
+				let (mut socket, _) = listener.accept().await.unwrap();
+				let mut request = [0; 4096];
+				assert!(socket.read(&mut request).await.unwrap() > 0);
+				let response = format!(
+					"HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nx-ratelimit-scope: user\r\nRetry-After: -1\r\nX-RateLimit-Reset-After: 3600\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+					body.len()
+				);
+				let _ = socket.write_all(response.as_bytes()).await;
+			});
+			let before = Instant::now();
+			assert_eq!(
+				api.request_with_content(
+					Method::POST,
+					"/users/@me/channels",
+					None,
+					64,
+					Extras::default()
+				)
+				.await,
+				Err(expected)
+			);
+			assert_eq!(api.stopped(), stops);
+			assert!(*api.cooldown.lock().await >= before + Duration::from_secs(3600));
 			server.await.unwrap();
 		}
 	}
