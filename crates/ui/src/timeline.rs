@@ -11271,6 +11271,11 @@ mod tests {
 				event: client_core::Event::Failure(Failure::ProtocolAt(cause)),
 			});
 			state.auth = auth;
+			if stopped {
+				// Opening a conversation without a connection rejects its request.
+				let command = state.history(None);
+				state.command_rejected(command);
+			}
 			let shown = paint_timeline(&ctx, &mut TimelineView::default(), &mut state, 0)
 				.into_keys()
 				.collect::<String>();
