@@ -1153,6 +1153,8 @@ struct Desktop {
 	end_intent: SessionEnd,
 	/// Saved account whose token is being read for a switch.
 	switching: Option<model::Id>,
+	/// Saved account whose stored token the current connection is using, until READY names it.
+	restored_account: Option<model::Id>,
 	/// A switcher-roster write is in flight; failures stop retrying for this session.
 	roster_pending: bool,
 	roster_failed: bool,
@@ -1168,6 +1170,19 @@ struct Desktop {
 	#[cfg(feature = "demo")]
 	synthetic_id: u64,
 	token_input: Zeroizing<String>,
+}
+/// The saved account whose stored token Discord rejected, if that is known. A token just supplied
+/// by the owner names no account before READY, so it never removes another account's entry.
+fn rejected_account(
+	failure: Failure,
+	ready: bool,
+	signed_in: Option<model::Id>,
+	restored: Option<model::Id>,
+) -> Option<model::Id> {
+	if failure != Failure::Expired {
+		return None;
+	}
+	if ready { signed_in } else { restored }
 }
 /// Records the few session and gateway milestones that explain a reconnect. Payloads, identifiers
 /// and credentials never reach the log: only fixed labels and the event's own kind.
@@ -2652,6 +2667,7 @@ impl Desktop {
 			confirming_logout: false,
 			end_intent: SessionEnd::Logout,
 			switching: None,
+			restored_account: None,
 			roster_pending: false,
 			roster_failed: false,
 			roster_generation: None,
@@ -5335,6 +5351,7 @@ impl Desktop {
 						// `connect()` already sets a "Connecting to Discord…" status; avoid
 						// stacking a second, near-duplicate line under the restore screen.
 						self.credential_status = "";
+						self.restored_account = switching;
 						self.connect(secret, switching.is_some(), ctx);
 					} else {
 						self.credential_status = credentials::loaded_status(&result);
@@ -5783,6 +5800,12 @@ impl Desktop {
 					pending.delivery = Delivery::Ambiguous;
 				}
 			}
+			let rejected = rejected_account(
+				failure,
+				expiry.as_ref().is_some_and(|(_, ready)| *ready),
+				self.state.user.as_ref().map(|user| user.id),
+				self.restored_account.take(),
+			);
 			if failure == Failure::Expired
 				&& let Some(store) = &self.store
 			{
@@ -5791,11 +5814,30 @@ impl Desktop {
 					credentials::Request::NONE,
 					credentials::Operation::Forget,
 				));
+				// The switcher keeps its own copy of the token. Left behind, choosing the
+				// account again would only replay the login Discord just rejected.
+				if let Some(account) = rejected {
+					let _ = store.send.try_send((
+						self.state.generation,
+						credentials::Request::NONE,
+						credentials::Operation::ForgetAccount(account),
+					));
+				}
+			}
+			if let Some(account) = rejected {
+				self.queue_cache_for(
+					model::Id(0),
+					cache::Operation::SetAccountToken {
+						account,
+						has_token: false,
+					},
+				);
 			}
 		}
 		if let Some(login) = &self.login {
 			login.pump();
 			if let Some(secret) = login.token() {
+				self.restored_account = None;
 				self.connect(secret, true, ctx);
 			} else if login.expired() {
 				let crashed = login.crashed();
@@ -7594,6 +7636,18 @@ fn plaintext_login_dir() -> Option<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	#[test]
+	fn rejected_login_forgets_only_the_account_that_used_it() {
+		let (old, chosen) = (Some(model::Id(1)), Some(model::Id(2)));
+		let expired = Failure::Expired;
+		// Choosing a saved account whose token is dead must not leave it to be replayed.
+		assert_eq!(rejected_account(expired, false, old, chosen), chosen);
+		assert_eq!(rejected_account(expired, true, old, None), old);
+		// A new login rejected before READY says nothing about the previous account.
+		assert_eq!(rejected_account(expired, false, old, None), None);
+		// Other failures do not prove the token is dead.
+		assert_eq!(rejected_account(Failure::Network, true, old, chosen), None);
+	}
 	#[test]
 	fn minimizing_keeps_attachment_audio_playing() {
 		use MediaStop::{Everything, Nothing, VideoOnly};

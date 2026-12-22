@@ -2675,8 +2675,7 @@ impl State {
 				return;
 			}
 			self.cancel_history();
-			self.status = "Work queue full; action was not sent";
-			self.freshness = Freshness::Stale;
+			self.queue_full();
 			return;
 		}
 		if let Command::Send { nonce, .. }
@@ -2695,7 +2694,13 @@ impl State {
 			});
 			return;
 		}
-		self.status = "Work queue full; action was not sent";
+		self.queue_full();
+	}
+	fn queue_full(&mut self) {
+		// Without a session nothing can be sent; keep showing what ended it.
+		if !self.session_stopped() {
+			self.status = "Work queue full; action was not sent";
+		}
 		self.freshness = Freshness::Stale;
 	}
 	/// Apply an incoming event envelope to update local state and reconciliation caches.
@@ -4445,6 +4450,14 @@ impl State {
 			self.pending
 				.retain(|p| !(p.nonce == *nonce && p.channel == message.channel));
 		}
+	}
+	/// The session ended and only signing in again can resume it; nothing reconnects by itself.
+	pub fn session_stopped(&self) -> bool {
+		!self.demo
+			&& matches!(
+				self.auth,
+				auth::AuthState::Failed | auth::AuthState::Expired | auth::AuthState::Challenged
+			)
 	}
 	fn fail(&mut self, failure: auth::Failure) {
 		self.typing.clear_all();

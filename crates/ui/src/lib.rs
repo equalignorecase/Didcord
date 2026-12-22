@@ -2997,7 +2997,7 @@ impl MessagingUi {
 						} else {
 							state.freshness != Freshness::Loading && state.can_read_history(id)
 						}
-					});
+					}) && !state.session_stopped();
 					let can_reconnect = state.auth == client_core::auth::AuthState::Authenticated
 						&& !state.gateway_connected;
 					let reload = ui
