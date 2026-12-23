@@ -60,6 +60,8 @@ const FOREGROUND_PERMITS: usize = 2;
 const READ_RATE_LIMIT_RETRIES: u8 = 2;
 /// Longer JSON limits fail the read at once, so sign-in never stalls silently.
 const MAX_READ_RATE_LIMIT_WAIT: Duration = Duration::from_secs(10);
+const CURRENT_USER: &str = "/users/@me";
+const MAX_IDENTITY_BYTES: usize = 64 * 1024;
 const API_ORIGIN: &str = "https://discord.com/api/v10";
 /// One thread channel, or one message, stays far below this documented read budget.
 const THREAD_PREVIEW_BYTES: usize = 64 * 1024;
@@ -105,6 +107,23 @@ pub fn api_v10_base() -> &'static str {
 	API_ORIGIN
 }
 
+// Ignore optional profile metadata, but never coerce an invalid bot flag to false.
+fn account_id(bytes: &[u8]) -> Result<Id, Failure> {
+	#[derive(serde::Deserialize)]
+	struct Identity {
+		id: Id,
+		#[serde(default)]
+		bot: bool,
+	}
+	let identity = decode::<Identity>(bytes).map_err(|_| {
+		Failure::ProtocolAt("Discord account verification returned an invalid identity")
+	})?;
+	if identity.bot {
+		return Err(Failure::InvalidCredential);
+	}
+	Ok(identity.id)
+}
+
 pub struct DiscordApi {
 	interaction_session: std::sync::Mutex<Option<zeroize::Zeroizing<String>>>,
 	ack_token: Mutex<zeroize::Zeroizing<Option<String>>>,
@@ -120,6 +139,7 @@ pub struct DiscordApi {
 	requests: Semaphore,
 	terminal: tokio::sync::watch::Sender<Option<Failure>>,
 	expiry: ExpirySlot,
+	ready_user: std::sync::OnceLock<Id>,
 	catalog: std::sync::Mutex<collectibles::Catalog>,
 	#[cfg(test)]
 	base: String,
@@ -354,6 +374,7 @@ impl DiscordApi {
 			requests: Semaphore::new(4),
 			terminal: tokio::sync::watch::channel(None).0,
 			expiry: ExpirySlot::default(),
+			ready_user: std::sync::OnceLock::new(),
 			catalog: std::sync::Mutex::default(),
 			#[cfg(test)]
 			base: API_ORIGIN.into(),
@@ -497,6 +518,25 @@ impl DiscordApi {
 	}
 	pub fn stop(&self) {
 		self.stop_with(Failure::Expired);
+	}
+	/// Verify the native REST session before starting Gateway or saving a login.
+	pub async fn verify_account(&self, expected: Option<Id>) -> Result<Id, Failure> {
+		let bytes = self
+			.request_limited(Method::GET, CURRENT_USER, None, MAX_IDENTITY_BYTES)
+			.await?;
+		let id = account_id(&bytes)?;
+		if expected.is_some_and(|saved| saved != id) {
+			return Err(Failure::InvalidCredential);
+		}
+		Ok(id)
+	}
+
+	/// Bind REST identity checks to the account accepted by the Gateway.
+	pub fn bind_ready_user(&self, user: Id) -> Result<(), Failure> {
+		if *self.ready_user.get_or_init(|| user) != user {
+			return Err(Failure::InvalidCredential);
+		}
+		Ok(())
 	}
 	/// Records why the session expired into a slot the app also reads.
 	pub fn reporting_expiry(mut self, slot: ExpirySlot) -> Self {
@@ -846,6 +886,33 @@ impl DiscordApi {
 				if code == Some(60003) {
 					self.stop_with(Failure::Challenged);
 					return Err(Failure::Challenged);
+				}
+				// A generic denial on one read is ambiguous after READY. Release both
+				// limits before entering the same bounded transport for the identity
+				// check. The identity route itself never probes or retries a 401.
+				if !write
+					&& matches!(code, None | Some(0))
+					&& path != CURRENT_USER
+					&& let Some(expected) = self.ready_user.get()
+				{
+					drop(admission);
+					drop(_permit);
+					let result = Box::pin(self.request_limited(
+						Method::GET,
+						CURRENT_USER,
+						None,
+						MAX_IDENTITY_BYTES,
+					))
+					.await;
+					if let Some(failure) = self.stop_reason() {
+						return Err(failure);
+					}
+					// Failed transport or a cooldown cannot establish revocation.
+					// Stop traffic without deleting the saved login as expired.
+					let bytes = result.inspect_err(|failure| self.stop_with(*failure))?;
+					if account_id(&bytes) == Ok(*expected) {
+						return Err(Failure::Forbidden);
+					}
 				}
 				return Err(self.expire("REST HTTP 401", code, &method, path));
 			}
@@ -4288,19 +4355,30 @@ mod tests {
 			api.request(Method::GET, "/users/@me", None).await
 		}
 		for (status, body, expected) in [
-			("302 Found", "", Failure::Protocol),
+			("302 Found", "", Err(Failure::Protocol)),
 			(
 				"401 Unauthorized",
 				"{\"message\":\"401: Unauthorized\",\"code\":0}",
-				Failure::Expired,
+				Err(Failure::Expired),
 			),
 			// A valid token asked for a fresh MFA check is challenged, not expired.
-			("401 Unauthorized", "{\"code\":60003}", Failure::Challenged),
+			(
+				"401 Unauthorized",
+				"{\"code\":60003}",
+				Err(Failure::Challenged),
+			),
 			(
 				"403 Forbidden",
 				"{\"captcha_key\":[\"challenge\"]}",
-				Failure::Challenged,
+				Err(Failure::Challenged),
 			),
+			(
+				"200 OK",
+				r#"{"id":"7","bot":true}"#,
+				Err(Failure::InvalidCredential),
+			),
+			("200 OK", r#"{"id":"8"}"#, Err(Failure::InvalidCredential)),
+			("200 OK", r#"{"id":"7","avatar":{}}"#, Ok(Id(7))),
 		] {
 			let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
 			let address = listener.local_addr().unwrap();
@@ -4309,6 +4387,7 @@ mod tests {
 				let mut buffer = [0; 4096];
 				let n = socket.read(&mut buffer).await.unwrap();
 				let request = String::from_utf8_lossy(&buffer[..n]);
+				assert!(request.starts_with("GET /users/@me HTTP"));
 				assert!(request.contains("SYNTHETIC_SECRET_MARKER"));
 				let response = format!(
 					"HTTP/1.1 {status}\r\nContent-Length: {}\r\nLocation: http://127.0.0.1:1/never\r\nConnection: close\r\n\r\n{body}",
@@ -4321,14 +4400,14 @@ mod tests {
 			))
 			.unwrap();
 			api.base = format!("http://{address}");
-			assert_eq!(read(&api).await.unwrap_err(), expected);
-			if expected.ends_session() {
+			assert_eq!(api.verify_account(Some(Id(7))).await, expected);
+			if matches!(expected, Err(Failure::Expired | Failure::Challenged)) {
 				assert!(api.stopped());
 			}
 			// Only a real expiry records a cause, with the code that tells one 401 from another.
 			assert_eq!(
 				api.expiry.get().map(|expiry| expiry.code),
-				(expected == Failure::Expired).then_some(Some(0))
+				(expected == Err(Failure::Expired)).then_some(Some(0))
 			);
 			task.await.unwrap();
 		}
@@ -4360,6 +4439,59 @@ mod tests {
 			assert!(!api.stopped());
 			assert_eq!(api.account_status().await.unwrap_err(), Failure::Expired);
 			assert!(api.stopped());
+			task.await.unwrap();
+		}
+		// A rejected settings read must not prevent chat loading when REST
+		// confirms READY. A different account or revoked session must stop it.
+		for (status, body, valid) in [
+			("200 OK", r#"{"id":"7","username":"fixture"}"#, true),
+			("200 OK", r#"{"id":"8","username":"other"}"#, false),
+			("401 Unauthorized", "{}", false),
+		] {
+			let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+			let mut api = DiscordApi::new(Arc::new(
+				SessionSecret::from_owner_input("SYNTHETIC_SECRET_MARKER".into()).unwrap(),
+			))
+			.unwrap();
+			api.base = format!("http://{}", listener.local_addr().unwrap());
+			api.bind_ready_user(Id(7)).unwrap();
+			let task = tokio::spawn(async move {
+				let mut replies = vec![
+					(
+						"GET /users/@me/settings",
+						"401 Unauthorized",
+						r#"{"code":0}"#,
+					),
+					("GET /users/@me HTTP", status, body),
+				];
+				if valid {
+					replies.push(("GET /channels/9/messages", "200 OK", "[]"));
+				}
+				for (route, status, body) in replies {
+					let (mut socket, _) = listener.accept().await.unwrap();
+					let mut buffer = [0; 4096];
+					let n = socket.read(&mut buffer).await.unwrap();
+					assert!(buffer[..n].starts_with(route.as_bytes()));
+					socket
+						.write_all(limited(status, body).as_bytes())
+						.await
+						.unwrap();
+				}
+			});
+			let failure = api.account_status().await.unwrap_err();
+			if valid {
+				assert_eq!(failure, Failure::Forbidden);
+				assert!(api.expiry.get().is_none());
+				assert_eq!(
+					api.request(Method::GET, "/channels/9/messages", None)
+						.await
+						.unwrap(),
+					b"[]"
+				);
+			} else {
+				assert_eq!(failure, Failure::Expired);
+				assert!(api.stopped());
+			}
 			task.await.unwrap();
 		}
 		fn limited(status: &str, body: &str) -> String {

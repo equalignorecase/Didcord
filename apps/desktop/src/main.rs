@@ -1138,7 +1138,7 @@ struct Desktop {
 	diagnostics_save: Option<std::sync::mpsc::Receiver<Option<Result<std::path::PathBuf, ()>>>>,
 	account_presences: std::collections::BTreeMap<model::Id, model::OwnPresence>,
 	presence_load_pending: bool,
-	deferred_connect: Option<(SessionSecret, bool)>,
+	deferred_connect: Option<(SessionSecret, LoginSource)>,
 	presence_authoritative: bool,
 	presence_saved: Option<(model::Id, model::OwnPresence)>,
 	/// Saved account awaiting the owner's confirmation before it is forgotten.
@@ -1155,8 +1155,8 @@ struct Desktop {
 	end_intent: SessionEnd,
 	/// Saved account whose token is being read for a switch.
 	switching: Option<model::Id>,
-	/// Saved account whose stored token the current connection is using, until READY names it.
-	restored_account: Option<model::Id>,
+	/// Which credential entry, if any, supplied this connection.
+	login_source: LoginSource,
 	/// A switcher-roster write is in flight; failures stop retrying for this session.
 	roster_pending: bool,
 	roster_failed: bool,
@@ -1173,18 +1173,40 @@ struct Desktop {
 	synthetic_id: u64,
 	token_input: Zeroizing<String>,
 }
-/// The saved account whose stored token Discord rejected, if that is known. A token just supplied
-/// by the owner names no account before READY, so it never removes another account's entry.
-fn rejected_account(
-	failure: Failure,
-	ready: bool,
-	signed_in: Option<model::Id>,
-	restored: Option<model::Id>,
-) -> Option<model::Id> {
-	if failure != Failure::Expired {
-		return None;
+#[derive(Clone, Copy)]
+enum LoginSource {
+	Fresh,
+	Launch,
+	Switch(model::Id),
+}
+
+#[derive(Default, Debug, PartialEq, Eq)]
+struct RejectedLogin {
+	launch: bool,
+	account: Option<model::Id>,
+}
+
+impl LoginSource {
+	// Before READY only the entry actually read can have been rejected.
+	// A new sign-in or a switch replaces the launch entry only after READY.
+	fn rejected(
+		self,
+		failure: Failure,
+		ready: bool,
+		signed_in: Option<model::Id>,
+	) -> RejectedLogin {
+		if failure != Failure::Expired {
+			return RejectedLogin::default();
+		}
+		RejectedLogin {
+			launch: ready || matches!(self, Self::Launch),
+			account: match self {
+				Self::Switch(id) => Some(id),
+				_ if ready => signed_in,
+				_ => None,
+			},
+		}
 	}
-	if ready { signed_in } else { restored }
 }
 /// Why a connection ended. Fixed labels, flags and redacted details only, so the diagnostics
 /// report can show it whether or not logging was on.
@@ -2710,7 +2732,7 @@ impl Desktop {
 			confirming_logout: false,
 			end_intent: SessionEnd::Logout,
 			switching: None,
-			restored_account: None,
+			login_source: LoginSource::Fresh,
 			roster_pending: false,
 			roster_failed: false,
 			roster_generation: None,
@@ -3381,8 +3403,8 @@ impl Desktop {
 		if self.presence_load_pending {
 			return;
 		}
-		if let Some((secret, save)) = self.deferred_connect.take() {
-			self.connect(secret, save, ctx);
+		if let Some((secret, source)) = self.deferred_connect.take() {
+			self.connect(secret, source, ctx);
 		}
 	}
 	fn sync_own_presence(&mut self, ctx: &egui::Context) {
@@ -5432,8 +5454,8 @@ impl Desktop {
 						// `connect()` already sets a "Connecting to Discord…" status; avoid
 						// stacking a second, near-duplicate line under the restore screen.
 						self.credential_status = "";
-						self.restored_account = switching;
-						self.connect(secret, switching.is_some(), ctx);
+						let source = switching.map_or(LoginSource::Launch, LoginSource::Switch);
+						self.connect(secret, source, ctx);
 					} else {
 						self.credential_status = credentials::loaded_status(&result);
 						if let Some(account) = switching {
@@ -5903,23 +5925,26 @@ impl Desktop {
 					pending.delivery = Delivery::Ambiguous;
 				}
 			}
-			let rejected = rejected_account(
+			let rejected = self.login_source.rejected(
 				failure,
-				expiry.as_ref().is_some_and(|(_, ready)| *ready),
+				ready,
 				self.state.user.as_ref().map(|user| user.id),
-				self.restored_account.take(),
 			);
-			if failure == Failure::Expired
-				&& let Some(store) = &self.store
-			{
-				let _ = store.send.try_send((
-					self.state.generation,
-					credentials::Request::NONE,
-					credentials::Operation::Forget,
-				));
+			if !ready {
+				// Do not leave a pending save/connection message on a failed login.
+				self.credential_status = "";
+			}
+			if let Some(store) = &self.store {
+				if rejected.launch {
+					let _ = store.send.try_send((
+						self.state.generation,
+						credentials::Request::NONE,
+						credentials::Operation::Forget,
+					));
+				}
 				// The switcher keeps its own copy of the token. Left behind, choosing the
 				// account again would only replay the login Discord just rejected.
-				if let Some(account) = rejected {
+				if let Some(account) = rejected.account {
 					let _ = store.send.try_send((
 						self.state.generation,
 						credentials::Request::NONE,
@@ -5927,7 +5952,7 @@ impl Desktop {
 					));
 				}
 			}
-			if let Some(account) = rejected {
+			if let Some(account) = rejected.account {
 				self.queue_cache_for(
 					model::Id(0),
 					cache::Operation::SetAccountToken {
@@ -5940,8 +5965,14 @@ impl Desktop {
 		if let Some(login) = &self.login {
 			login.pump();
 			if let Some(secret) = login.token() {
-				self.restored_account = None;
-				self.connect(secret, true, ctx);
+				// Close even when connect() must defer until local presence loads.
+				self.login = None;
+				diagnostics::record(
+					diagnostics::Category::Session,
+					diagnostics::Level::Debug,
+					"login window completed",
+				);
+				self.connect(secret, LoginSource::Fresh, ctx);
 			} else if login.expired() {
 				let crashed = login.crashed();
 				self.login = None;
@@ -7741,15 +7772,39 @@ mod tests {
 	use super::*;
 	#[test]
 	fn rejected_login_forgets_only_the_account_that_used_it() {
-		let (old, chosen) = (Some(model::Id(1)), Some(model::Id(2)));
+		let previous = Some(model::Id(1));
+		let chosen = model::Id(2);
 		let expired = Failure::Expired;
-		// Choosing a saved account whose token is dead must not leave it to be replayed.
-		assert_eq!(rejected_account(expired, false, old, chosen), chosen);
-		assert_eq!(rejected_account(expired, true, old, None), old);
-		// A new login rejected before READY says nothing about the previous account.
-		assert_eq!(rejected_account(expired, false, old, None), None);
-		// Other failures do not prove the token is dead.
-		assert_eq!(rejected_account(Failure::Network, true, old, chosen), None);
+		// A failed replacement must preserve both the launch slot and the previous account.
+		assert_eq!(
+			LoginSource::Fresh.rejected(expired, false, previous),
+			RejectedLogin::default()
+		);
+		assert_eq!(
+			LoginSource::Switch(chosen).rejected(expired, false, previous),
+			RejectedLogin {
+				launch: false,
+				account: Some(chosen)
+			}
+		);
+		assert_eq!(
+			LoginSource::Launch.rejected(expired, false, previous),
+			RejectedLogin {
+				launch: true,
+				account: None
+			}
+		);
+		assert_eq!(
+			LoginSource::Fresh.rejected(expired, true, previous),
+			RejectedLogin {
+				launch: true,
+				account: previous
+			}
+		);
+		assert_eq!(
+			LoginSource::Launch.rejected(Failure::Network, true, previous),
+			RejectedLogin::default()
+		);
 	}
 	#[test]
 	fn minimizing_keeps_attachment_audio_playing() {

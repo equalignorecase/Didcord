@@ -9,12 +9,19 @@ pub(super) const SIGN_IN_HEADER_HEIGHT: f32 = if cfg!(target_os = "windows") {
 };
 
 impl Desktop {
-	pub(super) fn connect(&mut self, secret: SessionSecret, save: bool, ctx: &egui::Context) {
+	pub(super) fn connect(
+		&mut self,
+		secret: SessionSecret,
+		source: LoginSource,
+		ctx: &egui::Context,
+	) {
 		if self.presence_load_pending {
-			self.deferred_connect = Some((secret, save));
+			self.deferred_connect = Some((secret, source));
 			self.credential_status = "Connecting to Discord…";
 			return;
 		}
+		self.login_source = source;
+		let save = !matches!(source, LoginSource::Launch);
 		self.role_icon.cancel();
 		self.role_icon_scope = None;
 		self.group_icon.cancel();
@@ -82,7 +89,10 @@ impl Desktop {
 			self.runtime.handle(),
 			secret,
 			self.state.generation,
-			self.state.user.as_ref().map(|u| u.id),
+			match source {
+				LoginSource::Switch(id) => Some(id),
+				_ => self.state.user.as_ref().map(|u| u.id),
+			},
 			self.account_presences.clone(),
 			self.api_proxy.subscribe(),
 			ctx.clone(),
@@ -128,7 +138,7 @@ impl Desktop {
 		self.pending_account_save = None;
 		let old_account = self.state.user.as_ref().filter(|_| !was_demo).map(|u| u.id);
 		self.switching = None;
-		self.restored_account = None;
+		self.login_source = LoginSource::Fresh;
 		self.roster_pending = false;
 		self.state.logout();
 		if intent.forgets()
@@ -1144,8 +1154,7 @@ impl Desktop {
 						let input = std::mem::take(&mut *self.token_input);
 						match SessionSecret::from_owner_input(input) {
 							Ok(secret) => {
-								self.restored_account = None;
-								self.connect(secret, true, ctx);
+								self.connect(secret, LoginSource::Fresh, ctx);
 							}
 							Err(failure) => self.state.status = failure.label(),
 						}
