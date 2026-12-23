@@ -313,6 +313,7 @@ impl Connection {
                 // READY alone does not establish that native REST can load chat.
                 // Verify before starting background reads or publishing any startup event.
                 let rest_user = api.verify_account(expected_user).await?;
+                diagnostics::record(diagnostics::Category::Session, diagnostics::Level::Debug, "REST account verified");
                 let (identity_send,identity)=watch::channel(None::<model::User>);
                 let api=Arc::new(api);
 				// Only reuse presence for a previously known account.
@@ -1068,14 +1069,27 @@ async fn resolve_account_presence(
 	idle_timeout: &watch::Sender<Option<u32>>,
 ) -> Option<model::OwnPresence> {
 	let baseline = presence.borrow().clone();
-	let remote = tokio::time::timeout(Duration::from_secs(8), api.account_status_before_ready())
-		.await
-		.ok()
-		.and_then(Result::ok)
-		.map(|(presence, timeout)| {
-			idle_timeout.send_replace(Some(timeout.unwrap_or(ui::DEFAULT_IDLE_TIMEOUT_SECS)));
-			presence
-		});
+	let status =
+		tokio::time::timeout(Duration::from_secs(8), api.account_status_before_ready()).await;
+	diagnostics::record_fields(
+		diagnostics::Category::Session,
+		diagnostics::Level::Debug,
+		"startup settings read",
+		&[(
+			"result",
+			match &status {
+				Ok(Ok(_)) => "accepted",
+				Ok(Err(Failure::Expired)) => "authorization rejected",
+				Ok(Err(_)) => "unavailable",
+				Err(_) => "timeout",
+			}
+			.into(),
+		)],
+	);
+	let remote = status.ok().and_then(Result::ok).map(|(presence, timeout)| {
+		idle_timeout.send_replace(Some(timeout.unwrap_or(ui::DEFAULT_IDLE_TIMEOUT_SECS)));
+		presence
+	});
 	let edited = presence.borrow().clone() != baseline;
 	if !edited && (remote.is_some() || cached.is_some()) {
 		let chosen = remote.clone().or(cached.clone()).unwrap_or_default();

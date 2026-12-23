@@ -557,12 +557,48 @@ fn discord_origin(value: &str) -> bool {
 fn login_navigation(value: &str) -> bool {
 	discord_origin(value) || captcha::hcaptcha_origin(value)
 }
+// WKWebView may still be completing sign-in when the first API request starts.
+// Only a native top-level location on the Discord channel screen may finish
+// the handoff. Navigation alone never establishes account identity.
+#[cfg(any(target_os = "macos", test))]
+fn login_reached_channels(value: &str) -> bool {
+	if value.len() > 4096 || !discord_origin(value) {
+		return false;
+	}
+	url::Url::parse(value).is_ok_and(|url| {
+		url.path().strip_prefix("/channels/").is_some_and(|path| {
+			let scope = path.split('/').next().unwrap_or_default();
+			scope == "@me" || scope.parse::<model::Id>().is_ok()
+		})
+	})
+}
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn login_page_ready(view: &WebView) -> bool {
+	use wry::WebViewExtMacOS;
+	let webview = view.webview();
+	// SAFETY: polled on the main thread that owns the retained WKWebView.
+	// The URL may be nil during provisional loading, including the first frame.
+	let location = unsafe {
+		if webview.isLoading() {
+			return false;
+		}
+		webview.URL()
+	};
+	location
+		.and_then(|url| url.absoluteString())
+		.is_some_and(|value| value.length() <= 4096 && login_reached_channels(&value.to_string()))
+}
+
 /// Receives only the account token used by THIS ephemeral, owner-operated login page.
 /// No browser-profile reads, password interception, console instructions, or QR exchange implementation.
 #[cfg(not(target_os = "linux"))]
 pub struct LoginView {
 	view: WebView,
 	tokens: Receiver<SessionSecret>,
+	#[cfg(target_os = "macos")]
+	last_location_check: std::cell::Cell<Option<Instant>>,
 	opened: Instant,
 }
 #[cfg(not(target_os = "linux"))]
@@ -609,14 +645,35 @@ impl LoginView {
 		Ok(Self {
 			view,
 			tokens,
+			#[cfg(target_os = "macos")]
+			last_location_check: std::cell::Cell::new(None),
 			opened: Instant::now(),
 		})
 	}
 	pub fn token(&self) -> Option<SessionSecret> {
+		if self.expired() {
+			return None;
+		}
+		#[cfg(target_os = "macos")]
+		{
+			// A single-page navigation need not trigger a page-load callback.
+			// Bound native queries during redraws. The app also wakes once a second.
+			if self
+				.last_location_check
+				.get()
+				.is_some_and(|at| at.elapsed() < Duration::from_millis(250))
+			{
+				return None;
+			}
+			self.last_location_check.set(Some(Instant::now()));
+			if !login_page_ready(&self.view) {
+				return None;
+			}
+		}
 		self.tokens.try_recv().ok()
 	}
 	pub fn expired(&self) -> bool {
-		self.opened.elapsed() > Duration::from_secs(600)
+		self.opened.elapsed() >= Duration::from_secs(600)
 	}
 	pub fn crashed(&self) -> bool {
 		false
@@ -704,6 +761,19 @@ mod tests {
 		] {
 			assert!(!discord_origin(value));
 		}
+		assert!(login_reached_channels("https://discord.com/channels/@me"));
+		assert!(login_reached_channels(
+			"https://discord.com/channels/123/456"
+		));
+		assert!(!login_reached_channels(
+			"https://discord.com/login?redirect_to=/channels/@me"
+		));
+		assert!(!login_reached_channels(
+			"https://discord.com/channels/@me-other"
+		));
+		assert!(!login_reached_channels(
+			"https://discord.com.evil.test/channels/@me"
+		));
 		let script = include_str!("login-handoff.js");
 		assert!(!script.contains("localStorage"));
 		assert!(!script.contains("password"));

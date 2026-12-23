@@ -5940,6 +5940,13 @@ impl Desktop {
 		if let Some(login) = &self.login {
 			login.pump();
 			if let Some(secret) = login.token() {
+				// Close even when connect() must defer until local presence loads.
+				self.login = None;
+				diagnostics::record(
+					diagnostics::Category::Session,
+					diagnostics::Level::Debug,
+					"login window completed",
+				);
 				self.restored_account = None;
 				self.connect(secret, true, ctx);
 			} else if login.expired() {
