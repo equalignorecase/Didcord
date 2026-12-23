@@ -1671,8 +1671,6 @@ main-restoring-screen-use-a-different-account = 使用其他帳戶
 main-restoring-screen-welcome-back = 歡迎回來
 # Context: sign_in_accounts
 main-sign-in-accounts-saved-accounts = 已儲存的帳戶
-# Context: sign_in_consent
-main-sign-in-consent-passwords-and-2fa-stay-on-discord-s-own-login-page = 密碼與 2FA 只留在 Discord 自己的登入頁；僅工作階段令牌會存進你的作業系統憑證儲存區。
 # Context: sign_in_disclosures
 main-sign-in-disclosures-about-didcord = 關於 Didcord
 # Context: sign_in_disclosures
@@ -5041,3 +5039,83 @@ moderation-delete-week = 過去 7 天
 moderation-confirm-timeout = 禁言
 # Context: moderation
 moderation-confirm-ban = 停權
+# Context: native_login
+native-login-email-or-phone = 電子郵件或電話號碼
+# Context: native_login
+native-login-password = 密碼
+# Context: native_login
+native-login-forgot-password = 忘記密碼了嗎？
+# Context: native_login
+native-login-log-in = 登入
+# Context: native_login
+native-login-logging-in = 正在登入…
+# Context: native_login
+native-login-need-an-account = 需要帳號嗎？
+# Context: native_login
+native-login-register = 註冊
+# Context: native_login
+native-login-or = 或
+# Context: native_login
+native-login-back-to-saved-accounts = 返回已儲存的帳號
+# Context: native_login
+native-login-credentials-note = 你的密碼與驗證碼會直接傳送給 Discord，絕不會被儲存。
+# Context: native_login
+native-login-mfa-title = 雙重驗證
+# Context: native_login
+native-login-mfa-totp-subtitle = 輸入驗證器應用程式中的 6 位數驗證碼
+# Context: native_login
+native-login-mfa-sms-subtitle = 輸入 Discord 傳送到你手機的簡訊驗證碼
+# Context: native_login
+native-login-mfa-backup-subtitle = 輸入你的其中一組備用碼
+# Context: native_login
+native-login-mfa-totp-label = 驗證碼
+# Context: native_login
+native-login-mfa-sms-label = 簡訊驗證碼
+# Context: native_login
+native-login-mfa-backup-label = 備用碼
+# Context: native_login
+native-login-mfa-six-digits = 6 位數驗證碼
+# Context: native_login
+native-login-mfa-eight-characters = 8 字元備用碼
+# Context: native_login
+native-login-mfa-use-authenticator = 使用驗證器應用程式
+# Context: native_login
+native-login-mfa-use-sms = 透過簡訊接收驗證碼
+# Context: native_login
+native-login-mfa-use-backup = 使用備用碼
+# Context: native_login
+native-login-mfa-resend-sms = 重新傳送驗證碼
+# Context: native_login
+native-login-sms-sent = Discord 已傳送驗證碼到你的手機。
+# Context: native_login
+native-login-back-to-login = 返回登入
+# Context: native_login
+native-login-captcha-title = 等等！你是真人嗎？
+# Context: native_login
+native-login-captcha-subtitle = 請確認你不是機器人
+# Context: native_login
+native-login-captcha-cancel = 取消
+# Context: native_login
+native-login-qr-title = 使用 QR 碼登入
+# Context: native_login
+native-login-qr-detail = 使用 Discord 行動應用程式掃描即可登入。
+# Context: native_login
+native-login-qr-expired = 這個 QR 碼已過期。
+# Context: native_login
+native-login-qr-unavailable = 無法載入 QR 碼。
+# Context: native_login
+native-login-qr-refresh = 重新整理
+# Context: native_login
+native-login-qr-check-your-phone = 請查看你的手機！
+# Context: native_login
+native-login-qr-logging-in-as = 正在以 { $name } 的身分登入
+# Context: native_login
+native-login-qr-confirm-on-phone = 請在手機上確認。
+# Context: native_login
+native-login-qr-not-me = 不是我，重新開始
+# Context: native_login
+native-login-more-web = 網頁登入
+# Context: native_login
+native-login-web-detail = 在暫時視窗中開啟 Discord 的登入頁面。使用安全金鑰與通行金鑰時需要此方式。
+# Context: native_login
+native-login-web-open = 開啟 Discord 登入頁面

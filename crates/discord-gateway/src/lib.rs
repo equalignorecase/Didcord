@@ -9,6 +9,7 @@ mod member_search;
 mod presence;
 #[cfg(test)]
 mod recovery_tests;
+pub mod remote_auth;
 mod thread_events;
 mod voice;
 #[cfg(debug_assertions)]

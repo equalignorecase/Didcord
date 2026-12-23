@@ -1655,8 +1655,6 @@ main-restoring-screen-use-a-different-account = Utiliser un autre compte
 main-restoring-screen-welcome-back = Content de te revoir
 # Context: sign_in_accounts
 main-sign-in-accounts-saved-accounts = Comptes enregistrés
-# Context: sign_in_consent
-main-sign-in-consent-passwords-and-2fa-stay-on-discord-s-own-login-page = Les mots de passe et 2FA restent sur la propre page de connexion de Discord ; seul le jeton de session est conservé dans le magasin d'informations d'identification de votre système d'exploitation.
 # Context: sign_in_disclosures
 main-sign-in-disclosures-about-didcord = À propos de Didcord
 # Context: sign_in_disclosures
@@ -4944,3 +4942,83 @@ moderation-delete-week = 7 derniers jours
 moderation-confirm-timeout = Exclure
 # Context: moderation
 moderation-confirm-ban = Bannir
+# Context: native_login
+native-login-email-or-phone = E-mail ou numéro de téléphone
+# Context: native_login
+native-login-password = Mot de passe
+# Context: native_login
+native-login-forgot-password = Mot de passe oublié ?
+# Context: native_login
+native-login-log-in = Se connecter
+# Context: native_login
+native-login-logging-in = Connexion…
+# Context: native_login
+native-login-need-an-account = Besoin d'un compte ?
+# Context: native_login
+native-login-register = S'inscrire
+# Context: native_login
+native-login-or = ou
+# Context: native_login
+native-login-back-to-saved-accounts = Retour aux comptes enregistrés
+# Context: native_login
+native-login-credentials-note = Votre mot de passe et vos codes sont envoyés directement à Discord et ne sont jamais stockés.
+# Context: native_login
+native-login-mfa-title = Authentification à deux facteurs
+# Context: native_login
+native-login-mfa-totp-subtitle = Saisissez le code à 6 chiffres de votre application d'authentification
+# Context: native_login
+native-login-mfa-sms-subtitle = Saisissez le code que Discord a envoyé par SMS à votre téléphone
+# Context: native_login
+native-login-mfa-backup-subtitle = Saisissez l'un de vos codes de secours
+# Context: native_login
+native-login-mfa-totp-label = Code d'authentification
+# Context: native_login
+native-login-mfa-sms-label = Code SMS
+# Context: native_login
+native-login-mfa-backup-label = Code de secours
+# Context: native_login
+native-login-mfa-six-digits = Code à 6 chiffres
+# Context: native_login
+native-login-mfa-eight-characters = Code de secours à 8 caractères
+# Context: native_login
+native-login-mfa-use-authenticator = Utiliser votre application d'authentification
+# Context: native_login
+native-login-mfa-use-sms = Recevoir un code par SMS
+# Context: native_login
+native-login-mfa-use-backup = Utiliser un code de secours
+# Context: native_login
+native-login-mfa-resend-sms = Renvoyer le code
+# Context: native_login
+native-login-sms-sent = Discord a envoyé un code à votre téléphone.
+# Context: native_login
+native-login-back-to-login = Retour à la connexion
+# Context: native_login
+native-login-captcha-title = Attendez ! Êtes-vous humain ?
+# Context: native_login
+native-login-captcha-subtitle = Veuillez confirmer que vous n'êtes pas un robot
+# Context: native_login
+native-login-captcha-cancel = Annuler
+# Context: native_login
+native-login-qr-title = Se connecter avec un code QR
+# Context: native_login
+native-login-qr-detail = Scannez-le avec l'application mobile Discord pour vous connecter.
+# Context: native_login
+native-login-qr-expired = Ce code a expiré.
+# Context: native_login
+native-login-qr-unavailable = Impossible de charger le code QR.
+# Context: native_login
+native-login-qr-refresh = Actualiser
+# Context: native_login
+native-login-qr-check-your-phone = Vérifiez votre téléphone !
+# Context: native_login
+native-login-qr-logging-in-as = Connexion en tant que { $name }
+# Context: native_login
+native-login-qr-confirm-on-phone = Confirmez sur votre téléphone.
+# Context: native_login
+native-login-qr-not-me = Ce n'est pas moi, recommencer
+# Context: native_login
+native-login-more-web = Connexion web
+# Context: native_login
+native-login-web-detail = Ouvre la page de connexion de Discord dans une fenêtre temporaire. Nécessaire pour les clés de sécurité et les clés d'accès.
+# Context: native_login
+native-login-web-open = Ouvrir la page de connexion de Discord

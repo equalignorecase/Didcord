@@ -1656,8 +1656,6 @@ main-restoring-screen-use-a-different-account = Использовать дру�
 main-restoring-screen-welcome-back = Добро пожаловать
 # Context: sign_in_accounts
 main-sign-in-accounts-saved-accounts = Сохраненные аккаунты
-# Context: sign_in_consent
-main-sign-in-consent-passwords-and-2fa-stay-on-discord-s-own-login-page = Пароли и 2FA остаются на собственной странице входа в Discord; в хранилище учетных данных вашей ОС сохраняется только токен сеанса.
 # Context: sign_in_disclosures
 main-sign-in-disclosures-about-didcord = О Серейн
 # Context: sign_in_disclosures
@@ -4954,3 +4952,83 @@ moderation-delete-week = Последние 7 дней
 moderation-confirm-timeout = Тайм-аут
 # Context: moderation
 moderation-confirm-ban = Забанить
+# Context: native_login
+native-login-email-or-phone = Эл. почта или номер телефона
+# Context: native_login
+native-login-password = Пароль
+# Context: native_login
+native-login-forgot-password = Забыли пароль?
+# Context: native_login
+native-login-log-in = Вход
+# Context: native_login
+native-login-logging-in = Вход…
+# Context: native_login
+native-login-need-an-account = Нужна учётная запись?
+# Context: native_login
+native-login-register = Зарегистрироваться
+# Context: native_login
+native-login-or = или
+# Context: native_login
+native-login-back-to-saved-accounts = Назад к сохранённым аккаунтам
+# Context: native_login
+native-login-credentials-note = Пароль и коды передаются напрямую в Discord и никогда не сохраняются.
+# Context: native_login
+native-login-mfa-title = Двухфакторная аутентификация
+# Context: native_login
+native-login-mfa-totp-subtitle = Введите 6-значный код из приложения-аутентификатора
+# Context: native_login
+native-login-mfa-sms-subtitle = Введите код, который Discord отправил вам по SMS
+# Context: native_login
+native-login-mfa-backup-subtitle = Введите один из резервных кодов
+# Context: native_login
+native-login-mfa-totp-label = Код аутентификации
+# Context: native_login
+native-login-mfa-sms-label = Код из SMS
+# Context: native_login
+native-login-mfa-backup-label = Резервный код
+# Context: native_login
+native-login-mfa-six-digits = 6-значный код
+# Context: native_login
+native-login-mfa-eight-characters = Резервный код из 8 символов
+# Context: native_login
+native-login-mfa-use-authenticator = Использовать приложение-аутентификатор
+# Context: native_login
+native-login-mfa-use-sms = Получить код по SMS
+# Context: native_login
+native-login-mfa-use-backup = Использовать резервный код
+# Context: native_login
+native-login-mfa-resend-sms = Отправить код ещё раз
+# Context: native_login
+native-login-sms-sent = Discord отправил код на ваш телефон.
+# Context: native_login
+native-login-back-to-login = Вернуться ко входу
+# Context: native_login
+native-login-captcha-title = Подождите! Вы человек?
+# Context: native_login
+native-login-captcha-subtitle = Подтвердите, что вы не робот
+# Context: native_login
+native-login-captcha-cancel = Отмена
+# Context: native_login
+native-login-qr-title = Вход по QR-коду
+# Context: native_login
+native-login-qr-detail = Отсканируйте его в мобильном приложении Discord, чтобы войти.
+# Context: native_login
+native-login-qr-expired = Срок действия кода истёк.
+# Context: native_login
+native-login-qr-unavailable = Не удалось загрузить QR-код.
+# Context: native_login
+native-login-qr-refresh = Обновить
+# Context: native_login
+native-login-qr-check-your-phone = Проверьте телефон!
+# Context: native_login
+native-login-qr-logging-in-as = Вход как { $name }
+# Context: native_login
+native-login-qr-confirm-on-phone = Подтвердите вход на телефоне.
+# Context: native_login
+native-login-qr-not-me = Это не я, начать заново
+# Context: native_login
+native-login-more-web = Вход через веб
+# Context: native_login
+native-login-web-detail = Открывает страницу входа Discord во временном окне. Нужно для ключей безопасности и ключей доступа.
+# Context: native_login
+native-login-web-open = Открыть страницу входа Discord

@@ -1655,8 +1655,6 @@ main-restoring-screen-use-a-different-account = Use uma conta diferente
 main-restoring-screen-welcome-back = bem vindo de volta
 # Context: sign_in_accounts
 main-sign-in-accounts-saved-accounts = Contas salvas
-# Context: sign_in_consent
-main-sign-in-consent-passwords-and-2fa-stay-on-discord-s-own-login-page = As senhas e 2FA permanecem na página de login do Discord; apenas o token da sessão é mantido no armazenamento de credenciais do seu sistema operacional.
 # Context: sign_in_disclosures
 main-sign-in-disclosures-about-didcord = Sobre Didcord
 # Context: sign_in_disclosures
@@ -4944,3 +4942,83 @@ moderation-delete-week = Últimos 7 dias
 moderation-confirm-timeout = Castigar
 # Context: moderation
 moderation-confirm-ban = Banir
+# Context: native_login
+native-login-email-or-phone = E-mail ou número de telefone
+# Context: native_login
+native-login-password = Senha
+# Context: native_login
+native-login-forgot-password = Esqueceu sua senha?
+# Context: native_login
+native-login-log-in = Entrar
+# Context: native_login
+native-login-logging-in = Entrando…
+# Context: native_login
+native-login-need-an-account = Precisa de uma conta?
+# Context: native_login
+native-login-register = Registre-se
+# Context: native_login
+native-login-or = ou
+# Context: native_login
+native-login-back-to-saved-accounts = Voltar para as contas salvas
+# Context: native_login
+native-login-credentials-note = Sua senha e seus códigos vão direto para o Discord e nunca são armazenados.
+# Context: native_login
+native-login-mfa-title = Autenticação de dois fatores
+# Context: native_login
+native-login-mfa-totp-subtitle = Insira o código de 6 dígitos do seu aplicativo autenticador
+# Context: native_login
+native-login-mfa-sms-subtitle = Insira o código que o Discord enviou por SMS para o seu celular
+# Context: native_login
+native-login-mfa-backup-subtitle = Insira um dos seus códigos de backup
+# Context: native_login
+native-login-mfa-totp-label = Código de autenticação
+# Context: native_login
+native-login-mfa-sms-label = Código SMS
+# Context: native_login
+native-login-mfa-backup-label = Código de backup
+# Context: native_login
+native-login-mfa-six-digits = Código de 6 dígitos
+# Context: native_login
+native-login-mfa-eight-characters = Código de backup de 8 caracteres
+# Context: native_login
+native-login-mfa-use-authenticator = Usar seu aplicativo autenticador
+# Context: native_login
+native-login-mfa-use-sms = Receber um código por SMS
+# Context: native_login
+native-login-mfa-use-backup = Usar um código de backup
+# Context: native_login
+native-login-mfa-resend-sms = Enviar o código novamente
+# Context: native_login
+native-login-sms-sent = O Discord enviou um código para o seu celular.
+# Context: native_login
+native-login-back-to-login = Voltar ao login
+# Context: native_login
+native-login-captcha-title = Espere! Você é humano?
+# Context: native_login
+native-login-captcha-subtitle = Confirme que você não é um robô
+# Context: native_login
+native-login-captcha-cancel = Cancelar
+# Context: native_login
+native-login-qr-title = Entrar com código QR
+# Context: native_login
+native-login-qr-detail = Escaneie com o aplicativo móvel do Discord para entrar.
+# Context: native_login
+native-login-qr-expired = Este código expirou.
+# Context: native_login
+native-login-qr-unavailable = Não foi possível carregar o código QR.
+# Context: native_login
+native-login-qr-refresh = Atualizar
+# Context: native_login
+native-login-qr-check-your-phone = Confira seu celular!
+# Context: native_login
+native-login-qr-logging-in-as = Entrando como { $name }
+# Context: native_login
+native-login-qr-confirm-on-phone = Confirme no seu celular.
+# Context: native_login
+native-login-qr-not-me = Não sou eu, recomeçar
+# Context: native_login
+native-login-more-web = Login pela web
+# Context: native_login
+native-login-web-detail = Abre a página de login do Discord em uma janela temporária. Necessário para chaves de segurança e chaves de acesso.
+# Context: native_login
+native-login-web-open = Abrir a página de login do Discord

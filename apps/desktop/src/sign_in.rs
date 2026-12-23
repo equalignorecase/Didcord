@@ -7,6 +7,11 @@ pub(super) const SIGN_IN_HEADER_HEIGHT: f32 = if cfg!(target_os = "windows") {
 } else {
 	60.0
 };
+/// Padding inside the sign-in card.
+const CARD_PADDING: f32 = 32.0;
+/// The card with the QR code beside the form: both columns, the gap between them and the
+/// card's padding.
+const SIGN_IN_WIDE: f32 = 684.0 + CARD_PADDING * 2.0;
 
 impl Desktop {
 	pub(super) fn connect(
@@ -47,6 +52,7 @@ impl Desktop {
 		self.uploads.cancel();
 		self.uploads.forget_parked();
 		self.login = None;
+		self.native.close();
 		self.state.interrupt_gif_favorites();
 		self.state.interrupt_emoji_frecency();
 		self.state.interrupt_preloads();
@@ -133,6 +139,7 @@ impl Desktop {
 		let was_demo = self.state.demo;
 		self.clear_avatars(ctx);
 		self.login = None;
+		self.native.close();
 		self.connection = None;
 		self.pending_save = None;
 		self.pending_account_save = None;
@@ -600,6 +607,8 @@ impl Desktop {
 					});
 				egui::ScrollArea::vertical()
 					.id_salt("sign-in-scroll")
+					// The scroll bar belongs on the window's edge, not the form's.
+					.auto_shrink(false)
 					.show(ui, |ui| {
 						let form = if self.sign_in_height > 0.0 {
 							self.sign_in_height
@@ -608,12 +617,24 @@ impl Desktop {
 						};
 						// A little above the middle, where the eye lands first.
 						ui.add_space(((ui.available_height() - form) * 0.42).max(16.0));
+						// The QR code sits beside the form when the window has room for both.
+						let wide = self.sign_in_shows_form()
+							&& self.native.wide() && ui.available_width()
+							>= SIGN_IN_WIDE + 32.0;
+						let width = if wide {
+							SIGN_IN_WIDE
+						} else if self.sign_in_shows_form() {
+							ui.available_width()
+								.min(native_login::FORM_WIDTH + CARD_PADDING * 2.0)
+						} else {
+							ui.available_width().min(native_login::FORM_WIDTH)
+						};
 						ui.vertical_centered(|ui| {
 							ui.allocate_ui_with_layout(
-								egui::vec2(ui.available_width().min(400.0), 0.0),
+								egui::vec2(width, 0.0),
 								egui::Layout::top_down(egui::Align::Min),
 								|ui| {
-									self.sign_in_form(ui);
+									self.sign_in_form(ui, wide);
 									#[cfg(feature = "demo")]
 									if self.fixture_only {
 										self.sign_in_preview(ui);
@@ -628,58 +649,74 @@ impl Desktop {
 					});
 			});
 	}
-	/// Sign-in form: saved accounts first for returning owners, one clear primary action,
-	/// explicit consent, and everything else folded away until asked for. It stands on the
-	/// window itself, without a card, so the one accent fill is the way in.
-	fn sign_in_form(&mut self, ui: &mut egui::Ui) {
+	/// Whether the native form is on screen, rather than the saved accounts in front of it.
+	fn sign_in_shows_form(&self) -> bool {
+		self.messaging.accounts.is_empty() || self.native.open
+	}
+	/// Sign-in: saved accounts first for returning owners, then the card with the login form
+	/// and QR code. Everything else is folded away until asked for.
+	fn sign_in_form(&mut self, ui: &mut egui::Ui, wide: bool) {
 		let ctx = ui.ctx().clone();
 		let p = ui::design::palette(ui);
 		let returning = !self.messaging.accounts.is_empty();
-		let waiting = self.state.auth == AuthState::Authenticating;
+		// A new attempt starts clean: the last one's failure no longer applies.
+		if self.native.busy
+			&& matches!(
+				self.state.auth,
+				AuthState::Failed | AuthState::Expired | AuthState::Challenged
+			) {
+			self.state.auth = AuthState::Unauthenticated;
+			self.state.status = "Disconnected";
+			self.state.failure_detail = None;
+		}
+		let waiting =
+			self.state.auth == AuthState::Authenticating || self.deferred_connect.is_some();
 		let idle = !waiting && !self.forgetting;
-		// Fixture builds render the enabled state for captures; the actions stay inert.
-		self.sign_in_header(ui, returning);
-		ui.add_space(32.0);
-		if returning {
+		if self.sign_in_shows_form() {
+			egui::Frame::new()
+				.fill(ui::design::window_palette(ui).surface)
+				.stroke(egui::Stroke::new(1.0, p.border))
+				.corner_radius(16)
+				.inner_margin(CARD_PADDING)
+				.show(ui, |ui| {
+					ui.add_enabled_ui(idle, |ui| self.native_login_form(ui, wide, returning));
+				});
+			ui.add_space(16.0);
+			self.sign_in_credentials_note(ui);
+			if returning {
+				ui.add_space(4.0);
+				let back = ui
+					.vertical_centered(|ui| {
+						ui::design::text_action(ui, "native-login-back-to-saved-accounts")
+					})
+					.inner;
+				if back.clicked() {
+					self.native.open = false;
+					self.native.close();
+				}
+			}
+		} else {
+			self.sign_in_header(ui);
+			ui.add_space(32.0);
 			self.sign_in_accounts(ui, idle);
 			ui.add_space(12.0);
-		}
-		let label = if waiting {
-			ui::i18n::translate("main-sign-in-button-waiting-for-discord")
-		} else if returning {
-			ui::i18n::translate("main-sign-in-button-use-another-account")
-		} else {
-			ui::i18n::translate("main-sign-in-button-continue-with-discord")
-		};
-		let button = ui
-			.add_enabled_ui(idle, |ui| {
-				if returning {
-					ui::design::secondary_icon_button(ui, ui::icons::Icon::Plus, &label)
-				} else {
-					ui::design::primary_button(ui, &label)
+			// Fixture builds render the enabled state for captures.
+			let button = ui
+				.add_enabled_ui(idle, |ui| {
+					ui::design::secondary_icon_button(
+						ui,
+						ui::icons::Icon::Plus,
+						&ui::i18n::translate("main-sign-in-button-use-another-account"),
+					)
+				})
+				.inner;
+			if button.clicked() {
+				if let Some(store) = &mut self.store {
+					store.cancel_load();
 				}
-			})
-			.inner;
-		if button.clicked() && !self.fixture_only {
-			if let Some(store) = &mut self.store {
-				store.cancel_load();
-			}
-			self.credential_status = "Sign in through Discord; saved-login lookup stopped";
-			let wake = ctx.clone();
-			match platform::LoginView::open(self.window.clone(), move || wake.request_repaint()) {
-				Ok(login) => {
-					self.login = Some(login);
-					self.state.auth = AuthState::Authenticating;
-					self.state.status = "Waiting for Discord login";
-				}
-				Err(error) => {
-					self.state.auth = AuthState::Failed;
-					self.state.status = error.label();
-				}
+				self.native.open = true;
 			}
 		}
-		ui.add_space(16.0);
-		self.sign_in_credentials_note(ui);
 		self.sign_in_status(ui);
 		ui.add_space(24.0);
 		let (line, _) =
@@ -688,8 +725,29 @@ impl Desktop {
 		ui.add_space(8.0);
 		self.sign_in_disclosures(ui, &ctx);
 	}
-	/// App mark over a welcome line that adapts to whether this device already knows an account.
-	fn sign_in_header(&self, ui: &mut egui::Ui, returning: bool) {
+	/// Discord's hosted login page in a temporary webview, for a sign-in the native form
+	/// cannot finish (a security key, or a step this client does not know).
+	fn open_web_login(&mut self, ctx: &egui::Context) {
+		if let Some(store) = &mut self.store {
+			store.cancel_load();
+		}
+		self.native.close();
+		self.credential_status = "Sign in through Discord; saved-login lookup stopped";
+		let wake = ctx.clone();
+		match platform::LoginView::open(self.window.clone(), move || wake.request_repaint()) {
+			Ok(login) => {
+				self.login = Some(login);
+				self.state.auth = AuthState::Authenticating;
+				self.state.status = "Waiting for Discord login";
+			}
+			Err(error) => {
+				self.state.auth = AuthState::Failed;
+				self.state.status = error.label();
+			}
+		}
+	}
+	/// App mark over the welcome for an owner this device already knows.
+	fn sign_in_header(&self, ui: &mut egui::Ui) {
 		let p = ui::design::palette(ui);
 		ui.vertical_centered(|ui| {
 			app_mark(ui, 48.0);
@@ -697,11 +755,7 @@ impl Desktop {
 			ui.label(
 				ui::design::semibold(
 					ui,
-					ui::i18n::translate_if_key(if returning {
-						"main-sign-in-header-welcome-back"
-					} else {
-						"main-sign-in-header-welcome-to-didcord"
-					}),
+					ui::i18n::translate("main-sign-in-header-welcome-back"),
 					24.0,
 				)
 				.color(p.text_strong),
@@ -709,11 +763,9 @@ impl Desktop {
 			ui.add_space(8.0);
 			ui.add(
 				egui::Label::new(
-					egui::RichText::new(ui::i18n::translate_if_key(if returning {
-						"main-sign-in-header-continue-with-a-saved-account-or-sign-in-with-another"
-					} else {
-						"main-sign-in-header-sign-in-with-your-discord-account-to-get-started"
-					}))
+					egui::RichText::new(ui::i18n::translate(
+						"main-sign-in-header-continue-with-a-saved-account-or-sign-in-with-another",
+					))
 					.size(15.0)
 					.color(p.muted),
 				)
@@ -816,7 +868,7 @@ impl Desktop {
 			None => {}
 		}
 	}
-	/// Where the password and the token go, beside a lock.
+	/// Where the password goes, beside a lock.
 	fn sign_in_credentials_note(&self, ui: &mut egui::Ui) {
 		let p = ui::design::palette(ui);
 		ui.horizontal_top(|ui| {
@@ -825,11 +877,9 @@ impl Desktop {
 			ui::icons::paint(ui.painter(), ui::icons::Icon::Lock, icon, p.muted);
 			ui.add(
 				egui::Label::new(
-					egui::RichText::new(ui::i18n::translate(
-						"main-sign-in-consent-passwords-and-2fa-stay-on-discord-s-own-login-page",
-					))
-					.size(13.0)
-					.color(p.muted),
+					egui::RichText::new(ui::i18n::translate("native-login-credentials-note"))
+						.size(13.0)
+						.color(p.muted),
 				)
 				.wrap(),
 			);
@@ -983,34 +1033,7 @@ impl Desktop {
 	fn sign_in_preview(&mut self, ui: &mut egui::Ui) {
 		let p = ui::design::palette(ui);
 		ui.add_space(24.0);
-		ui.horizontal(|ui| {
-			let y = ui.cursor().top() + 8.0;
-			let left = ui.cursor().left();
-			let width = ui.available_width();
-			let galley =
-				ui.painter()
-					.layout_no_wrap("or".into(), egui::FontId::proportional(12.0), p.muted);
-			let text_w = galley.size().x + 20.0;
-			ui.painter().hline(
-				left..=left + (width - text_w) * 0.5,
-				y,
-				egui::Stroke::new(1.0, p.border),
-			);
-			ui.painter().galley(
-				egui::pos2(
-					left + (width - galley.size().x) * 0.5,
-					y - galley.size().y * 0.5,
-				),
-				galley,
-				p.muted,
-			);
-			ui.painter().hline(
-				left + (width + text_w) * 0.5..=left + width,
-				y,
-				egui::Stroke::new(1.0, p.border),
-			);
-			ui.allocate_space(egui::vec2(width, 16.0));
-		});
+		native_login::or_divider(ui);
 		ui.add_space(16.0);
 		if ui::design::secondary_button(
 			ui,
@@ -1158,6 +1181,49 @@ impl Desktop {
 							}
 							Err(failure) => self.state.status = failure.label(),
 						}
+					}
+				});
+		}
+		if ui::design::disclosure(
+			ui,
+			&ui::i18n::translate("native-login-more-web"),
+			self.web_open,
+		)
+		.clicked()
+		{
+			self.web_open = !self.web_open;
+		}
+		if self.web_open {
+			ui.add_space(2.0);
+			egui::Frame::NONE
+				.inner_margin(egui::Margin {
+					left: 30,
+					right: 4,
+					top: 2,
+					bottom: 6,
+				})
+				.show(ui, |ui| {
+					ui.add(
+						egui::Label::new(
+							egui::RichText::new(ui::i18n::translate("native-login-web-detail"))
+								.size(12.0)
+								.color(p.muted),
+						)
+						.wrap(),
+					);
+					ui.add_space(8.0);
+					let idle = self.state.auth != AuthState::Authenticating && !self.forgetting;
+					let open = ui
+						.add_enabled_ui(idle, |ui| {
+							ui::design::button(
+								ui,
+								&ui::i18n::translate("native-login-web-open"),
+								ui::design::ButtonKind::Outline,
+							)
+						})
+						.inner;
+					if open.clicked() && !self.fixture_only {
+						self.open_web_login(ctx);
 					}
 				});
 		}

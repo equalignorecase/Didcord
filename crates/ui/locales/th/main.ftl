@@ -31,11 +31,8 @@ main-sign-in-screen-early-preview = พรีวิวเบื้องต้�
 main-sign-in-screen-independent-and-open-source-not-affiliated-with-discord = โครงการอิสระและโอเพนซอร์ส · ไม่ได้เกี่ยวข้องกับ Discord
 
 # Sign-in buttons & forms
-main-sign-in-button-continue-with-discord = ดำเนินการต่อด้วย Discord
-main-sign-in-button-waiting-for-discord = กำลังรอ Discord…
 main-sign-in-button-use-another-account = ใช้บัญชีอื่น
 main-sign-in-accounts-saved-accounts = บัญชีที่บันทึกไว้
-main-sign-in-consent-passwords-and-2fa-stay-on-discord-s-own-login-page = รหัสผ่านและ 2FA จะอยู่บนหน้าเข้าสู่ระบบของ Discord เอง มีเพียงโทเค็นเซสชันเท่านั้นที่จะถูกจัดเก็บในระบบรักษาความปลอดภัยของระบบปฏิบัติการ
 main-sign-in-status-no-saved-login = ไม่พบการเข้าสู่ระบบที่บันทึกไว้ เข้าสู่ระบบด้วย Discord เพื่อบันทึก
 main-sign-in-status-saved-login-found = พบการเข้าสู่ระบบที่บันทึกไว้ กำลังเชื่อมต่อไปยัง Discord
 main-sign-in-status-saved-login-invalid = การเข้าสู่ระบบที่บันทึกไว้ไม่ถูกต้อง โปรดเข้าสู่ระบบด้วย Discord อีกครั้ง
@@ -2834,3 +2831,83 @@ forum-composer-attached-files = { $count ->
     [one] แนบไฟล์ { $count } ไฟล์
    *[other] แนบไฟล์ { $count } ไฟล์
     }
+# Context: native_login
+native-login-email-or-phone = อีเมลหรือหมายเลขโทรศัพท์
+# Context: native_login
+native-login-password = รหัสผ่าน
+# Context: native_login
+native-login-forgot-password = ลืมรหัสผ่านใช่ไหม
+# Context: native_login
+native-login-log-in = เข้าสู่ระบบ
+# Context: native_login
+native-login-logging-in = กำลังเข้าสู่ระบบ…
+# Context: native_login
+native-login-need-an-account = ยังไม่มีบัญชีใช่ไหม
+# Context: native_login
+native-login-register = สมัครสมาชิก
+# Context: native_login
+native-login-or = หรือ
+# Context: native_login
+native-login-back-to-saved-accounts = กลับไปที่บัญชีที่บันทึกไว้
+# Context: native_login
+native-login-credentials-note = รหัสผ่านและรหัสยืนยันของคุณส่งตรงไปยัง Discord และไม่ถูกบันทึกไว้
+# Context: native_login
+native-login-mfa-title = การยืนยันตัวตนสองขั้นตอน
+# Context: native_login
+native-login-mfa-totp-subtitle = กรอกรหัส 6 หลักจากแอปยืนยันตัวตนของคุณ
+# Context: native_login
+native-login-mfa-sms-subtitle = กรอกรหัสที่ Discord ส่งไปยังโทรศัพท์ของคุณ
+# Context: native_login
+native-login-mfa-backup-subtitle = กรอกรหัสสำรองของคุณหนึ่งรหัส
+# Context: native_login
+native-login-mfa-totp-label = รหัสยืนยันตัวตน
+# Context: native_login
+native-login-mfa-sms-label = รหัส SMS
+# Context: native_login
+native-login-mfa-backup-label = รหัสสำรอง
+# Context: native_login
+native-login-mfa-six-digits = รหัส 6 หลัก
+# Context: native_login
+native-login-mfa-eight-characters = รหัสสำรอง 8 ตัวอักษร
+# Context: native_login
+native-login-mfa-use-authenticator = ใช้แอปยืนยันตัวตน
+# Context: native_login
+native-login-mfa-use-sms = รับรหัสทาง SMS
+# Context: native_login
+native-login-mfa-use-backup = ใช้รหัสสำรอง
+# Context: native_login
+native-login-mfa-resend-sms = ส่งรหัสอีกครั้ง
+# Context: native_login
+native-login-sms-sent = Discord ส่งรหัสไปยังโทรศัพท์ของคุณแล้ว
+# Context: native_login
+native-login-back-to-login = กลับไปหน้าเข้าสู่ระบบ
+# Context: native_login
+native-login-captcha-title = เดี๋ยวก่อน! คุณเป็นมนุษย์หรือเปล่า
+# Context: native_login
+native-login-captcha-subtitle = โปรดยืนยันว่าคุณไม่ใช่หุ่นยนต์
+# Context: native_login
+native-login-captcha-cancel = ยกเลิก
+# Context: native_login
+native-login-qr-title = เข้าสู่ระบบด้วยคิวอาร์โค้ด
+# Context: native_login
+native-login-qr-detail = สแกนด้วยแอป Discord บนมือถือเพื่อเข้าสู่ระบบ
+# Context: native_login
+native-login-qr-expired = โค้ดนี้หมดอายุแล้ว
+# Context: native_login
+native-login-qr-unavailable = โหลดคิวอาร์โค้ดไม่ได้
+# Context: native_login
+native-login-qr-refresh = รีเฟรช
+# Context: native_login
+native-login-qr-check-your-phone = ดูที่โทรศัพท์ของคุณ!
+# Context: native_login
+native-login-qr-logging-in-as = กำลังเข้าสู่ระบบในชื่อ { $name }
+# Context: native_login
+native-login-qr-confirm-on-phone = ยืนยันบนโทรศัพท์ของคุณ
+# Context: native_login
+native-login-qr-not-me = ไม่ใช่ฉัน เริ่มใหม่
+# Context: native_login
+native-login-more-web = เข้าสู่ระบบผ่านเว็บ
+# Context: native_login
+native-login-web-detail = เปิดหน้าเข้าสู่ระบบของ Discord ในหน้าต่างชั่วคราว จำเป็นสำหรับคีย์ความปลอดภัยและพาสคีย์
+# Context: native_login
+native-login-web-open = เปิดหน้าเข้าสู่ระบบของ Discord
