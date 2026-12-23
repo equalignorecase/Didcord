@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.13
+
+- Sign in with email or phone and password, two-factor codes, or a QR code in a native form.
+- Check that Discord's REST and Gateway sessions belong to the same account before opening chat.
+- Explain rejected sessions and drop saved logins that Discord no longer accepts, while keeping other saved logins.
+- Keep sessions running on large servers and when a single route is rate limited.
+- Show voice room duration before joining and observed durations for participants.
+- Ship a macOS disk image with releases.
+
 ## 0.1.12
 
 - Hide the local microphone muted message in the voice connection panel. The mute icon stays visible.
