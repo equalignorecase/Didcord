@@ -120,6 +120,7 @@ pub struct DiscordApi {
 	requests: Semaphore,
 	terminal: tokio::sync::watch::Sender<Option<Failure>>,
 	expiry: ExpirySlot,
+	ready_user: std::sync::OnceLock<Id>,
 	catalog: std::sync::Mutex<collectibles::Catalog>,
 	#[cfg(test)]
 	base: String,
@@ -354,6 +355,7 @@ impl DiscordApi {
 			requests: Semaphore::new(4),
 			terminal: tokio::sync::watch::channel(None).0,
 			expiry: ExpirySlot::default(),
+			ready_user: std::sync::OnceLock::new(),
 			catalog: std::sync::Mutex::default(),
 			#[cfg(test)]
 			base: API_ORIGIN.into(),
@@ -497,6 +499,13 @@ impl DiscordApi {
 	}
 	pub fn stop(&self) {
 		self.stop_with(Failure::Expired);
+	}
+	/// Bind REST identity checks to the account accepted by the Gateway.
+	pub fn bind_ready_user(&self, user: Id) -> Result<(), Failure> {
+		if *self.ready_user.get_or_init(|| user) != user {
+			return Err(Failure::InvalidCredential);
+		}
+		Ok(())
 	}
 	/// Records why the session expired into a slot the app also reads.
 	pub fn reporting_expiry(mut self, slot: ExpirySlot) -> Self {
@@ -846,6 +855,31 @@ impl DiscordApi {
 				if code == Some(60003) {
 					self.stop_with(Failure::Challenged);
 					return Err(Failure::Challenged);
+				}
+				// A generic denial on one read is ambiguous after READY. Release both
+				// limits before entering the same bounded transport for the identity
+				// check. The identity route itself never probes or retries a 401.
+				if !write
+					&& matches!(code, None | Some(0))
+					&& path != "/users/@me"
+					&& let Some(expected) = self.ready_user.get()
+				{
+					drop(admission);
+					drop(_permit);
+					let result =
+						Box::pin(self.request_limited(Method::GET, "/users/@me", None, 64 * 1024))
+							.await;
+					if let Some(failure) = self.stop_reason() {
+						return Err(failure);
+					}
+					// Failed transport or a cooldown cannot establish revocation.
+					// Stop traffic without deleting the saved login as expired.
+					let bytes = result.inspect_err(|failure| self.stop_with(*failure))?;
+					if let Ok(user) = decode::<UserDto>(&bytes)
+						&& !user.bot && user.id == *expected
+					{
+						return Err(Failure::Forbidden);
+					}
 				}
 				return Err(self.expire("REST HTTP 401", code, &method, path));
 			}
@@ -4360,6 +4394,59 @@ mod tests {
 			assert!(!api.stopped());
 			assert_eq!(api.account_status().await.unwrap_err(), Failure::Expired);
 			assert!(api.stopped());
+			task.await.unwrap();
+		}
+		// A rejected settings read must not prevent chat loading when REST
+		// confirms READY. A different account or revoked session must stop it.
+		for (status, body, valid) in [
+			("200 OK", r#"{"id":"7","username":"fixture"}"#, true),
+			("200 OK", r#"{"id":"8","username":"other"}"#, false),
+			("401 Unauthorized", "{}", false),
+		] {
+			let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+			let mut api = DiscordApi::new(Arc::new(
+				SessionSecret::from_owner_input("SYNTHETIC_SECRET_MARKER".into()).unwrap(),
+			))
+			.unwrap();
+			api.base = format!("http://{}", listener.local_addr().unwrap());
+			api.bind_ready_user(Id(7)).unwrap();
+			let task = tokio::spawn(async move {
+				let mut replies = vec![
+					(
+						"GET /users/@me/settings",
+						"401 Unauthorized",
+						r#"{"code":0}"#,
+					),
+					("GET /users/@me HTTP", status, body),
+				];
+				if valid {
+					replies.push(("GET /channels/9/messages", "200 OK", "[]"));
+				}
+				for (route, status, body) in replies {
+					let (mut socket, _) = listener.accept().await.unwrap();
+					let mut buffer = [0; 4096];
+					let n = socket.read(&mut buffer).await.unwrap();
+					assert!(buffer[..n].starts_with(route.as_bytes()));
+					socket
+						.write_all(limited(status, body).as_bytes())
+						.await
+						.unwrap();
+				}
+			});
+			let failure = api.account_status().await.unwrap_err();
+			if valid {
+				assert_eq!(failure, Failure::Forbidden);
+				assert!(api.expiry.get().is_none());
+				assert_eq!(
+					api.request(Method::GET, "/channels/9/messages", None)
+						.await
+						.unwrap(),
+					b"[]"
+				);
+			} else {
+				assert_eq!(failure, Failure::Expired);
+				assert!(api.stopped());
+			}
 			task.await.unwrap();
 		}
 		fn limited(status: &str, body: &str) -> String {

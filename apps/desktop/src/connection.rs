@@ -421,6 +421,7 @@ impl Connection {
                             // this connection may name another one.
                             let known=identity_send.borrow().as_ref().map(|user|user.id).or(expected_user);
                             if known.is_some_and(|id|id!=ready_user.id) {return Err(Failure::InvalidCredential);}
+                            gateway_api.bind_ready_user(ready_user.id)?;
                             identity_send.send_if_modified(|slot|slot.is_none() && {*slot=Some(ready_user.clone());true});
                             gateway_ready.store(true,Ordering::Relaxed);
                             *gateway_channels.lock().map_err(|_|Failure::Protocol)?=channels.iter().filter(|c|private_call(c)).take(client_core::MAX_NAV).map(|c|(c.id,recipient_ids(c))).collect();
