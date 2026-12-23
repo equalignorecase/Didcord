@@ -1689,8 +1689,6 @@ main-restoring-screen-use-a-different-account = 다른 계정 사용
 main-restoring-screen-welcome-back = 다시 만나서 반가워요
 # Context: sign_in_accounts
 main-sign-in-accounts-saved-accounts = 저장된 계정
-# Context: sign_in_consent
-main-sign-in-consent-passwords-and-2fa-stay-on-discord-s-own-login-page = 비밀번호와 2단계 인증은 Discord 로그인 페이지 안에서만 처리됩니다. 세션 토큰만 운영체제 자격 증명 저장소에 보관합니다.
 # Context: sign_in_disclosures
 main-sign-in-disclosures-about-didcord = Didcord 정보
 # Context: sign_in_disclosures
@@ -1721,8 +1719,6 @@ main-sign-in-screen-independent-and-open-source-not-affiliated-with-discord = �
 # Context: sign_in_screen
 main-sign-in-screen-didcord = Didcord
 main-sign-in-screen-early-preview = 얼리 프리뷰
-main-sign-in-button-continue-with-discord = Discord로 계속하기
-main-sign-in-button-waiting-for-discord = Discord 대기 중…
 main-sign-in-button-use-another-account = 다른 계정 사용
 main-sign-in-status-no-saved-login = 저장된 로그인이 없습니다. 저장하려면 Discord로 로그인하세요.
 main-sign-in-status-saved-login-found = 저장된 로그인을 찾았습니다. Discord에 연결하는 중입니다
@@ -5192,3 +5188,83 @@ reading-chat-reading-settings-hide-blocked-messages-description = 이 기기의 
 reading-chat-reading-settings-hide-ignored-messages = 무시한 사용자의 메시지도 숨기기
 # Context: reading_chat
 reading-chat-reading-settings-hide-ignored-messages-description = 무시한 작성자도 로컬 필터에 포함합니다. 관계 상태를 알 수 없으면 메시지를 숨기지 않습니다.
+# Context: native_login
+native-login-email-or-phone = 이메일 또는 전화번호
+# Context: native_login
+native-login-password = 비밀번호
+# Context: native_login
+native-login-forgot-password = 비밀번호를 잊으셨나요?
+# Context: native_login
+native-login-log-in = 로그인
+# Context: native_login
+native-login-logging-in = 로그인 중…
+# Context: native_login
+native-login-need-an-account = 계정이 필요하신가요?
+# Context: native_login
+native-login-register = 가입하기
+# Context: native_login
+native-login-or = 또는
+# Context: native_login
+native-login-back-to-saved-accounts = 저장된 계정으로 돌아가기
+# Context: native_login
+native-login-credentials-note = 비밀번호와 인증 코드는 Discord로 바로 전송되며 저장되지 않습니다.
+# Context: native_login
+native-login-mfa-title = 2단계 인증
+# Context: native_login
+native-login-mfa-totp-subtitle = 인증 앱의 6자리 코드를 입력하세요
+# Context: native_login
+native-login-mfa-sms-subtitle = Discord가 휴대폰으로 보낸 코드를 입력하세요
+# Context: native_login
+native-login-mfa-backup-subtitle = 백업 코드 중 하나를 입력하세요
+# Context: native_login
+native-login-mfa-totp-label = 인증 코드
+# Context: native_login
+native-login-mfa-sms-label = SMS 코드
+# Context: native_login
+native-login-mfa-backup-label = 백업 코드
+# Context: native_login
+native-login-mfa-six-digits = 6자리 코드
+# Context: native_login
+native-login-mfa-eight-characters = 8자 백업 코드
+# Context: native_login
+native-login-mfa-use-authenticator = 인증 앱 사용
+# Context: native_login
+native-login-mfa-use-sms = SMS로 코드 받기
+# Context: native_login
+native-login-mfa-use-backup = 백업 코드 사용
+# Context: native_login
+native-login-mfa-resend-sms = 코드 다시 보내기
+# Context: native_login
+native-login-sms-sent = Discord가 휴대폰으로 코드를 보냈습니다.
+# Context: native_login
+native-login-back-to-login = 로그인으로 돌아가기
+# Context: native_login
+native-login-captcha-title = 잠깐! 사람이신가요?
+# Context: native_login
+native-login-captcha-subtitle = 로봇이 아님을 확인해 주세요
+# Context: native_login
+native-login-captcha-cancel = 취소
+# Context: native_login
+native-login-qr-title = QR 코드로 로그인
+# Context: native_login
+native-login-qr-detail = Discord 모바일 앱으로 스캔하여 로그인하세요.
+# Context: native_login
+native-login-qr-expired = 이 코드가 만료되었습니다.
+# Context: native_login
+native-login-qr-unavailable = QR 코드를 불러오지 못했습니다.
+# Context: native_login
+native-login-qr-refresh = 새로고침
+# Context: native_login
+native-login-qr-check-your-phone = 휴대폰을 확인하세요!
+# Context: native_login
+native-login-qr-logging-in-as = { $name }(으)로 로그인하는 중
+# Context: native_login
+native-login-qr-confirm-on-phone = 휴대폰에서 확인해 주세요.
+# Context: native_login
+native-login-qr-not-me = 내가 아니에요, 다시 시작
+# Context: native_login
+native-login-more-web = 웹 로그인
+# Context: native_login
+native-login-web-detail = Discord 로그인 페이지를 임시 창에서 엽니다. 보안 키와 패스키에 필요합니다.
+# Context: native_login
+native-login-web-open = Discord 로그인 페이지 열기

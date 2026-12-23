@@ -1655,8 +1655,6 @@ main-restoring-screen-use-a-different-account = Verwenden Sie ein anderes Konto
 main-restoring-screen-welcome-back = Willkommen zurück
 # Context: sign_in_accounts
 main-sign-in-accounts-saved-accounts = Gespeicherte Konten
-# Context: sign_in_consent
-main-sign-in-consent-passwords-and-2fa-stay-on-discord-s-own-login-page = Passwörter und 2FA bleiben auf Discords eigener Anmeldeseite; Nur das Sitzungstoken wird in Ihrem Betriebssystem-Anmeldeinformationsspeicher aufbewahrt.
 # Context: sign_in_disclosures
 main-sign-in-disclosures-about-didcord = Über Didcord
 # Context: sign_in_disclosures
@@ -4949,3 +4947,83 @@ moderation-delete-week = Letzte 7 Tage
 moderation-confirm-timeout = Timeout
 # Context: moderation
 moderation-confirm-ban = Bannen
+# Context: native_login
+native-login-email-or-phone = E-Mail oder Telefonnummer
+# Context: native_login
+native-login-password = Passwort
+# Context: native_login
+native-login-forgot-password = Passwort vergessen?
+# Context: native_login
+native-login-log-in = Anmelden
+# Context: native_login
+native-login-logging-in = Anmeldung läuft…
+# Context: native_login
+native-login-need-an-account = Noch kein Konto?
+# Context: native_login
+native-login-register = Registrieren
+# Context: native_login
+native-login-or = oder
+# Context: native_login
+native-login-back-to-saved-accounts = Zurück zu gespeicherten Konten
+# Context: native_login
+native-login-credentials-note = Dein Passwort und deine Codes gehen direkt an Discord und werden nie gespeichert.
+# Context: native_login
+native-login-mfa-title = Zwei-Faktor-Authentifizierung
+# Context: native_login
+native-login-mfa-totp-subtitle = 6-stelligen Code aus der Authentifizierungs-App eingeben
+# Context: native_login
+native-login-mfa-sms-subtitle = Code aus der Discord-SMS eingeben
+# Context: native_login
+native-login-mfa-backup-subtitle = Einen deiner Backup-Codes eingeben
+# Context: native_login
+native-login-mfa-totp-label = Authentifizierungscode
+# Context: native_login
+native-login-mfa-sms-label = SMS-Code
+# Context: native_login
+native-login-mfa-backup-label = Backup-Code
+# Context: native_login
+native-login-mfa-six-digits = 6-stelliger Code
+# Context: native_login
+native-login-mfa-eight-characters = 8-stelliger Backup-Code
+# Context: native_login
+native-login-mfa-use-authenticator = Authentifizierungs-App verwenden
+# Context: native_login
+native-login-mfa-use-sms = Code per SMS erhalten
+# Context: native_login
+native-login-mfa-use-backup = Backup-Code verwenden
+# Context: native_login
+native-login-mfa-resend-sms = Code erneut senden
+# Context: native_login
+native-login-sms-sent = Discord hat einen Code an dein Handy gesendet.
+# Context: native_login
+native-login-back-to-login = Zurück zur Anmeldung
+# Context: native_login
+native-login-captcha-title = Kurze Prüfung: Bist du ein Mensch?
+# Context: native_login
+native-login-captcha-subtitle = Bestätige bitte, dass du kein Roboter bist.
+# Context: native_login
+native-login-captcha-cancel = Abbrechen
+# Context: native_login
+native-login-qr-title = Mit QR-Code anmelden
+# Context: native_login
+native-login-qr-detail = Scanne den Code mit der mobilen Discord-App, um dich anzumelden.
+# Context: native_login
+native-login-qr-expired = Dieser Code ist abgelaufen.
+# Context: native_login
+native-login-qr-unavailable = Der QR-Code konnte nicht geladen werden.
+# Context: native_login
+native-login-qr-refresh = Aktualisieren
+# Context: native_login
+native-login-qr-check-your-phone = Schau auf dein Handy
+# Context: native_login
+native-login-qr-logging-in-as = Anmeldung als { $name }
+# Context: native_login
+native-login-qr-confirm-on-phone = Bestätige die Anmeldung auf deinem Handy.
+# Context: native_login
+native-login-qr-not-me = Nicht ich, neu beginnen
+# Context: native_login
+native-login-more-web = Web-Anmeldung
+# Context: native_login
+native-login-web-detail = Öffnet die Discord-Anmeldeseite in einem temporären Fenster. Erforderlich für Sicherheitsschlüssel und Passkeys.
+# Context: native_login
+native-login-web-open = Discord-Anmeldeseite öffnen

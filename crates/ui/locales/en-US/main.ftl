@@ -1719,8 +1719,6 @@ main-restoring-screen-use-a-different-account = Use a different account
 main-restoring-screen-welcome-back = Welcome back
 # Context: sign_in_accounts
 main-sign-in-accounts-saved-accounts = Saved accounts
-# Context: sign_in_consent
-main-sign-in-consent-passwords-and-2fa-stay-on-discord-s-own-login-page = Passwords and 2FA stay on Discord's own login page. Only the session token is kept, in your OS credential store.
 # Context: sign_in_disclosures
 main-sign-in-disclosures-about-didcord = About Didcord
 # Context: sign_in_disclosures
@@ -1751,8 +1749,6 @@ main-sign-in-screen-independent-and-open-source-not-affiliated-with-discord = In
 # Context: sign_in_screen
 main-sign-in-screen-didcord = Didcord
 main-sign-in-screen-early-preview = Early preview
-main-sign-in-button-continue-with-discord = Continue with Discord
-main-sign-in-button-waiting-for-discord = Waiting for Discord…
 main-sign-in-button-use-another-account = Use another account
 main-sign-in-status-no-saved-login = No saved login found. Sign in with Discord to save one.
 main-sign-in-status-saved-login-found = Saved login found; connecting to Discord
@@ -5217,3 +5213,83 @@ moderation-delete-week = Previous 7 days
 moderation-confirm-timeout = Timeout
 # Context: moderation
 moderation-confirm-ban = Ban
+# Context: native_login
+native-login-email-or-phone = Email or phone number
+# Context: native_login
+native-login-password = Password
+# Context: native_login
+native-login-forgot-password = Forgot your password?
+# Context: native_login
+native-login-log-in = Log In
+# Context: native_login
+native-login-logging-in = Logging in…
+# Context: native_login
+native-login-need-an-account = Need an account?
+# Context: native_login
+native-login-register = Register
+# Context: native_login
+native-login-or = or
+# Context: native_login
+native-login-back-to-saved-accounts = Back to saved accounts
+# Context: native_login
+native-login-credentials-note = Your password and codes go straight to Discord and are never stored.
+# Context: native_login
+native-login-mfa-title = Two-factor authentication
+# Context: native_login
+native-login-mfa-totp-subtitle = Enter the 6-digit code from your authenticator app
+# Context: native_login
+native-login-mfa-sms-subtitle = Enter the code Discord texted to your phone
+# Context: native_login
+native-login-mfa-backup-subtitle = Enter one of your backup codes
+# Context: native_login
+native-login-mfa-totp-label = Authentication code
+# Context: native_login
+native-login-mfa-sms-label = SMS code
+# Context: native_login
+native-login-mfa-backup-label = Backup code
+# Context: native_login
+native-login-mfa-six-digits = 6-digit code
+# Context: native_login
+native-login-mfa-eight-characters = 8-character backup code
+# Context: native_login
+native-login-mfa-use-authenticator = Use your authenticator app
+# Context: native_login
+native-login-mfa-use-sms = Receive a code by SMS
+# Context: native_login
+native-login-mfa-use-backup = Use a backup code
+# Context: native_login
+native-login-mfa-resend-sms = Send the code again
+# Context: native_login
+native-login-sms-sent = Discord sent a code to your phone.
+# Context: native_login
+native-login-back-to-login = Go back to login
+# Context: native_login
+native-login-captcha-title = Wait! Are you human?
+# Context: native_login
+native-login-captcha-subtitle = Please confirm you're not a robot
+# Context: native_login
+native-login-captcha-cancel = Cancel
+# Context: native_login
+native-login-qr-title = Log in with QR Code
+# Context: native_login
+native-login-qr-detail = Scan with the Discord mobile app to log in.
+# Context: native_login
+native-login-qr-expired = This code expired.
+# Context: native_login
+native-login-qr-unavailable = Could not load the QR code.
+# Context: native_login
+native-login-qr-refresh = Refresh
+# Context: native_login
+native-login-qr-check-your-phone = Check your phone!
+# Context: native_login
+native-login-qr-logging-in-as = Logging in as { $name }
+# Context: native_login
+native-login-qr-confirm-on-phone = Confirm on your phone.
+# Context: native_login
+native-login-qr-not-me = Not me, start over
+# Context: native_login
+native-login-more-web = Web login
+# Context: native_login
+native-login-web-detail = Opens Discord's login page in a temporary window. Needed for security keys and passkeys.
+# Context: native_login
+native-login-web-open = Open Discord's login page

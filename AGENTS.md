@@ -10,8 +10,10 @@ backend, web wrapper, or separate voice service.
 - Prefer the OS credential store for saved tokens. Fall back to plaintext login files only when
   no OS credential store exists (never for a locked or failing one); keep files private, bounded
   and removable. Redact active secrets in memory.
-- Authentication and user-solved invite verification may use only the temporary webviews and
-  handoff limits described in the relevant auth docs.
+- Authentication may use only the native sign-in form, QR code, temporary webviews and handoff
+  limits described in the relevant auth docs. Passwords and codes go only to Discord's sign-in
+  endpoints, stay in zeroized memory and are never stored or logged. Challenges are solved by the
+  user, in the temporary verification webview.
 - No credential extraction, challenge bypass, telemetry, unbounded logs, backend or account system.
 - Use synthetic/offline data by default. Live tests need the owner’s explicit developer-session
   gate and control of the private conversation. Never ask for credentials. PR automation does

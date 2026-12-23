@@ -1683,8 +1683,6 @@ main-restoring-screen-use-a-different-account = Použijte jiný účet
 main-restoring-screen-welcome-back = Vítejte zpět
 # Context: sign_in_accounts
 main-sign-in-accounts-saved-accounts = Uložené účty
-# Context: sign_in_consent
-main-sign-in-consent-passwords-and-2fa-stay-on-discord-s-own-login-page = Hesla a 2FA zůstávají na vlastní přihlašovací stránce Discordu; ve vašem úložišti pověření OS je zachován pouze token relace.
 # Context: sign_in_disclosures
 main-sign-in-disclosures-about-didcord = O Didcord
 # Context: sign_in_disclosures
@@ -5072,3 +5070,83 @@ moderation-delete-week = Posledních 7 dní
 moderation-confirm-timeout = Oddechový čas
 # Context: moderation
 moderation-confirm-ban = Zabanovat
+# Context: native_login
+native-login-email-or-phone = E-mail nebo telefonní číslo
+# Context: native_login
+native-login-password = Heslo
+# Context: native_login
+native-login-forgot-password = Zapomněli jste heslo?
+# Context: native_login
+native-login-log-in = Přihlásit se
+# Context: native_login
+native-login-logging-in = Přihlašování…
+# Context: native_login
+native-login-need-an-account = Potřebujete účet?
+# Context: native_login
+native-login-register = Zaregistrovat se
+# Context: native_login
+native-login-or = nebo
+# Context: native_login
+native-login-back-to-saved-accounts = Zpět na uložené účty
+# Context: native_login
+native-login-credentials-note = Vaše heslo a kódy jdou přímo do Discordu a nikdy se neukládají.
+# Context: native_login
+native-login-mfa-title = Dvoufázové ověření
+# Context: native_login
+native-login-mfa-totp-subtitle = Zadejte 6místný kód z ověřovací aplikace
+# Context: native_login
+native-login-mfa-sms-subtitle = Zadejte kód, který vám Discord poslal SMS zprávou
+# Context: native_login
+native-login-mfa-backup-subtitle = Zadejte jeden ze svých záložních kódů
+# Context: native_login
+native-login-mfa-totp-label = Ověřovací kód
+# Context: native_login
+native-login-mfa-sms-label = Kód z SMS
+# Context: native_login
+native-login-mfa-backup-label = Záložní kód
+# Context: native_login
+native-login-mfa-six-digits = 6místný kód
+# Context: native_login
+native-login-mfa-eight-characters = 8znakový záložní kód
+# Context: native_login
+native-login-mfa-use-authenticator = Použít ověřovací aplikaci
+# Context: native_login
+native-login-mfa-use-sms = Získat kód přes SMS
+# Context: native_login
+native-login-mfa-use-backup = Použít záložní kód
+# Context: native_login
+native-login-mfa-resend-sms = Poslat kód znovu
+# Context: native_login
+native-login-sms-sent = Discord vám poslal kód na telefon.
+# Context: native_login
+native-login-back-to-login = Zpět na přihlášení
+# Context: native_login
+native-login-captcha-title = Počkejte! Jste člověk?
+# Context: native_login
+native-login-captcha-subtitle = Potvrďte prosím, že nejste robot
+# Context: native_login
+native-login-captcha-cancel = Zrušit
+# Context: native_login
+native-login-qr-title = Přihlásit se QR kódem
+# Context: native_login
+native-login-qr-detail = Pro přihlášení naskenujte kód mobilní aplikací Discord.
+# Context: native_login
+native-login-qr-expired = Platnost kódu vypršela.
+# Context: native_login
+native-login-qr-unavailable = QR kód se nepodařilo načíst.
+# Context: native_login
+native-login-qr-refresh = Obnovit
+# Context: native_login
+native-login-qr-check-your-phone = Podívejte se do telefonu!
+# Context: native_login
+native-login-qr-logging-in-as = Přihlašování jako { $name }
+# Context: native_login
+native-login-qr-confirm-on-phone = Potvrďte to v telefonu.
+# Context: native_login
+native-login-qr-not-me = Nejsem to já, začít znovu
+# Context: native_login
+native-login-more-web = Webové přihlášení
+# Context: native_login
+native-login-web-detail = Otevře přihlašovací stránku Discordu v dočasném okně. Je potřeba pro bezpečnostní klíče a přístupové klíče.
+# Context: native_login
+native-login-web-open = Otevřít přihlašovací stránku Discordu

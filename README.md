@@ -31,7 +31,7 @@
 - **Native Rust + egui/wgpu**: ไม่มี Electron, Node.js หรือ web runtime ใช้ RAM และ CPU ต่ำ (workspace ทั้งหมดห้าม `unsafe_code`)
 - **Direct Gateway & REST**: เชื่อมต่อ Discord โดยตรง พร้อม rate-limit cooldown, heartbeat, reconnect/resume และ partial payload patching
 - **OS Credential Store**: เก็บ session token ในระบบจัดการรหัสผ่านของ OS โดยอัตโนมัติ (Windows Credential Manager, macOS Keychain, Linux Secret Service) และ zeroize/redact ในหน่วยความจำ
-- **Ephemeral Login Webview**: หน้า login ใช้ webview ชั่วคราวของระบบ (WebView2 / WKWebView / WebKitGTK) รองรับ email/password, QR code และ MFA แล้วปิดทันทีหลังได้ token
+- **Native Login**: ฟอร์ม login ในแอปรองรับ email/password, MFA และ QR code (unofficial และยังไม่ยืนยันกับบัญชีจริง) โดยมี webview ชั่วคราวของระบบเป็นทางสำรองสำหรับ passkey/security key
 - **Bounded Local Cache**: เก็บประวัติแชท, draft, รูปภาพ และตั้งค่าใน SQLite แบบจำกัดเพดาน byte/item แยกตามบัญชี และลบข้อมูลออกเมื่อ logout
 - **Native Voice & Video**: รองรับโทร 1-on-1, group DM และ server voice (Opus, DAVE v1 E2EE, Sonora AEC3, RNNoise, push-to-talk `V`, แชร์หน้าจอและกล้อง)
 - **Extensions & Themes (Wasmi Sandbox)**: รองรับ plugin/theme แบบ sandbox (`Wasmi` ไม่มี WASI/native access) จำกัด fuel/memory และขออนุญาตผู้ใช้ก่อนทุก action
@@ -75,7 +75,7 @@ $env:PATH = "D:\tools\nasm;D:\VSBuildTools\Common7\IDE\CommonExtensions\Microsof
 # 1. โหมด Demo (ใช้ข้อมูลจำลอง ไม่ต้อง login Discord)
 cargo run --locked --features demo -- --demo
 
-# 2. โหมด Client จริง (รวม Voice และ Login ผ่าน Webview)
+# 2. โหมด Client จริง (รวม Voice และ Login)
 cargo run --locked
 
 # 3. Build เวอร์ชัน Release (ลื่นและกิน RAM น้อยกว่าโหมด Debug)

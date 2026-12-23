@@ -14,6 +14,7 @@ mod gif_favorites;
 mod group_actions;
 mod guild_folders;
 mod interactions;
+pub mod login;
 mod message_options;
 mod messaging_permissions;
 mod onboarding;
@@ -152,6 +153,37 @@ pub struct DiscordApi {
 struct ProxyState {
 	receiver: tokio::sync::watch::Receiver<Option<proxy::ApiProxy>>,
 	cached: Option<(proxy::ApiProxy, Client)>,
+}
+impl ProxyState {
+	/// The client for the configured route, waiting until one is configured. `direct` serves
+	/// the direct route.
+	async fn client(&mut self, direct: &Client) -> Result<Client, Failure> {
+		let route = loop {
+			let current = self.receiver.borrow_and_update().clone();
+			if let Some(route) = current {
+				break route;
+			}
+			self.cached = None;
+			self.receiver
+				.changed()
+				.await
+				.map_err(|_| Failure::ProtocolAt("API proxy configuration unavailable"))?;
+		};
+		if let Some((previous, client)) = &self.cached
+			&& previous == &route
+		{
+			return Ok(client.clone());
+		}
+		// Drop the old route first: invalid configuration must never reuse a direct connection.
+		self.cached = None;
+		let client = if route == proxy::ApiProxy::Direct {
+			direct.clone()
+		} else {
+			api_client(&route)?
+		};
+		self.cached = Some((route, client.clone()));
+		Ok(client)
+	}
 }
 
 /// The typed extras one request may carry. Headers come only from these fields; no caller
@@ -441,33 +473,7 @@ impl DiscordApi {
 	}
 	/// Credential-free client snapshot for Discord REST; authorization is added per request.
 	pub async fn rest_client(&self) -> Result<Client, Failure> {
-		let mut state = self.proxy.lock().await;
-		let route = loop {
-			let current = state.receiver.borrow_and_update().clone();
-			if let Some(route) = current {
-				break route;
-			}
-			state.cached = None;
-			state
-				.receiver
-				.changed()
-				.await
-				.map_err(|_| Failure::ProtocolAt("API proxy configuration unavailable"))?;
-		};
-		if let Some((previous, client)) = &state.cached
-			&& previous == &route
-		{
-			return Ok(client.clone());
-		}
-		// Drop the old route first: invalid configuration must never reuse a direct connection.
-		state.cached = None;
-		let client = if route == proxy::ApiProxy::Direct {
-			self.client.clone()
-		} else {
-			api_client(&route)?
-		};
-		state.cached = Some((route, client.clone()));
-		Ok(client)
+		self.proxy.lock().await.client(&self.client).await
 	}
 	async fn block_response(&self, retry_after: Option<f64>) -> Failure {
 		let delay = safe_delay(retry_after)

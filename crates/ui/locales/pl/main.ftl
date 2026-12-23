@@ -1655,8 +1655,6 @@ main-restoring-screen-use-a-different-account = Użyj innego konta
 main-restoring-screen-welcome-back = Witamy z powrotem
 # Context: sign_in_accounts
 main-sign-in-accounts-saved-accounts = Zapisane konta
-# Context: sign_in_consent
-main-sign-in-consent-passwords-and-2fa-stay-on-discord-s-own-login-page = Hasła i 2FA pozostają na własnej stronie logowania Discord; w magazynie danych uwierzytelniających systemu operacyjnego przechowywany jest tylko token sesji.
 # Context: sign_in_disclosures
 main-sign-in-disclosures-about-didcord = O Didcordie
 # Context: sign_in_disclosures
@@ -4946,3 +4944,83 @@ moderation-delete-week = Ostatnie 7 dni
 moderation-confirm-timeout = Przerwa
 # Context: moderation
 moderation-confirm-ban = Zbanuj
+# Context: native_login
+native-login-email-or-phone = Adres e-mail lub numer telefonu
+# Context: native_login
+native-login-password = Hasło
+# Context: native_login
+native-login-forgot-password = Nie pamiętasz hasła?
+# Context: native_login
+native-login-log-in = Zaloguj się
+# Context: native_login
+native-login-logging-in = Logowanie…
+# Context: native_login
+native-login-need-an-account = Nie masz konta?
+# Context: native_login
+native-login-register = Zarejestruj się
+# Context: native_login
+native-login-or = lub
+# Context: native_login
+native-login-back-to-saved-accounts = Wróć do zapisanych kont
+# Context: native_login
+native-login-credentials-note = Twoje hasło i kody są przesyłane bezpośrednio do Discorda i nigdy nie są zapisywane.
+# Context: native_login
+native-login-mfa-title = Uwierzytelnianie dwuskładnikowe
+# Context: native_login
+native-login-mfa-totp-subtitle = Wprowadź sześciocyfrowy kod z aplikacji uwierzytelniającej
+# Context: native_login
+native-login-mfa-sms-subtitle = Wprowadź kod, który Discord wysłał SMS-em
+# Context: native_login
+native-login-mfa-backup-subtitle = Wprowadź jeden ze swoich kodów zapasowych
+# Context: native_login
+native-login-mfa-totp-label = Kod uwierzytelniający
+# Context: native_login
+native-login-mfa-sms-label = Kod SMS
+# Context: native_login
+native-login-mfa-backup-label = Kod zapasowy
+# Context: native_login
+native-login-mfa-six-digits = Kod sześciocyfrowy
+# Context: native_login
+native-login-mfa-eight-characters = Ośmioznakowy kod zapasowy
+# Context: native_login
+native-login-mfa-use-authenticator = Użyj aplikacji uwierzytelniającej
+# Context: native_login
+native-login-mfa-use-sms = Odbierz kod SMS-em
+# Context: native_login
+native-login-mfa-use-backup = Użyj kodu zapasowego
+# Context: native_login
+native-login-mfa-resend-sms = Wyślij kod ponownie
+# Context: native_login
+native-login-sms-sent = Discord wysłał kod na Twój telefon.
+# Context: native_login
+native-login-back-to-login = Wróć do logowania
+# Context: native_login
+native-login-captcha-title = Chwila! Czy jesteś człowiekiem?
+# Context: native_login
+native-login-captcha-subtitle = Potwierdź, że nie jesteś robotem
+# Context: native_login
+native-login-captcha-cancel = Anuluj
+# Context: native_login
+native-login-qr-title = Zaloguj się kodem QR
+# Context: native_login
+native-login-qr-detail = Zeskanuj kod w aplikacji mobilnej Discord, aby się zalogować.
+# Context: native_login
+native-login-qr-expired = Ten kod wygasł.
+# Context: native_login
+native-login-qr-unavailable = Nie udało się wczytać kodu QR.
+# Context: native_login
+native-login-qr-refresh = Odśwież
+# Context: native_login
+native-login-qr-check-your-phone = Sprawdź telefon!
+# Context: native_login
+native-login-qr-logging-in-as = Logowanie jako { $name }
+# Context: native_login
+native-login-qr-confirm-on-phone = Potwierdź na telefonie.
+# Context: native_login
+native-login-qr-not-me = To nie ja. Zacznij od nowa
+# Context: native_login
+native-login-more-web = Logowanie przez przeglądarkę
+# Context: native_login
+native-login-web-detail = Otwiera stronę logowania Discorda w tymczasowym oknie. Jest to wymagane w przypadku kluczy bezpieczeństwa i kluczy dostępu.
+# Context: native_login
+native-login-web-open = Otwórz stronę logowania Discorda

@@ -1655,8 +1655,6 @@ main-restoring-screen-use-a-different-account = Utilizza un account diverso
 main-restoring-screen-welcome-back = Bentornato
 # Context: sign_in_accounts
 main-sign-in-accounts-saved-accounts = Account salvati
-# Context: sign_in_consent
-main-sign-in-consent-passwords-and-2fa-stay-on-discord-s-own-login-page = Le password e la 2FA rimangono sulla pagina di accesso di Discord; viene conservato solo il token della sessione, nell'archivio delle credenziali del sistema operativo.
 # Context: sign_in_disclosures
 main-sign-in-disclosures-about-didcord = A proposito di Didcord
 # Context: sign_in_disclosures
@@ -4944,3 +4942,83 @@ moderation-delete-week = Ultimi 7 giorni
 moderation-confirm-timeout = Timeout
 # Context: moderation
 moderation-confirm-ban = Banna
+# Context: native_login
+native-login-email-or-phone = Email o numero di telefono
+# Context: native_login
+native-login-password = Password
+# Context: native_login
+native-login-forgot-password = Hai dimenticato la password?
+# Context: native_login
+native-login-log-in = Accedi
+# Context: native_login
+native-login-logging-in = Accesso in corso…
+# Context: native_login
+native-login-need-an-account = Non hai un account?
+# Context: native_login
+native-login-register = Registrati
+# Context: native_login
+native-login-or = oppure
+# Context: native_login
+native-login-back-to-saved-accounts = Torna agli account salvati
+# Context: native_login
+native-login-credentials-note = La password e i codici vanno direttamente a Discord e non vengono mai salvati.
+# Context: native_login
+native-login-mfa-title = Autenticazione a due fattori
+# Context: native_login
+native-login-mfa-totp-subtitle = Inserisci il codice a 6 cifre della tua app di autenticazione
+# Context: native_login
+native-login-mfa-sms-subtitle = Inserisci il codice che Discord ha inviato al tuo telefono
+# Context: native_login
+native-login-mfa-backup-subtitle = Inserisci uno dei tuoi codici di backup
+# Context: native_login
+native-login-mfa-totp-label = Codice di autenticazione
+# Context: native_login
+native-login-mfa-sms-label = Codice SMS
+# Context: native_login
+native-login-mfa-backup-label = Codice di backup
+# Context: native_login
+native-login-mfa-six-digits = Codice a 6 cifre
+# Context: native_login
+native-login-mfa-eight-characters = Codice di backup di 8 caratteri
+# Context: native_login
+native-login-mfa-use-authenticator = Usa l'app di autenticazione
+# Context: native_login
+native-login-mfa-use-sms = Ricevi un codice via SMS
+# Context: native_login
+native-login-mfa-use-backup = Usa un codice di backup
+# Context: native_login
+native-login-mfa-resend-sms = Invia di nuovo il codice
+# Context: native_login
+native-login-sms-sent = Discord ha inviato un codice al tuo telefono.
+# Context: native_login
+native-login-back-to-login = Torna all'accesso
+# Context: native_login
+native-login-captcha-title = Un attimo! Sei umano?
+# Context: native_login
+native-login-captcha-subtitle = Conferma di non essere un robot
+# Context: native_login
+native-login-captcha-cancel = Annulla
+# Context: native_login
+native-login-qr-title = Accedi con codice QR
+# Context: native_login
+native-login-qr-detail = Scansiona con l'app mobile di Discord per accedere.
+# Context: native_login
+native-login-qr-expired = Questo codice è scaduto.
+# Context: native_login
+native-login-qr-unavailable = Impossibile caricare il codice QR.
+# Context: native_login
+native-login-qr-refresh = Aggiorna
+# Context: native_login
+native-login-qr-check-your-phone = Controlla il telefono!
+# Context: native_login
+native-login-qr-logging-in-as = Accesso come { $name }
+# Context: native_login
+native-login-qr-confirm-on-phone = Conferma sul telefono.
+# Context: native_login
+native-login-qr-not-me = Non sono io, ricomincia
+# Context: native_login
+native-login-more-web = Accesso web
+# Context: native_login
+native-login-web-detail = Apre la pagina di accesso di Discord in una finestra temporanea. Necessario per chiavi di sicurezza e passkey.
+# Context: native_login
+native-login-web-open = Apri la pagina di accesso di Discord

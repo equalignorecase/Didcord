@@ -1656,8 +1656,6 @@ main-restoring-screen-use-a-different-account = Farklı bir hesap kullanın
 main-restoring-screen-welcome-back = tekrar hoşgeldiniz
 # Context: sign_in_accounts
 main-sign-in-accounts-saved-accounts = Kayıtlı hesaplar
-# Context: sign_in_consent
-main-sign-in-consent-passwords-and-2fa-stay-on-discord-s-own-login-page = Şifreler ve 2FA, Discord'un kendi giriş sayfasında kalır; İşletim sisteminizin kimlik bilgileri deposunda yalnızca oturum belirteci tutulur.
 # Context: sign_in_disclosures
 main-sign-in-disclosures-about-didcord = Didcord hakkında
 # Context: sign_in_disclosures
@@ -4930,3 +4928,83 @@ moderation-delete-week = Son 7 gün
 moderation-confirm-timeout = Zaman aşımı
 # Context: moderation
 moderation-confirm-ban = Yasakla
+# Context: native_login
+native-login-email-or-phone = E-posta veya telefon numarası
+# Context: native_login
+native-login-password = Şifre
+# Context: native_login
+native-login-forgot-password = Şifrenizi mi unuttunuz?
+# Context: native_login
+native-login-log-in = Giriş Yap
+# Context: native_login
+native-login-logging-in = Giriş yapılıyor…
+# Context: native_login
+native-login-need-an-account = Hesabınız yok mu?
+# Context: native_login
+native-login-register = Kaydol
+# Context: native_login
+native-login-or = veya
+# Context: native_login
+native-login-back-to-saved-accounts = Kayıtlı hesaplara dön
+# Context: native_login
+native-login-credentials-note = Şifreniz ve kodlarınız doğrudan Discord'a gider ve hiçbir zaman saklanmaz.
+# Context: native_login
+native-login-mfa-title = İki faktörlü kimlik doğrulama
+# Context: native_login
+native-login-mfa-totp-subtitle = Kimlik doğrulama uygulamanızdaki 6 haneli kodu girin
+# Context: native_login
+native-login-mfa-sms-subtitle = Discord'un telefonunuza SMS ile gönderdiği kodu girin
+# Context: native_login
+native-login-mfa-backup-subtitle = Yedek kodlarınızdan birini girin
+# Context: native_login
+native-login-mfa-totp-label = Kimlik doğrulama kodu
+# Context: native_login
+native-login-mfa-sms-label = SMS kodu
+# Context: native_login
+native-login-mfa-backup-label = Yedek kod
+# Context: native_login
+native-login-mfa-six-digits = 6 haneli kod
+# Context: native_login
+native-login-mfa-eight-characters = 8 karakterli yedek kod
+# Context: native_login
+native-login-mfa-use-authenticator = Kimlik doğrulama uygulamanızı kullanın
+# Context: native_login
+native-login-mfa-use-sms = SMS ile kod alın
+# Context: native_login
+native-login-mfa-use-backup = Yedek kod kullanın
+# Context: native_login
+native-login-mfa-resend-sms = Kodu tekrar gönder
+# Context: native_login
+native-login-sms-sent = Discord telefonunuza bir kod gönderdi.
+# Context: native_login
+native-login-back-to-login = Girişe geri dön
+# Context: native_login
+native-login-captcha-title = Bir dakika! İnsan mısınız?
+# Context: native_login
+native-login-captcha-subtitle = Lütfen robot olmadığınızı doğrulayın
+# Context: native_login
+native-login-captcha-cancel = İptal
+# Context: native_login
+native-login-qr-title = QR Kodla Giriş Yap
+# Context: native_login
+native-login-qr-detail = Giriş yapmak için Discord mobil uygulamasıyla tarayın.
+# Context: native_login
+native-login-qr-expired = Bu kodun süresi doldu.
+# Context: native_login
+native-login-qr-unavailable = QR kod yüklenemedi.
+# Context: native_login
+native-login-qr-refresh = Yenile
+# Context: native_login
+native-login-qr-check-your-phone = Telefonunuzu kontrol edin!
+# Context: native_login
+native-login-qr-logging-in-as = { $name } olarak giriş yapılıyor
+# Context: native_login
+native-login-qr-confirm-on-phone = Telefonunuzda onaylayın.
+# Context: native_login
+native-login-qr-not-me = Ben değilim, baştan başla
+# Context: native_login
+native-login-more-web = Web ile giriş
+# Context: native_login
+native-login-web-detail = Discord'un giriş sayfasını geçici bir pencerede açar. Güvenlik anahtarları ve geçiş anahtarları için gereklidir.
+# Context: native_login
+native-login-web-open = Discord'un giriş sayfasını aç

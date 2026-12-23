@@ -12,6 +12,10 @@ unmodified upstream MIT license is bundled at
 `assets/licenses/files/md4-0.10.2-LICENSE-MIT`; `Cargo.lock` records the registry
 archive checksum. Source: https://crates.io/crates/md4/0.10.2 (RustCrypto/hashes).
 
+Native sign-in is adapted from **Serein** (https://github.com/ViceVerse-cz/Serein, commit
+`b5e5005`), Copyright (c) 2026 Serein contributors, MIT OR Apache-2.0. Its QR code is drawn with
+**qrcodegen 1.8.0** (MIT), Copyright (c) Project Nayuki.
+
 Linux tray integration uses **ksni 0.3.6** (Unlicense), reusing zbus, Tokio and image.
 The unmodified license is retained in `assets/licenses/files/ksni-0.3.6-UNLICENSE`;
 `Cargo.lock` records the archive checksum.

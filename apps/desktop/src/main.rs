@@ -34,6 +34,7 @@ mod gpu;
 mod gpu_video;
 mod group_icon;
 mod interaction_uploads;
+mod native_login;
 mod notification_runtime;
 mod notification_sounds;
 #[cfg(feature = "demo")]
@@ -1027,6 +1028,7 @@ struct Desktop {
 	extensions: extension_bridge::Bridge,
 	extension_close_pending: bool,
 	login: Option<platform::LoginView>,
+	native: native_login::NativeLogin,
 	captcha: captcha::Captcha,
 	connection: Option<connection::Connection>,
 	state: State,
@@ -1167,6 +1169,7 @@ struct Desktop {
 	/// Sign-in screen disclosures, folded away until the owner opens them.
 	about_open: bool,
 	token_open: bool,
+	web_open: bool,
 	/// Height the sign-in card took last frame, so a tall card stays fully reachable.
 	sign_in_height: f32,
 	#[cfg(feature = "demo")]
@@ -2437,6 +2440,8 @@ impl Desktop {
 		let mut sign_in_panels = false;
 		#[cfg_attr(not(feature = "demo"), allow(unused_mut))]
 		let mut sign_in_forget = None;
+		#[cfg_attr(not(feature = "demo"), allow(unused_mut))]
+		let mut native = native_login::NativeLogin::default();
 		#[cfg(feature = "demo")]
 		if demo && std::env::args().any(|arg| arg == "--demo-join-server") {
 			if demo_loading {
@@ -2464,9 +2469,11 @@ impl Desktop {
 			}) {
 			// Fixture-only: render the sign-in screen without a session. `--demo-login` shows the
 			// returning-owner layout with a synthetic roster (the actions stay inert); `=new`
-			// shows the first-run layout, `=panels` the opened disclosures and `=failed` the
-			// attention banner.
-			if !matches!(rest.as_str(), "new" | "panels") {
+			// shows the first-run layout, `=panels` the opened disclosures, `=failed` the
+			// attention banner, and `=mfa`, `=scanned`, `=error` and `=expired` the form's
+			// later states.
+			native.preview(&rest);
+			if matches!(rest.as_str(), "" | "forget" | "failed") {
 				messaging.accounts = state
 					.user
 					.as_ref()
@@ -2608,6 +2615,7 @@ impl Desktop {
 			extensions: extension_bridge::Bridge::default(),
 			extension_close_pending: false,
 			login: None,
+			native,
 			captcha: captcha::Captcha::default(),
 			connection: None,
 			state,
@@ -2740,6 +2748,7 @@ impl Desktop {
 			fixture_only: demo,
 			about_open: sign_in_panels,
 			token_open: sign_in_panels,
+			web_open: sign_in_panels,
 			sign_in_height: 0.0,
 			#[cfg(feature = "demo")]
 			synthetic_id,
@@ -5961,6 +5970,11 @@ impl Desktop {
 					},
 				);
 			}
+		}
+		if let Some(secret) = self.native.poll(ctx) {
+			// Close even when connect() must defer until local presence loads.
+			self.native.close();
+			self.connect(secret, LoginSource::Fresh, ctx);
 		}
 		if let Some(login) = &self.login {
 			login.pump();
