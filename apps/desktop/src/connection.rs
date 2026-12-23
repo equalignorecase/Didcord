@@ -310,12 +310,12 @@ impl Connection {
                 let api=DiscordApi::with_proxy(secret.clone(), api_proxy)?.reporting_expiry(api_expiry);
                 // The Gateway identify below carries the installation ID once Discord has issued one.
                 api.ensure_installation().await;
-                // Like the web client (unofficial), nothing asks REST who this is or where the
-                // Gateway lives: the address is fixed and READY names the account. A rejected
-                // token ends the session through Gateway close 4004, a bot through READY.
+                // READY alone does not establish that native REST can load chat.
+                // Verify before starting background reads or publishing any startup event.
+                let rest_user = api.verify_account(expected_user).await?;
                 let (identity_send,identity)=watch::channel(None::<model::User>);
                 let api=Arc::new(api);
-				// Only a saved login knows its account before READY.
+				// Only reuse presence for a previously known account.
 				let cached = expected_user.and_then(|id| cached_presence.get(&id)).cloned().filter(|presence| presence.valid());
 				let account_presence_send = Arc::new(account_presence_send);
 				let presence_sync = PresenceSync {
@@ -419,8 +419,7 @@ impl Connection {
                         if let Some((ready_user,_,channels))=event.ready_navigation() {
                             // A saved login must still be its account, and no later READY of
                             // this connection may name another one.
-                            let known=identity_send.borrow().as_ref().map(|user|user.id).or(expected_user);
-                            if known.is_some_and(|id|id!=ready_user.id) {return Err(Failure::InvalidCredential);}
+                            if ready_user.id != rest_user {return Err(Failure::InvalidCredential);}
                             gateway_api.bind_ready_user(ready_user.id)?;
                             identity_send.send_if_modified(|slot|slot.is_none() && {*slot=Some(ready_user.clone());true});
                             gateway_ready.store(true,Ordering::Relaxed);
