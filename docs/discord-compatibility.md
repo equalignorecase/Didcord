@@ -3267,8 +3267,11 @@ does not establish the current Electron application's complete behavior.
 - A 429 whose `retry_after` is missing or unusable does not stop the session when
   `x-ratelimit-scope` is `user` or `shared`
   ([documented](https://docs.discord.com/developers/topics/rate-limits)). Requests wait
-  for the first usable delay header, or 60 seconds. Unscoped and `global` limits, code
-  40333 and Cloudflare blocks still stop it.
+  for the first usable delay header, or 60 seconds. An unscoped or `global` 429 without a
+  usable `retry_after`, an HTML/plain-text or oversized 429 and a 429 with code 40333 hold
+  every request for at least 60 seconds and fail that request without resending it; the
+  session stays connected. HTML/plain-text 403 pages and other code 40333 answers still stop
+  it, and the copyable failure report names the response and its ID-free route.
 - Native sign-in checks `GET /users/@me` (64 KiB cap) before opening the Gateway.
   A rejected identity stops sign-in before chat or credential saving. After READY,
   a generic read denial (HTTP 401, absent or zero code) on another route stays
@@ -3315,7 +3318,7 @@ the saved Discord login. Account codes 40002/40004 retain the conservative globa
 stop policy, without claiming that every such response means an account suspension.
 
 Block handling now includes HTML/plain-text 403 and documented code 40333 as well
-as HTML/unstructured 429. These stop the connection rather than releasing queued
+as HTML/unstructured 429 (since December 24 a 429 only holds a cooldown). These stop the connection rather than releasing queued
 requests after a cooldown. The in-memory block cooldown has a minimum of 60 seconds;
 explicit reconnection or restarting creates a new connection and does not retain
 this cooldown. Presence-setting writes do not auto-retry on any failure; another
@@ -3351,10 +3354,10 @@ unsaved-local flag, so later status notifications do not replace the local edit
 or clear its error; a successful subsequent explicit edit clears the flag.
 
 Header-identifiable HTML/plain-text 403/429 blocks stop before response-size
-checks or body reads. Oversized JSON 429 responses stop conservatively both when
+checks or body reads. Oversized JSON 429 responses are held conservatively both when
 Content-Length announces the excess and when streaming crosses the byte limit.
-Malformed 429s without a `user` or `shared` scope are classified as blocks before a
-local route failure can return.
+Malformed 429s without a `user` or `shared` scope are classified as blocks after a
+scoped restriction code has kept its own route hold and reason.
 Other oversized replies retain the existing bounded-capacity failure.
 
 The existing staging replay fixture checks identical replay bodies and CAPTCHA

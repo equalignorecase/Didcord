@@ -64,6 +64,10 @@ const MAX_READ_RATE_LIMIT_WAIT: Duration = Duration::from_secs(10);
 const CURRENT_USER: &str = "/users/@me";
 const MAX_IDENTITY_BYTES: usize = 64 * 1024;
 const API_ORIGIN: &str = "https://discord.com/api/v10";
+/// A 429 without a readable penalty (a block page or a body without `retry_after`). Not
+/// `RateLimited`, so a message is not resent automatically into an unexplained block.
+pub(crate) const BLOCKED_FOR_NOW: &str =
+	"Discord is limiting requests from this client. Wait a minute and try again.";
 /// One thread channel, or one message, stays far below this documented read budget.
 const THREAD_PREVIEW_BYTES: usize = 64 * 1024;
 
@@ -475,12 +479,26 @@ impl DiscordApi {
 	pub async fn rest_client(&self) -> Result<Client, Failure> {
 		self.proxy.lock().await.client(&self.client).await
 	}
-	async fn block_response(&self, retry_after: Option<f64>) -> Failure {
+	/// A block page or unreadable 429 holds every request for at least a minute. A 429 is a
+	/// documented transient rate limit, so only another block status ends authenticated traffic
+	/// and records which response did.
+	async fn block_response(
+		&self,
+		status: StatusCode,
+		source: &'static str,
+		retry_after: Option<f64>,
+		method: &Method,
+		path: &str,
+	) -> Failure {
 		let delay = safe_delay(retry_after)
 			.unwrap_or(Duration::from_secs(60))
 			.max(Duration::from_secs(60));
 		let mut next = self.cooldown.lock().await;
 		*next = (*next).max(Instant::now() + delay);
+		if status == StatusCode::TOO_MANY_REQUESTS {
+			return Failure::ProtocolAt(BLOCKED_FOR_NOW);
+		}
+		self.note_expiry(source, Some(route_label(method, path)));
 		self.stop_with(Failure::ServiceBlocked);
 		Failure::ServiceBlocked
 	}
@@ -544,7 +562,7 @@ impl DiscordApi {
 		}
 		Ok(())
 	}
-	/// Records why the session expired into a slot the app also reads.
+	/// Records why the session expired or was blocked into a slot the app also reads.
 	pub fn reporting_expiry(mut self, slot: ExpirySlot) -> Self {
 		self.expiry = slot;
 		self
@@ -874,8 +892,10 @@ impl DiscordApi {
 				.get("retry-after")
 				.and_then(|v| v.to_str().ok())
 				.and_then(|s| s.parse::<f64>().ok());
-			// A user- or shared-scoped 429 limits one bucket; only a global or unscoped block is a
-			// reason to stop the whole session. Discord documents x-ratelimit-scope.
+			// One malformed header must not hide a usable one.
+			let header_delay = usable_delay([retry_header, reset]);
+			// A user- or shared-scoped 429 limits one bucket; a global or unscoped one without a
+			// readable penalty holds all traffic longer. Discord documents x-ratelimit-scope.
 			let route_scoped = response
 				.headers()
 				.get("x-ratelimit-scope")
@@ -934,7 +954,15 @@ impl DiscordApi {
 					status,
 					StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
 				) {
-				return Err(self.block_response(retry_header.or(reset)).await);
+				return Err(self
+					.block_response(
+						status,
+						"REST HTTP 403 block page",
+						header_delay,
+						&method,
+						path,
+					)
+					.await);
 			}
 			if exhausted && status != StatusCode::TOO_MANY_REQUESTS {
 				admission.hold(safe_delay(reset)?);
@@ -944,7 +972,9 @@ impl DiscordApi {
 				.is_some_and(|n| n > max_bytes as u64)
 			{
 				if status == StatusCode::TOO_MANY_REQUESTS {
-					return Err(self.block_response(retry_header.or(reset)).await);
+					return Err(self
+						.block_response(status, "REST HTTP 429", header_delay, &method, path)
+						.await);
 				}
 				return Err(Failure::Capacity);
 			}
@@ -964,7 +994,9 @@ impl DiscordApi {
 				})? {
 				if bytes.len() + chunk.len() > max_bytes {
 					if status == StatusCode::TOO_MANY_REQUESTS {
-						return Err(self.block_response(retry_header.or(reset)).await);
+						return Err(self
+							.block_response(status, "REST HTTP 429", header_delay, &method, path)
+							.await);
 					}
 					return Err(Failure::Capacity);
 				}
@@ -1023,24 +1055,12 @@ impl DiscordApi {
 					self.stop_with(Failure::Challenged);
 					return Err(Failure::Challenged);
 				}
-				let unusable_retry = status == StatusCode::TOO_MANY_REQUESTS
-					&& !error
-						.retry_after
-						.is_some_and(|s| s.is_finite() && s > 0.0 && s <= 86400.0);
-				// One malformed header must not hide a usable one: take the first delay that parses
-				// into the accepted range, not merely the first header present.
-				let header_delay = [retry_header, reset]
-					.into_iter()
-					.flatten()
-					.find(|seconds| safe_delay(Some(*seconds)).is_ok());
-				// An unscoped 429 without a usable `retry_after` is malformed and stops all traffic,
-				// whatever code it carries.
-				if error.code == Some(40333) || (unusable_retry && !route_scoped) {
-					return Err(self.block_response(header_delay).await);
-				}
+				let body_delay = usable_delay([error.retry_after]);
+				let unusable_retry =
+					status == StatusCode::TOO_MANY_REQUESTS && body_delay.is_none();
 				// Scoped restriction codes hold back the relevant writes and never reach
 				// the automatic resend of a rate-limited message. They are read before the
-				// route-scoped fallback below, so such a 429 without a usable `retry_after`
+				// malformed-429 fallbacks below, so such a 429 without a usable `retry_after`
 				// keeps its specific reason and hold.
 				let restricted = self
 					.restrictions
@@ -1049,15 +1069,31 @@ impl DiscordApi {
 					.rejected(&method, path, error.code, error.retry_after, Instant::now());
 				if let Some(failure) = restricted {
 					if status == StatusCode::TOO_MANY_REQUESTS {
-						let body_delay = error.retry_after.filter(|_| !unusable_retry);
 						let delay = body_delay
 							.or(header_delay)
 							.and_then(|seconds| safe_delay(Some(seconds)).ok())
 							.unwrap_or(Duration::from_secs(60));
+						// Unscoped and unreadable: hold as long as any other malformed 429.
+						let delay = if unusable_retry && !route_scoped {
+							delay.max(Duration::from_secs(60))
+						} else {
+							delay
+						};
 						let mut next = self.cooldown.lock().await;
 						*next = (*next).max(Instant::now() + delay);
 					}
 					return Err(failure);
+				}
+				if error.code == Some(40333) || (unusable_retry && !route_scoped) {
+					return Err(self
+						.block_response(
+							status,
+							"REST code 40333",
+							body_delay.or(header_delay),
+							&method,
+							path,
+						)
+						.await);
 				}
 				if unusable_retry {
 					// Route-scoped limit with no usable reset: wait the bucket out on a conservative
@@ -2715,6 +2751,13 @@ fn reaction_users_path(
 	}
 	Some(path)
 }
+/// The first service delay that is a real wait, so an invalid field cannot hide a usable one.
+fn usable_delay<const N: usize>(candidates: [Option<f64>; N]) -> Option<f64> {
+	candidates
+		.into_iter()
+		.flatten()
+		.find(|seconds| seconds.is_finite() && *seconds > 0.0 && *seconds <= 86400.0)
+}
 fn safe_delay(seconds: Option<f64>) -> Result<Duration, Failure> {
 	let seconds = seconds.unwrap_or(1.0);
 	if !seconds.is_finite() || !(0.0..=86400.0).contains(&seconds) {
@@ -4217,7 +4260,7 @@ mod tests {
 		assert_eq!(server.await.unwrap(), [true, true]);
 	}
 	#[tokio::test]
-	async fn oversized_blocks_stop_before_capacity_can_hide_them() {
+	async fn oversized_blocks_are_not_mistaken_for_capacity() {
 		for (status, kind, chunked) in [
 			("403 Forbidden", "text/html", false),
 			("429 Too Many Requests", "application/json", false),
@@ -4248,6 +4291,7 @@ mod tests {
 				);
 				let _ = socket.write_all(response.as_bytes()).await;
 			});
+			let blocked = status.starts_with("403");
 			assert_eq!(
 				api.request_with_content(
 					Method::POST,
@@ -4257,25 +4301,33 @@ mod tests {
 					Extras::default()
 				)
 				.await,
-				Err(Failure::ServiceBlocked)
+				Err(if blocked {
+					Failure::ServiceBlocked
+				} else {
+					Failure::ProtocolAt(BLOCKED_FOR_NOW)
+				})
 			);
-			assert_eq!(api.stop_reason(), Some(Failure::ServiceBlocked));
+			// Only a 403 block ends the session; an oversized 429 is held out as a cooldown.
+			assert_eq!(
+				api.stop_reason(),
+				blocked.then_some(Failure::ServiceBlocked)
+			);
+			assert!(*api.cooldown.lock().await > Instant::now() + Duration::from_secs(30));
 			server.await.unwrap();
 		}
 	}
 
 	#[tokio::test]
 	async fn a_route_scoped_rate_limit_waits_without_stopping_the_session() {
-		// A 429 carrying no usable retry-after: a user/shared scope is one bucket and must not
-		// end the session, while a global or unscoped block still does.
-		for (scope, expected, stops) in [
-			("x-ratelimit-scope: user\r\n", Failure::RateLimited, false),
-			("x-ratelimit-scope: shared\r\n", Failure::RateLimited, false),
-			("", Failure::ServiceBlocked, true),
+		// A 429 carrying no usable retry-after: a user/shared scope is one bucket, while a global
+		// or unscoped one is reported as a block. Neither ends the session.
+		for (scope, expected) in [
+			("x-ratelimit-scope: user\r\n", Failure::RateLimited),
+			("x-ratelimit-scope: shared\r\n", Failure::RateLimited),
+			("", Failure::ProtocolAt(BLOCKED_FOR_NOW)),
 			(
 				"x-ratelimit-scope: global\r\n",
-				Failure::ServiceBlocked,
-				true,
+				Failure::ProtocolAt(BLOCKED_FOR_NOW),
 			),
 		] {
 			let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -4304,7 +4356,8 @@ mod tests {
 				.await,
 				Err(expected)
 			);
-			assert_eq!(api.stopped(), stops);
+			assert!(!api.stopped());
+			assert!(*api.cooldown.lock().await > Instant::now() + Duration::from_secs(30));
 			server.await.unwrap();
 		}
 	}
@@ -4559,11 +4612,32 @@ mod tests {
 			assert_eq!(read(&api).await.unwrap(), br#"{"id":"42"}"#);
 			task.await.unwrap();
 		}
-		for (status, content_type, block_body) in [
-			("429 Too Many Requests", "text/html", "<html>blocked</html>"),
-			("429 Too Many Requests", "application/json", "{}"),
-			("403 Forbidden", "text/html", "<html>blocked</html>"),
-			("403 Forbidden", "application/json", r#"{"code":40333}"#),
+		for (status, content_type, block_body, cause) in [
+			(
+				"429 Too Many Requests",
+				"text/html",
+				"<html>blocked</html>",
+				None,
+			),
+			("429 Too Many Requests", "application/json", "{}", None),
+			(
+				"429 Too Many Requests",
+				"application/json",
+				r#"{"code":40333,"retry_after":120}"#,
+				None,
+			),
+			(
+				"403 Forbidden",
+				"text/html",
+				"<html>blocked</html>",
+				Some("REST HTTP 403 block page on POST /channels/{id}/messages"),
+			),
+			(
+				"403 Forbidden",
+				"application/json",
+				r#"{"code":40333}"#,
+				Some("REST code 40333 on POST /channels/{id}/messages"),
+			),
 		] {
 			// A Cloudflare block page (an HTML 429) is waited out on the same host: one request,
 			// no immediate retry, and the next call sends nothing while the cooldown runs.
@@ -4609,24 +4683,41 @@ mod tests {
 			)
 			.await
 			.unwrap();
+			// A 429 is a transient limit: the session stays up, but the message is not resent
+			// automatically and the cooldown still holds every request. A 403 block ends it.
+			let failure = if status.starts_with("429") {
+				Failure::ProtocolAt(BLOCKED_FOR_NOW)
+			} else {
+				Failure::ServiceBlocked
+			};
 			assert!(matches!(
 				event,
-				Event::SendResult {
-					result: Err(Failure::ServiceBlocked),
-					..
-				}
+				Event::SendResult { result: Err(f), .. } if f == failure
 			));
-			assert!(*api.cooldown.lock().await > Instant::now() + Duration::from_secs(30));
-			assert!(api.stopped());
-			assert_eq!(api.stop_reason(), Some(Failure::ServiceBlocked));
-			// The second read fails locally, without releasing queued traffic.
-			assert_eq!(read(&api).await, Err(Failure::ServiceBlocked));
+			// A readable body penalty longer than the floor is honoured, not cut to a minute.
+			let floor = if block_body.contains("120") { 100 } else { 30 };
+			assert!(*api.cooldown.lock().await > Instant::now() + Duration::from_secs(floor));
+			// Only a block that ends the session is recorded, without IDs or remote text.
+			assert_eq!(api.expiry.get().map(ToString::to_string).as_deref(), cause);
+			assert_eq!(
+				api.stop_reason(),
+				cause.is_some().then_some(Failure::ServiceBlocked)
+			);
+			if cause.is_some() {
+				// The second read fails locally, without releasing queued traffic.
+				assert_eq!(read(&api).await, Err(Failure::ServiceBlocked));
+			}
 			server.abort();
 			assert!(requests.recv().await.is_some());
 			assert!(requests.recv().await.is_none(), "a block page was retried");
 		}
 		assert!(safe_delay(Some(f64::NAN)).is_err());
 		assert!(safe_delay(Some(-1.0)).is_err());
+		// A zero, negative or non-finite field must not hide a later usable wait.
+		assert_eq!(
+			usable_delay([Some(0.0), Some(-1.0), Some(f64::NAN), Some(120.0)]),
+			Some(120.0)
+		);
 	}
 
 	#[tokio::test]
