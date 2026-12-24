@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.14
+
+- Fix sign-in and connection failures reported as "Discord blocked this request" (code 40333) in 0.1.13.
+- Wait out a rate limit without a stated delay instead of ending the session.
+- Name the refused request in "Copy failure details", without IDs, tokens or message text.
+
 ## 0.1.13
 
 - Sign in with email or phone and password, two-factor codes, or a QR code in a native form.
