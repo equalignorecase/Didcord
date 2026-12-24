@@ -87,7 +87,7 @@ impl Failure {
 		)
 	}
 }
-/// Which response ended a session as expired, for the copyable failure report. `source` is a
+/// Which response ended a session as expired or blocked, for the copyable failure report. `source` is a
 /// fixed label; `route` keeps only static path words, never IDs, invite codes, queries or
 /// remote text. `code` is the response's numeric JSON error code, which tells one 401 from another.
 #[derive(Clone, Debug, PartialEq, Eq)]

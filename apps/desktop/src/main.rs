@@ -5584,7 +5584,7 @@ impl Desktop {
 				let ready = connection.ready.load(std::sync::atomic::Ordering::Relaxed);
 				let gateway = connection.gateway_report.lock().ok().and_then(|slot| *slot);
 				stopped = Some((ready, gateway));
-				if terminal == Some(Failure::Expired) {
+				if matches!(terminal, Some(Failure::Expired | Failure::ServiceBlocked)) {
 					expiry = Some((connection.expiry.get().cloned(), ready));
 				}
 			}
@@ -5903,10 +5903,9 @@ impl Desktop {
 				event: Event::Failure(failure),
 			});
 			if let Some((cause, ready)) = &expiry {
-				let cause = cause.as_ref().map_or_else(
-					|| "No expiry cause recorded".to_owned(),
-					ToString::to_string,
-				);
+				let cause = cause
+					.as_ref()
+					.map_or_else(|| "No cause recorded".to_owned(), ToString::to_string);
 				let stage = if *ready {
 					"after READY"
 				} else {
