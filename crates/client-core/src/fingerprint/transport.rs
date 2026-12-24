@@ -1,31 +1,11 @@
-//! Browser TLS/HTTP2 handshake and WebSocket dialing for the advertised identity.
+//! Discord request identity and WebSocket dialing over the library's own TLS and HTTP/2 handshake.
 //! Gated so offline consumers such as the fuzz targets do not build BoringSSL.
+//!
+//! The handshake is deliberately not a browser's: on 2026-12-24 Discord's edge answered every
+//! REST request made with the former Chrome 148 imitation with code 40333, and the same
+//! request over the plain handshake normally.
 
-/// Chromium profile paired with the desktop user agent baseline.
-fn profile() -> (wreq_util::Profile, wreq_util::Platform) {
-	use wreq_util::{Platform, Profile};
-	let platform = match std::env::consts::OS {
-		"macos" => Platform::MacOS,
-		"windows" => Platform::Windows,
-		_ => Platform::Linux,
-	};
-	let profile = Profile::Chrome148;
-	(profile, platform)
-}
-
-/// TLS and HTTP/2 handshake of [`super::browser`], so every transport agrees with
-/// [`super::user_agent`]. Every Discord connection must take its handshake from here.
-pub fn emulation() -> wreq_util::Emulation {
-	let (profile, platform) = profile();
-	wreq_util::Emulation::builder()
-		.profile(profile)
-		.platform(platform)
-		// Its headers describe a page navigation; each transport sends its own.
-		.headers(false)
-		.build()
-}
-
-/// Domains the official web client reaches with the page's own handshake.
+/// Domains that receive the Discord user agent.
 const DISCORD_DOMAINS: [&str; 5] = [
 	"discord.com",
 	"discord.gg",
@@ -41,8 +21,8 @@ fn discord_host(host: &str) -> bool {
 	})
 }
 
-/// Gives a request bound for a Discord host, such as the CDN, the browser handshake and user
-/// agent. Requests to other hosts keep the client's own identity.
+/// Gives a request bound for a Discord host, such as the CDN, the Discord user agent. Requests
+/// to other hosts keep the client's own identity.
 pub fn discord_request(request: wreq::RequestBuilder, url: &str) -> wreq::RequestBuilder {
 	let discord = url
 		.parse::<wreq::Uri>()
@@ -52,9 +32,7 @@ pub fn discord_request(request: wreq::RequestBuilder, url: &str) -> wreq::Reques
 	if !discord {
 		return request;
 	}
-	request
-		.emulation(emulation())
-		.header(wreq::header::USER_AGENT, super::user_agent())
+	request.header(wreq::header::USER_AGENT, super::user_agent())
 }
 
 /// Header names, in order, as a browser writes its HTTP/1.1 WebSocket upgrade. Cloudflare
@@ -81,7 +59,7 @@ pub struct WebSocketFailure {
 	pub status: Option<u16>,
 }
 
-/// Opens a WebSocket from discord.com's page origin with the browser TLS handshake.
+/// Opens a WebSocket from discord.com's page origin.
 /// Proxies are not used, matching the previous direct Gateway and voice dialing.
 pub async fn websocket(
 	url: &str,
@@ -92,7 +70,6 @@ pub async fn websocket(
 		casing.insert(name);
 	}
 	let response = wreq::Client::builder()
-		.emulation(emulation())
 		.no_proxy()
 		.redirect(wreq::redirect::Policy::none())
 		.retry(wreq::retry::Policy::never())
@@ -144,7 +121,7 @@ mod tests {
 	use super::*;
 	/// Look-alike hosts must keep the plain identity; Discord's subdomains must not.
 	#[test]
-	fn only_discord_hosts_take_the_browser_identity() {
+	fn only_discord_hosts_take_the_discord_user_agent() {
 		for host in ["cdn.discordapp.com", "media.discordapp.net", "discord.com"] {
 			assert!(discord_host(host), "{host}");
 		}

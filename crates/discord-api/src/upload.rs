@@ -674,7 +674,7 @@ impl DiscordApi {
 		let client = self
 			.upload_client
 			.get_or_try_init(|| async {
-				crate::browser_transport(wreq::Client::builder())
+				crate::discord_transport(wreq::Client::builder())
 					.redirect(wreq::redirect::Policy::none())
 					.retry(wreq::retry::Policy::never())
 					.no_proxy()

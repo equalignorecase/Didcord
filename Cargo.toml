@@ -29,7 +29,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 # Browser TLS/HTTP2 fingerprint matching the advertised client identity on every transport.
 wreq = { version = "=6.0.0-rc.31", features = ["json", "stream", "gzip", "deflate", "brotli", "zstd", "ws", "cookies"] }
-wreq-util = { version = "=3.0.0-rc.14", default-features = false, features = ["emulation"] }
 # The BoringSSL wreq already links, used directly for the QR sign-in key.
 btls = "=0.5.6"
 bytes = "1"

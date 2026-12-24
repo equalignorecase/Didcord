@@ -27,7 +27,7 @@ fn desktop_version() -> &'static str {
 		_ => "1.0.169",
 	}
 }
-/// Retained paired engine baseline: the pinned wreq-util has no Chromium 152 profile.
+/// Retained engine baseline; the transport does not imitate this engine's handshake.
 /// The downloaded Linux core declares Electron 44.9.3, so this is not a current runtime claim.
 const ELECTRON_VERSION: &str = "42.7.1";
 const DESKTOP_CHROMIUM_VERSION: &str = "148.0.7778.280";
@@ -88,7 +88,7 @@ pub fn verification_user_agent() -> String {
 #[cfg(feature = "transport")]
 mod transport;
 #[cfg(feature = "transport")]
-pub use transport::{WebSocketFailure, discord_request, emulation, websocket};
+pub use transport::{WebSocketFailure, discord_request, websocket};
 
 /// Chromium client hints paired with the desktop transport baseline.
 pub fn client_hints() -> Option<[(&'static str, String); 3]> {

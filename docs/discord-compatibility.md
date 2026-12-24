@@ -3383,6 +3383,15 @@ wreq-util has no Chromium 152 profile, and changing only the user agent would
 break the existing engine/profile pairing. A future paired upgrade needs separate
 wire validation; package metadata is not a runtime measurement.
 
+**The browser handshake imitation was removed on December 24 (observed, unofficial).**
+Every REST request made with the Chrome 148 TLS/HTTP/2 profile was answered with HTTP 403
+and code 40333, with either the Windows or the macOS identity and on API v9 and v10. The
+same request, user agent and headers over wreq's own handshake got the ordinary 401. This
+was checked with about a dozen requests that carried no account or token. The Gateway,
+remote-auth socket and CDN accepted both handshakes. All Discord connections now use the
+library's handshake, so it no longer matches the engine named in the user agent. How the
+service weighs that difference, and whether the refusal is permanent, is unverified.
+
 The fetched public `/app` HTML and its web/fast-connect scripts embed build 670026.
 The renderer is loaded remotely by the desktop core, so host and web versions are
 separate observations. Source inspection and manifest hashes establish provenance,
