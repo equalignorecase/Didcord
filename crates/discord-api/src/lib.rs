@@ -339,7 +339,7 @@ fn fingerprint_headers() -> Result<wreq::header::HeaderMap, Failure> {
 		"x-debug-options",
 		HeaderValue::from_static("bugReporterEnabled"),
 	);
-	// Same-origin fetch() metadata; the emulation's own headers describe a page navigation.
+	// Same-origin fetch() metadata.
 	headers.insert("sec-fetch-dest", HeaderValue::from_static("empty"));
 	headers.insert("sec-fetch-mode", HeaderValue::from_static("cors"));
 	headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
@@ -354,15 +354,12 @@ fn fingerprint_headers() -> Result<wreq::header::HeaderMap, Failure> {
 	}
 	Ok(headers)
 }
-/// Applies the advertised browser's TLS and HTTP/2 handshake and its user agent. Emulation
-/// resets TLS/HTTP options, so this must wrap the builder before any other option is set.
-pub(crate) fn browser_transport(builder: wreq::ClientBuilder) -> wreq::ClientBuilder {
-	builder
-		.emulation(client_core::fingerprint::emulation())
-		.user_agent(client_core::fingerprint::user_agent())
+/// Applies the Discord user agent over the library's own TLS and HTTP/2 handshake.
+pub(crate) fn discord_transport(builder: wreq::ClientBuilder) -> wreq::ClientBuilder {
+	builder.user_agent(client_core::fingerprint::user_agent())
 }
 fn api_client(route: &proxy::ApiProxy) -> Result<Client, Failure> {
-	let builder = browser_transport(Client::builder())
+	let builder = discord_transport(Client::builder())
 		.redirect(wreq::redirect::Policy::none())
 		// Keep writes single-attempt, including attachment slot allocation.
 		.retry(wreq::retry::Policy::never())

@@ -41,7 +41,7 @@ were unverified.
 **Transport identity (unofficial, live-unverified).** Native REST, uploads,
 Gateway and voice WebSockets, and Discord CDN downloads use a shared desktop-style
 profile from `client_core::fingerprint`: `Discord Client`, Electron 42.7.1 and
-Chromium 148, with the Chromium 148 wreq/BoringSSL transport profile. The paired
+Chromium 148, over wreq's own TLS and HTTP/2 handshake, which imitates no browser. The paired
 engine/profile versions remain SakuraCord reference constants. Host
 versions are platform-specific manifest observations (Linux 1.0.169, Windows
 1.0.9268, macOS 0.0.422), and web build 670026 comes from the public `/app` bundle
@@ -70,7 +70,7 @@ The Gateway address is fixed. No `GET /gateway` request is made.
 Settings writers wait for that accepted identity, so saved-login account checks
 complete before any presence, idle-timeout or activity-sharing settings write.
 Hosts other than Discord (updater, extension downloads, external uploads, third-party
-media) get no emulation; the updater and external uploads send a `Didcord/x.y` user agent. Certificates are verified against the Mozilla
+media) get no Discord identity; the updater and external uploads send a `Didcord/x.y` user agent. Certificates are verified against the Mozilla
 roots bundled with wreq, not the operating system trust store, so a TLS-inspecting proxy
 whose root is installed only in the OS is rejected.
 
