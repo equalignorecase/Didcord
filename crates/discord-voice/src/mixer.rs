@@ -6,6 +6,8 @@ use crate::{
 };
 use opus2::{Channels, Decoder};
 
+const MAX_CONSECUTIVE_DECODE_ERRORS: u8 = 8;
+
 struct Speaker {
 	user: u64,
 	ssrc: u32,
@@ -15,6 +17,8 @@ struct Speaker {
 	offset: usize,
 	length: usize,
 	activity: u8,
+	decode_errors: u8,
+	limiter: crate::limiter::Limiter,
 }
 #[derive(Default)]
 pub(crate) struct Mixer {
@@ -51,6 +55,8 @@ impl Mixer {
 			offset: 0,
 			length: 0,
 			activity: 0,
+			decode_errors: 0,
+			limiter: crate::limiter::Limiter::default(),
 		});
 		Ok(())
 	}
@@ -80,6 +86,8 @@ impl Mixer {
 			speaker.offset = 0;
 			speaker.length = 0;
 			speaker.activity = 0;
+			speaker.decode_errors = 0;
+			speaker.limiter.reset();
 		}
 	}
 	pub fn take_loss_events(&mut self) -> u64 {
@@ -97,9 +105,13 @@ impl Mixer {
 	/// Mix one 20ms frame, preserving up to 120ms packets without bursting playback queues.
 	#[cfg(test)]
 	pub fn pop(&mut self) -> (Option<Frame>, bool) {
-		self.pop_with_volumes(&[])
+		self.pop_with_volumes(&[], false)
 	}
-	pub fn pop_with_volumes(&mut self, volumes: &[(u64, u16)]) -> (Option<Frame>, bool) {
+	pub fn pop_with_volumes(
+		&mut self,
+		volumes: &[(u64, u16)],
+		anti_earrape: bool,
+	) -> (Option<Frame>, bool) {
 		let mut output = [0.0; 960];
 		let mut active = false;
 		let mut heard = false;
@@ -111,6 +123,7 @@ impl Mixer {
 					.find(|(user, _)| *user == speaker.user)
 					.map_or(100, |(_, percent)| (*percent).min(200)),
 			) / 100.0;
+			let mut frame = [0.0; 960];
 			let mut energy = 0.0;
 			let mut filled = 0;
 			let mut decoded = 0;
@@ -139,34 +152,61 @@ impl Mixer {
 					} else {
 						speaker.pcm.len()
 					};
-					let Ok(length) =
-						speaker
-							.decoder
-							.decode_float(opus, &mut speaker.pcm[..limit], decode_fec)
-					else {
-						continue;
+					let length = match speaker.decoder.decode_float(
+						opus,
+						&mut speaker.pcm[..limit],
+						decode_fec,
+					) {
+						Ok(length) if length <= limit => {
+							speaker.decode_errors = 0;
+							length
+						}
+						_ => {
+							speaker.decode_errors = speaker.decode_errors.saturating_add(1);
+							if speaker.decode_errors >= MAX_CONSECUTIVE_DECODE_ERRORS {
+								speaker.decode_errors = 0;
+								speaker.pcm.fill(0.0);
+								speaker.offset = 0;
+								speaker.length = 0;
+								speaker.limiter.reset();
+								if let Ok(fresh) = Decoder::new(48_000, Channels::Mono) {
+									speaker.decoder = fresh;
+								}
+							}
+							continue;
+						}
 					};
 					speaker.offset = 0;
 					speaker.length = length;
 					heard |= !concealed && opus != davey::OPUS_SILENCE_PACKET;
 				}
 				let count = (output.len() - filled).min(speaker.length - speaker.offset);
-				for (mixed, sample) in output[filled..filled + count]
+				for (dst, sample) in frame[filled..filled + count]
 					.iter_mut()
 					.zip(&speaker.pcm[speaker.offset..speaker.offset + count])
 				{
 					if sample.is_finite() {
-						*mixed += sample * gain;
+						*dst = sample * gain;
 						energy += sample * sample;
 					}
 				}
 				speaker.offset += count;
 				filled += count;
-				active |= count != 0;
+			}
+			if filled > 0 {
+				speaker.limiter.apply(&mut frame, anti_earrape);
+				for (mixed, sample) in output.iter_mut().zip(frame) {
+					*mixed += sample;
+				}
+				active = true;
+			} else if let Some(tail) = speaker.limiter.finish() {
+				for (mixed, sample) in output.iter_mut().zip(tail) {
+					*mixed += sample;
+				}
+				active = true;
 			}
 			speaker.activity = crate::activity::hold(energy, speaker.activity);
 		}
-		// ponytail: hard limiting bounds simultaneous speakers; add a soft limiter if clipping is audible.
 		output
 			.iter_mut()
 			.for_each(|sample| *sample = sample.clamp(-1.0, 1.0));
@@ -241,7 +281,7 @@ mod tests {
 					speaker.offset = 0;
 					speaker.length = 960;
 				}
-				let frame = mixer.pop_with_volumes(&volumes).0.unwrap();
+				let frame = mixer.pop_with_volumes(&volumes, false).0.unwrap();
 				assert!(
 					frame
 						.iter()
@@ -255,7 +295,7 @@ mod tests {
 			}
 			assert!(
 				mixer
-					.pop_with_volumes(&[(1, 200)])
+					.pop_with_volumes(&[(1, 200)], false)
 					.0
 					.unwrap()
 					.iter()

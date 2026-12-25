@@ -237,6 +237,7 @@ mod tests {
 				badge_catalog: None,
 				private: false,
 				limited: false,
+				edit_incomplete: false,
 			}),
 		});
 		assert_eq!(

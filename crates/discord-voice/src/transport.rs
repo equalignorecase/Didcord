@@ -509,6 +509,7 @@ async fn run_inner(
 	let mut video_tick = tokio::time::interval(Duration::from_millis(2));
 	video_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
 	let mut mixer = crate::mixer::Mixer::default();
+	let mut output_limiter = crate::limiter::Limiter::default();
 	let mut stream_playout = crate::stream_playout::Playout::default();
 	let mut seq_ack: i64 = -1;
 	let mut heartbeat_ms: Option<u64> = None;
@@ -802,15 +803,18 @@ async fn run_inner(
 					   timestamp=timestamp.wrapping_add(960);
 					   let mut drops = 0;
 					   if enabled && !control.deafened {
-						   if stalled {mixer.clear();}
+						   if stalled {mixer.clear();output_limiter.reset();}
 						   let start = metrics.start();
-						   let (frame,remote_audio)=mixer.pop_with_volumes(&control.user_volumes);
+						   let (frame,remote_audio)=mixer.pop_with_volumes(&control.user_volumes,control.anti_earrape);
 		let extra=stream_audio.as_ref().and_then(|aux|stream_playout.next(aux,control.stream_volume,true,stalled));
-		let frame=crate::PlaybackFrame::mix(frame,extra);
+		let mut frame=crate::PlaybackFrame::mix(frame,extra);
+		if let Some(frame) = &mut frame {
+			output_limiter.apply(&mut frame.samples, control.anti_earrape);
+		}
 						   metrics.finish(crate::diagnostics::Stage::Mix, start);
 						   if let Some(frame)=frame {drops = u64::from(playback.try_send(frame).is_err());}
 						   if !heard && remote_audio {heard=true;emit(Status::RemoteAudio).map_err(|_|"Call interface closed")?;}
-					   } else {mixer.clear();if let Some(aux)=&stream_audio {let _=stream_playout.next(aux,0,false,false);}}
+					   } else {mixer.clear();output_limiter.reset();if let Some(aux)=&stream_audio {let _=stream_playout.next(aux,0,false,false);}}
 					   let loss_events = mixer.take_loss_events();
 					   if udp_failures.0.is_some() || loss_events >= 2 {
 						   clean_voice_ticks = 0;

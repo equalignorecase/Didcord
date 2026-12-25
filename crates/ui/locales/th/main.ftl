@@ -2160,6 +2160,8 @@ toasts-show-dismiss = ปิด
 updates-update-banner-dismiss-update = ซ่อนการแจ้งอัปเดต
 updates-update-settings-copy-system-and-client-environment-details-formatted-for-github-issue = คัดลอกรายละเอียดระบบและสภาพแวดล้อมไคลเอนต์ในรูปแบบสำหรับแจ้งปัญหาบน GitHub
 updates-update-settings-could-not-load-or-save-update-preferences-changes-may-not = ไม่สามารถโหลดหรือบันทึกการตั้งค่าการอัปเดตได้ การเปลี่ยนแปลงอาจไม่คงอยู่หลังรีสตาร์ต
+# Context: update_settings
+updates-update-settings-macos-translocated-copy = macOS กำลังรันสำเนาชั่วคราวของ Didcord ไม่ใช่ชุดในโฟลเดอร์ Applications กรุณาปิด Didcord แล้วใช้ Finder ย้าย Didcord.app ต้นฉบับไปไว้ใน Applications จากนั้นเปิด Didcord จาก Applications การย้ายระหว่างแอปทำงานหรือผ่าน Terminal จะไม่ล้าง App Translocation
 updates-update-settings-download-update = ดาวน์โหลดอัปเดต
 updates-update-settings-download-updates-in-the-background-restart-when-you-are-ready = ดาวน์โหลดอัปเดตในเบื้องหลังแล้วรีสตาร์ตเมื่อพร้อม Didcord ยังคงตรวจสอบเมื่อเริ่มโปรแกรมและเป็นระยะแม้ปิดตัวเลือกนี้
 updates-update-settings-early-builds-with-the-newest-changes-nightly-releases-can-be = บิลด์ทดสอบล่วงหน้าพร้อมความเปลี่ยนแปลงล่าสุด รุ่น Nightly อาจเสถียรน้อยกว่า

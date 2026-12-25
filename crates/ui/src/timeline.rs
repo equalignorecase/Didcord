@@ -99,6 +99,9 @@ pub struct TimelineView {
 	/// The unread banner asked to acknowledge this channel up to its latest message.
 	pub(super) mark_channel_read: Option<Id>,
 	pub(super) reaction_picker: Option<(Id, egui::Rect, egui::Id)>,
+	/// Message whose inline add-reaction emoji picker is open (`Some` only between passes);
+	/// its pill stays painted while the popout is up, even with the pointer elsewhere.
+	pub(super) reaction_picker_open: Option<Id>,
 	pub(super) reaction: Option<(Id, Option<model::ReactionEmoji>)>,
 	pub(super) reaction_users: Option<(Id, model::ReactionEmoji, bool)>,
 	/// Hover-bar reactions, most used first; `None` uses the defaults.
@@ -126,6 +129,8 @@ pub struct TimelineView {
 	toolbar: Option<(Id, egui::Rect)>,
 	/// The message row the pointer was over last pass; its author's name style shows.
 	name_hover: Option<Id>,
+	/// Rows whose add-reaction pill the pointer was over last pass; the pill shows there.
+	add_reaction_hover: Option<Id>,
 	copy_feedback: Option<(egui::Id, f64)>,
 	heights: BTreeMap<Id, (u64, f32)>,
 	// Heights can remain resize estimates; only these bounded active-row IDs were
@@ -484,6 +489,7 @@ fn reserved_chrome(ui: &egui::Ui, message: &Message, width: f32) -> f32 {
 		ui,
 		message.reactions.as_deref(),
 		(width - 88.0).max(40.0),
+		false,
 	);
 	let components = 40.0 * (message.components.len().min(5) as f32);
 	let stickers = 160.0 * (message.sticker_items.len().min(4) as f32);
@@ -3206,6 +3212,9 @@ impl TimelineView {
 				&& !crate::select::has_selection(ui.ctx())
 				&& !ui.input(|input| input.pointer.any_down() || input.pointer.any_released());
 			let name_hover = self.name_hover.take();
+			// The add-reaction pill follows the row the pointer was over last pass,
+			// like the author-name style above.
+			let add_reaction_hover = self.add_reaction_hover.take();
 			let mut end = first;
 			for index in first..self.rows.len() {
 				let row_id = ui.make_persistent_id(self.rows[index].0.0);
@@ -4431,6 +4440,9 @@ impl TimelineView {
 										message.id,
 										state.reactions.users.as_ref(),
 										|emoji, add| state.can_react(id, Some(emoji), add),
+										state.can_react(id, None, true),
+										add_reaction_hover == Some(id)
+											|| self.reaction_picker_open == Some(id),
 									) {
 										match action {
 											crate::reactions::Action::Reload => {
@@ -4442,6 +4454,9 @@ impl TimelineView {
 											crate::reactions::Action::Inspect(emoji, open) => {
 												reaction_menu |= open;
 												self.reaction_users = Some((id, emoji, open));
+											}
+											crate::reactions::Action::Add(anchor, trigger) => {
+												self.reaction_picker = Some((id, anchor, trigger));
 											}
 										}
 									}
@@ -4587,6 +4602,7 @@ impl TimelineView {
 						&& retained_toolbar.is_none_or(|(active, _)| active == id);
 					if hovered {
 						self.name_hover = Some(id);
+						self.add_reaction_hover = Some(id);
 					}
 					let pointer_menu = (ui.rect_contains_pointer(rect) || toolbar_hover)
 						&& !other_toolbar_hover
@@ -5051,7 +5067,7 @@ impl TimelineView {
 				));
 			}
 			// Names follow the hovered row a pass late; draw that pass even if the pointer stops.
-			if self.name_hover != name_hover {
+			if self.name_hover != name_hover || self.add_reaction_hover != add_reaction_hover {
 				ui.ctx().request_repaint();
 			}
 			let used: f32 = self.rows[..end].iter().map(|(_, height)| *height).sum();

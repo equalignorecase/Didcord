@@ -66,6 +66,8 @@ pub(super) struct Calls {
 	superseded: Option<(Id, u64, Option<Id>)>,
 	stream: Option<StreamAttempt>,
 	watch: Option<WatchAttempt>,
+	/// Bounded FIFO of stream keys stopped by this device; each echoed STREAM_DELETE consumes one.
+	stopped_watches: Vec<String>,
 	// Optional metadata, retained until READY_SUPPLEMENTAL or reset within the roster budget.
 	// Overflow leaves participants using the existing user-ID fallback.
 	pub(super) users: BTreeMap<Id, User>,
@@ -100,6 +102,7 @@ impl Calls {
 		self.superseded = None;
 		self.stream = None;
 		self.watch = None;
+		self.stopped_watches.clear();
 		self.users.clear();
 	}
 	pub(super) fn invalidate(&mut self, channel: Id) {
@@ -593,8 +596,15 @@ impl Calls {
 				{
 					return Ok(None);
 				}
-				// Viewers leave with the same opcode; later events for the key are ignored.
+				// Viewers leave with the same opcode; remember each stop so its echoed
+				// STREAM_DELETE cannot end an immediate rewatch of the same stream key.
 				let key = self.watch.take().map(|watch| watch.key);
+				if let Some(key) = &key {
+					if self.stopped_watches.len() >= 8 {
+						self.stopped_watches.remove(0);
+					}
+					self.stopped_watches.push(key.clone());
+				}
 				Ok(Some(Frame::Text(
 					json!({"op":19,"d":{"stream_key":key}}).to_string().into(),
 				)))
@@ -748,6 +758,38 @@ impl Calls {
 		let Ok(key) = decode::<stream::Key>(data) else {
 			return Ok(());
 		};
+		if kind == "STREAM_DELETE" {
+			let terminal = decode::<stream::Deleted>(data)
+				.ok()
+				.and_then(|deleted| deleted.reason)
+				.is_some_and(|reason| {
+					matches!(
+						reason.as_str(),
+						"stream_ended"
+							| "stream_full" | "unauthorized"
+							| "safety_guidelines_violated"
+							| "session_terminated"
+					)
+				});
+			let stopped = !terminal
+				&& self
+					.stopped_watches
+					.iter()
+					.position(|stopped| stopped == &key.stream_key)
+					.is_some_and(|index| {
+						self.stopped_watches.remove(index);
+						key.target().is_some_and(|(_, channel, _)| {
+							self.active.is_some_and(|(active, _)| active == channel)
+						})
+					});
+			if terminal {
+				self.stopped_watches
+					.retain(|stopped| stopped != &key.stream_key);
+			}
+			if stopped {
+				return Ok(());
+			}
+		}
 		// A stream in this call names its owner even when this device neither streams nor
 		// watches it; private calls give no `self_stream` on their participants. A creation
 		// needs the joined call, while a deletion also clears the retained membership of a

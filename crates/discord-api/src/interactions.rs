@@ -68,20 +68,13 @@ pub(crate) fn valid_uploads(request: &Request, count: usize) -> bool {
 }
 
 impl DiscordApi {
-	pub(crate) async fn application_commands(
+	async fn command_index(
 		&self,
-		channel: model::Id,
+		path: &str,
 		guild: Option<model::Id>,
 	) -> Result<Vec<model::application_commands::Command>, Failure> {
-		if channel.0 == 0 || guild.is_some_and(|id| id.0 == 0) {
-			return Err(Failure::Protocol);
-		}
-		let path = guild.map_or_else(
-			|| format!("/channels/{channel}/application-command-index"),
-			|guild| format!("/guilds/{guild}/application-command-index"),
-		);
 		let bytes = self
-			.request_limited(wreq::Method::GET, &path, None, discord_protocol::MAX_WIRE)
+			.request_limited(wreq::Method::GET, path, None, discord_protocol::MAX_WIRE)
 			.await
 			.map_err(|failure| match failure {
 				Failure::Capacity => {
@@ -92,6 +85,106 @@ impl DiscordApi {
 		discord_protocol::application_commands::decode(&bytes, guild).map_err(|_| {
 			Failure::ProtocolAt("Application commands are unsupported or exceed the catalog limit")
 		})
+	}
+	pub(crate) async fn application_commands(
+		&self,
+		channel: model::Id,
+		guild: Option<model::Id>,
+		channel_index: bool,
+	) -> Result<(Vec<model::application_commands::Command>, Option<Failure>), Failure> {
+		if channel.0 == 0 || guild.is_some_and(|id| id.0 == 0) {
+			return Err(Failure::Protocol);
+		}
+		let mut conversation_failure = None;
+		let mut commands = match (channel_index, guild) {
+			(false, _) => Vec::new(),
+			(true, Some(guild)) => match self
+				.command_index(
+					&format!("/guilds/{guild}/application-command-index"),
+					Some(guild),
+				)
+				.await
+			{
+				Ok(commands) => commands,
+				Err(failure) if failure.ends_session() => return Err(failure),
+				Err(failure) => {
+					conversation_failure = Some(failure);
+					Vec::new()
+				}
+			},
+			(true, None) => match self
+				.command_index(
+					&format!("/channels/{channel}/application-command-index"),
+					None,
+				)
+				.await
+			{
+				Ok(commands) => commands,
+				Err(failure) if failure.ends_session() => return Err(failure),
+				Err(failure) => {
+					conversation_failure = Some(failure);
+					Vec::new()
+				}
+			},
+		};
+		let mut user_failure = None;
+		let mut user_ok = false;
+		let user = match self
+			.command_index("/users/@me/application-command-index", guild)
+			.await
+		{
+			Ok(commands) => {
+				user_ok = true;
+				commands
+			}
+			Err(failure) if failure.ends_session() => return Err(failure),
+			Err(failure) => {
+				user_failure = Some(failure);
+				Vec::new()
+			}
+		};
+		let partial = if !channel_index {
+			if !user_ok {
+				let failure = user_failure.expect("a failed source records its failure");
+				return Err(if failure == Failure::Protocol {
+					Failure::ProtocolAt("Application commands are unavailable in this conversation")
+				} else {
+					failure
+				});
+			}
+			None
+		} else if conversation_failure.is_none() && user_ok {
+			None
+		} else if conversation_failure.is_none() {
+			user_failure
+		} else if user_ok {
+			conversation_failure
+		} else {
+			let failure = conversation_failure
+				.or(user_failure)
+				.expect("a failed source records its failure");
+			return Err(if failure == Failure::Protocol {
+				Failure::ProtocolAt("Application commands are unavailable in this conversation")
+			} else {
+				failure
+			});
+		};
+		for command in &mut commands {
+			command.from_channel = true;
+		}
+		let mut ids: std::collections::BTreeSet<model::Id> =
+			commands.iter().map(|command| command.id).collect();
+		for command in user {
+			if ids.insert(command.id) {
+				commands.push(command);
+			}
+		}
+		if !model::application_commands::valid_catalog(&commands) {
+			return Err(Failure::ProtocolAt(
+				"Application commands exceed the catalog limit",
+			));
+		}
+		Ok((commands, partial))
 	}
 	pub fn interaction_session(
 		&self,
@@ -364,10 +457,11 @@ mod tests {
 			let Event::ApplicationCommands {
 				channel: Id(21),
 				request: 7,
-				result: Ok(mut commands),
+				result: Ok((mut commands, _)),
 			} = api.execute(Command::ApplicationCommands {
 				channel: Id(21),
 				guild: Some(Id(20)),
+				channel_index: true,
 				request: 7,
 			})
 			.await
@@ -441,7 +535,7 @@ mod tests {
 			};
 			assert!(api.interaction(&request, None).await.is_ok());
 			assert!(matches!(
-				api.application_commands(Id(21), Some(Id(20))).await,
+				api.application_commands(Id(21), Some(Id(20)), true).await,
 				Err(Failure::ProtocolAt(
 					"Application commands exceed the catalog limit"
 				))
@@ -549,6 +643,146 @@ mod tests {
 		.await
 		.unwrap();
 	}
+	/// Regression: a regular DM has no channel index. Discord refuses
+	/// `GET /channels/{id}/application-command-index` there, and that refusal
+	/// must not discard the account index carrying PRIVATE_CHANNEL commands.
+	/// The transport asks core whether a channel index exists, falls back to
+	/// the account index alone when it does not (or is refused), and reports
+	/// partial failures instead of silently caching an empty catalog.
+	#[tokio::test]
+	async fn regular_dm_catalog_skips_channel_index_and_uses_account_index() {
+		use client_core::auth::SessionSecret;
+		use model::Id;
+		use std::{sync::Arc, time::Duration};
+		use tokio::{
+			io::{AsyncReadExt, AsyncWriteExt},
+			net::TcpListener,
+		};
+		// One scripted server serves every call in order: each entry is
+		// (expected request-line fragment, status, body). The recorded
+		// request sequence is asserted whole, so swapped routing fails here.
+		async fn serve(
+			listener: &TcpListener,
+			steps: &[(&'static str, &'static str, &'static str)],
+		) -> Vec<String> {
+			let mut seen = Vec::new();
+			for &(fragment, status, response) in steps {
+				let (mut socket, _) = listener.accept().await.unwrap();
+				let mut bytes = Vec::new();
+				loop {
+					let mut chunk = [0; 1024];
+					let read = socket.read(&mut chunk).await.unwrap();
+					assert!(read > 0);
+					bytes.extend_from_slice(&chunk[..read]);
+					if bytes.windows(4).position(|w| w == b"\r\n\r\n").is_some() {
+						break;
+					}
+				}
+				let headers = std::str::from_utf8(&bytes).unwrap();
+				let line = headers.lines().next().unwrap_or_default().to_owned();
+				assert!(line.contains(fragment), "expected {fragment} in {line}");
+				seen.push(line);
+				socket
+					.write_all(
+						format!(
+							"HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+							response.len()
+						)
+						.as_bytes(),
+					)
+					.await
+					.unwrap();
+			}
+			seen
+		}
+		tokio::time::timeout(Duration::from_secs(10), async {
+			let user_index = "{\"application_commands\":[{\"type\":1,\"id\":\"99\",\"version\":\"1\",\"application_id\":\"12\",\"name\":\"usercmd\",\"description\":\"User cmd\",\"contexts\":[2]}],\"applications\":[{\"id\":\"12\",\"name\":\"Synthetic App\"}]}";
+			let unknown_channel = "{\"message\":\"Unknown Channel\",\"code\":10003}";
+			let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+			let mut api = DiscordApi::new(Arc::new(
+				SessionSecret::from_owner_input("SYNTHETIC_SLASH_TOKEN".into()).unwrap(),
+			))
+			.unwrap();
+			api.base = format!("http://{}", listener.local_addr().unwrap());
+			let steps: &[(&str, &str, &str)] = &[
+				// Regular DM: account index only.
+				(
+					"/users/@me/application-command-index",
+					"200 OK",
+					user_index,
+				),
+				// Bot DM: channel index refused, account index still loads.
+				(
+					"/channels/21/application-command-index",
+					"404 Not Found",
+					unknown_channel,
+				),
+				(
+					"/users/@me/application-command-index",
+					"200 OK",
+					user_index,
+				),
+				// Regular DM with the account index failing: the failure must
+				// surface, not an empty success.
+				(
+					"/users/@me/application-command-index",
+					"404 Not Found",
+					unknown_channel,
+				),
+			];
+			let server_steps = steps.to_vec();
+			let server = tokio::spawn(async move { serve(&listener, &server_steps).await });
+			// Regular DM: no channel index requested; account commands load
+			// cleanly (no partial failure).
+			let (commands, partial) = api
+				.application_commands(Id(21), None, false)
+				.await
+				.expect("regular DM catalog from the account index");
+			assert_eq!(commands.len(), 1);
+			assert_eq!(commands[0].name, "usercmd");
+			assert_eq!(partial, None);
+			// Bot DM whose channel index is refused: fall back to the account
+			// index, marked partial so the picker can offer Refresh.
+			let (fallback, partial) = api
+				.application_commands(Id(21), None, true)
+				.await
+				.expect("refused channel index falls back to the account index");
+			assert_eq!(fallback.len(), 1);
+			assert_eq!(fallback[0].name, "usercmd");
+			assert_eq!(
+				partial.map(|failure| failure.label()),
+				Some("Discord sent a response Didcord cannot read."),
+				"a dropped channel index is surfaced, not hidden"
+			);
+			// Account-only discovery that fails: error, not an empty catalog.
+			// The refusal carried no stage, so it is named for the picker.
+			let failed = api.application_commands(Id(21), None, false).await;
+			assert!(
+				matches!(
+					failed,
+					Err(Failure::ProtocolAt(
+						"Application commands are unavailable in this conversation"
+					))
+				),
+				"sole-source failure surfaces: {failed:?}"
+			);
+			let seen = server.await.unwrap();
+			assert_eq!(
+				seen.len(),
+				4,
+				"request sequence must be account, channel, account, account: {seen:?}"
+			);
+			assert!(seen[0].contains("/users/@me/application-command-index"), "{seen:?}");
+			assert!(
+				seen[1].contains("/channels/21/application-command-index"),
+				"{seen:?}"
+			);
+			assert!(seen[2].contains("/users/@me/application-command-index"), "{seen:?}");
+			assert!(seen[3].contains("/users/@me/application-command-index"), "{seen:?}");
+		})
+		.await
+		.unwrap();
+	}
 	#[test]
 	fn modal_submission_projects_input_values_without_schema_metadata() {
 		let input = model::Component {
@@ -611,6 +845,7 @@ mod tests {
 				default_member_permissions: None,
 				permissions: Default::default(),
 				application_permissions: Default::default(),
+				from_channel: false,
 			};
 			let invocation = command
 				.autocomplete_invocation(&[], &[("query".into(), "lofi".into())], "query")
