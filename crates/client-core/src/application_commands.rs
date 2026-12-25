@@ -259,6 +259,23 @@ impl State {
 			}
 		}
 		let application = command.application_id;
+		let full_name = if path.is_empty() {
+			command.name.trim().chars().take(64).collect()
+		} else {
+			format!("{} {}", command.name.trim(), path.join(" "))
+				.trim()
+				.chars()
+				.take(64)
+				.collect()
+		};
+		let application_name = {
+			let name = command.application_name.trim();
+			if name.is_empty() {
+				"App".to_owned()
+			} else {
+				name.chars().take(128).collect()
+			}
+		};
 		self.interactions.autocomplete.clear();
 		self.begin_interaction(
 			application,
@@ -267,6 +284,10 @@ impl State {
 			interactions::Data::ApplicationCommand {
 				invocation: Box::new(invocation),
 			},
+			Some(interactions::PendingCommand {
+				command: full_name,
+				application_name,
+			}),
 		)
 		.ok_or("Application interaction could not be started")
 	}
@@ -886,5 +907,143 @@ mod tests {
 				.prepare_application_command_autocomplete(Id(4), &[], &[], "missing")
 				.is_none()
 		);
+	}
+
+	#[test]
+	fn failed_slash_command_records_bounded_dismissible_ephemeral() {
+		let mut state = bot_state();
+		state.user = Some(User {
+			id: Id(1),
+			name: "Flexible".into(),
+			kind: AccountKind::Human,
+			webhook: false,
+			avatar: None,
+			discriminator: 0,
+			primary_guild: None,
+			cosmetics: None,
+		});
+		let channel = Id(2);
+		let mut cmd = command();
+		cmd.name = "sync".into();
+		cmd.application_name = "Masaru-bot".into();
+		cmd.options = vec![schema::CommandOption {
+			kind: 1,
+			name: "now".into(),
+			description: "Run immediately".into(),
+			..Default::default()
+		}];
+		let Some(Command::ApplicationCommands { request, .. }) =
+			state.request_application_commands(channel, false)
+		else {
+			panic!("request");
+		};
+		state.apply_application_commands(channel, request, Ok(vec![cmd]));
+
+		// INTERACTION_FAILURE creates a failed ephemeral row carrying the subcommand path.
+		let path = vec!["now".into()];
+		let Command::Interaction(req) = state
+			.prepare_application_command(Id(4), &path, &[])
+			.expect("prepare command")
+		else {
+			panic!("expected interaction");
+		};
+		state
+			.apply_interaction(interactions::Event::Failed { nonce: req.nonce })
+			.unwrap();
+		assert_eq!(state.interactions.ephemeral.len(), 1);
+		let failed = &state.interactions.ephemeral[0];
+		assert!(failed.ephemeral);
+		assert_eq!(failed.kind, 20);
+		assert!(state.interactions.is_failed_ephemeral(failed.id));
+		assert_eq!(
+			failed.interaction.as_deref().map(|i| i.command.as_str()),
+			Some("sync now")
+		);
+		let first_id = failed.id;
+
+		// HTTP submission failure records the failure label and stays dismissible.
+		let Command::Interaction(req) = state
+			.prepare_application_command(Id(4), &path, &[])
+			.expect("prepare second command")
+		else {
+			panic!("expected interaction");
+		};
+		state
+			.apply_interaction(interactions::Event::Submitted {
+				nonce: req.nonce,
+				result: Err(crate::auth::Failure::RateLimited),
+			})
+			.unwrap();
+		assert_eq!(state.interactions.ephemeral.len(), 2);
+		let second = &state.interactions.ephemeral[1];
+		assert!(state.interactions.is_failed_ephemeral(second.id));
+		assert!(!second.content.is_empty());
+
+		// Pending timeout records a failed ephemeral row.
+		let Command::Interaction(_) = state
+			.prepare_application_command(Id(4), &path, &[])
+			.expect("prepare third command")
+		else {
+			panic!("expected interaction");
+		};
+		let deadline = state.interactions.pending.as_ref().unwrap().deadline;
+		state.expire_interaction(deadline);
+		assert_eq!(state.interactions.ephemeral.len(), 3);
+		assert!(
+			state
+				.interactions
+				.is_failed_ephemeral(state.interactions.ephemeral[2].id)
+		);
+
+		// Success acknowledgement must not create a failure row.
+		let Command::Interaction(req) = state
+			.prepare_application_command(Id(4), &path, &[])
+			.expect("prepare fourth command")
+		else {
+			panic!("expected interaction");
+		};
+		state
+			.apply_interaction(interactions::Event::Success { nonce: req.nonce })
+			.unwrap();
+		assert_eq!(state.interactions.ephemeral.len(), 3);
+
+		// Dismissing clears both the message and its failed marker.
+		state.dismiss_ephemeral(first_id);
+		assert_eq!(state.interactions.ephemeral.len(), 2);
+		assert!(!state.interactions.is_failed_ephemeral(first_id));
+
+		// Evicting past the 16-item ephemeral bound prunes evicted failed markers too.
+		let evicted_id = state.interactions.ephemeral[0].id;
+		for n in 0..16u64 {
+			let Command::Interaction(req) = state
+				.prepare_application_command(Id(4), &path, &[])
+				.expect("prepare bounded command")
+			else {
+				panic!("expected interaction");
+			};
+			state
+				.apply_interaction(interactions::Event::Failed { nonce: req.nonce })
+				.unwrap();
+			assert!(state.interactions.ephemeral.len() <= 16, "step {n}");
+		}
+		assert_eq!(state.interactions.ephemeral.len(), 16);
+		assert!(
+			!state.interactions.is_failed_ephemeral(evicted_id),
+			"evicted ephemeral must not leak in failed_ephemeral"
+		);
+
+		// Switching conversations before failure must not insert into the new conversation.
+		let Command::Interaction(req) = state
+			.prepare_application_command(Id(4), &path, &[])
+			.expect("prepare command before switch")
+		else {
+			panic!("expected interaction");
+		};
+		state.select(Id(3));
+		let count_after_switch = state.interactions.ephemeral.len();
+		state
+			.apply_interaction(interactions::Event::Failed { nonce: req.nonce })
+			.unwrap();
+		assert_eq!(state.interactions.ephemeral.len(), count_after_switch);
 	}
 }

@@ -397,6 +397,7 @@ fn layout_key(message: &Message) -> u64 {
 	message.author.webhook.hash(&mut key);
 	message.edited.hash(&mut key);
 	(message.flags & (1 << 12) != 0).hash(&mut key);
+	message.is_loading().hash(&mut key);
 	message.reply_to.hash(&mut key);
 	if let Some(interaction) = &message.interaction {
 		interaction.user.id.hash(&mut key);
@@ -505,6 +506,114 @@ pub(crate) fn fill_header_line(ui: &mut egui::Ui, compact: bool, text_line: egui
 // Discord snowflakes carry milliseconds since 2015-01-01. All u64 IDs fit time's range.
 fn snowflake_seconds(id: Id) -> i64 {
 	((id.0 >> 22) / 1000) as i64 + 1_420_070_400
+}
+
+/// Discord interaction tokens expire after 15 minutes; a loading message older than this
+/// will not receive a follow-up edit.
+const LOADING_TIMEOUT_SECS: i64 = 15 * 60;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LoadingState {
+	Thinking(std::time::Duration),
+	TimedOut,
+}
+
+fn now_unix_seconds() -> i64 {
+	std::time::SystemTime::now()
+		.duration_since(std::time::UNIX_EPOCH)
+		.map_or(0, |d| d.as_secs().min(i64::MAX as u64) as i64)
+}
+
+fn loading_state(message: &Message, now_secs: i64) -> Option<LoadingState> {
+	if !message.is_loading() {
+		return None;
+	}
+	let elapsed = now_secs
+		.saturating_sub(snowflake_seconds(message.id))
+		.max(0);
+	if elapsed >= LOADING_TIMEOUT_SECS {
+		Some(LoadingState::TimedOut)
+	} else {
+		let remaining = (LOADING_TIMEOUT_SECS - elapsed).clamp(1, LOADING_TIMEOUT_SECS) as u64;
+		Some(LoadingState::Thinking(std::time::Duration::from_secs(
+			remaining,
+		)))
+	}
+}
+
+fn show_thinking(
+	ui: &mut egui::Ui,
+	name: &str,
+	remaining: std::time::Duration,
+	colors: &crate::design::Palette,
+) -> egui::Response {
+	const DOT_RADIUS: f32 = 2.5;
+	const DOT_STEP: f32 = 7.0;
+	const DOT_PERIOD: f64 = 1.2;
+	let label = crate::i18n::translate_args("timeline-command-thinking", &[("name", name)]);
+	let mut visible = false;
+	let animate = ui.input(|input| input.focused)
+		&& !crate::interface_tweaks::on(
+			ui.ctx(),
+			extensions::InterfaceTweak::StaticTypingIndicator,
+		);
+	let time = ui.input(|input| input.time);
+	let response = ui
+		.horizontal(|ui| {
+			ui.spacing_mut().item_spacing.x = 6.0;
+			let (dots_rect, _) = ui.allocate_exact_size(
+				egui::vec2(2.0 * DOT_STEP + 2.0 * DOT_RADIUS + 4.0, 18.0),
+				egui::Sense::hover(),
+			);
+			visible = ui.is_rect_visible(dots_rect);
+			if visible {
+				let painter = ui.painter_at(dots_rect);
+				let dots_left = dots_rect.left() + DOT_RADIUS + 2.0;
+				for index in 0..3 {
+					let phase = (time / DOT_PERIOD - f64::from(index) * 0.18).fract();
+					let pulse = if animate {
+						(0.5 - 0.5 * (phase * std::f64::consts::TAU).cos()) as f32
+					} else {
+						0.5
+					};
+					let center =
+						egui::pos2(dots_left + index as f32 * DOT_STEP, dots_rect.center().y);
+					painter.circle_filled(
+						center,
+						DOT_RADIUS - 0.5 + pulse * 0.6,
+						colors.muted.gamma_multiply(0.35 + 0.65 * pulse),
+					);
+				}
+			}
+			ui.add(egui::Label::new(RichText::new(label).size(15.0).color(colors.muted)).wrap())
+		})
+		.inner;
+	let frame = std::time::Duration::from_millis(80);
+	ui.ctx().request_repaint_after(if animate && visible {
+		remaining.min(frame)
+	} else {
+		remaining
+	});
+	response
+}
+
+fn show_command_error(
+	ui: &mut egui::Ui,
+	text: &str,
+	colors: &crate::design::Palette,
+) -> egui::Response {
+	ui.horizontal(|ui| {
+		ui.spacing_mut().item_spacing.x = 6.0;
+		let (icon_rect, _) = ui.allocate_exact_size(egui::Vec2::splat(16.0), egui::Sense::hover());
+		crate::icons::paint(
+			ui.painter(),
+			crate::icons::Icon::ShieldWarning,
+			icon_rect,
+			colors.danger,
+		);
+		ui.add(egui::Label::new(RichText::new(text).size(15.0).color(colors.danger)).wrap())
+	})
+	.inner
 }
 
 fn timestamp(id: Id) -> time::OffsetDateTime {
@@ -1472,6 +1581,16 @@ fn row_key(
 		.hash(&mut key);
 	new_day.hash(&mut key);
 	(boundary == Some(message.id)).hash(&mut key);
+	state
+		.interactions
+		.is_failed_ephemeral(message.id)
+		.hash(&mut key);
+	match loading_state(message, now_unix_seconds()) {
+		None => 0u8,
+		Some(LoadingState::Thinking(_)) => 1,
+		Some(LoadingState::TimedOut) => 2,
+	}
+	.hash(&mut key);
 	crate::mentions::presentation_fingerprint(state, message).hash(&mut key);
 	key.finish()
 }
@@ -3295,6 +3414,7 @@ impl TimelineView {
 					&& reuse_leading
 					&& self.measured_rows.contains(&id)
 					&& message.kind == 0
+					&& !message.is_loading()
 					&& !message.unsupported
 					&& !message.extra_content.any()
 					&& message.reply_to.is_none()
@@ -3985,6 +4105,48 @@ impl TimelineView {
 																		.unwrap_or(colors.text),
 																),
 															);
+														} else if let Some(loading) = loading_state(
+															message,
+															now_unix_seconds(),
+														) {
+															let label = match loading {
+																LoadingState::Thinking(
+																	remaining,
+																) => show_thinking(
+																	ui,
+																	state.message_author_name(
+																		message,
+																	),
+																	remaining,
+																	&colors,
+																),
+																LoadingState::TimedOut => {
+																	show_command_error(
+																		ui,
+																		&crate::i18n::translate(
+																			"timeline-command-did-not-respond",
+																		),
+																		&colors,
+																	)
+																}
+															};
+															surface.keep(&label);
+														} else if state
+															.interactions
+															.is_failed_ephemeral(message.id)
+														{
+															let text = if message.content.is_empty()
+															{
+																crate::i18n::translate(
+																	"timeline-command-did-not-respond",
+																)
+															} else {
+																message.content.clone()
+															};
+															let label = show_command_error(
+																ui, &text, &colors,
+															);
+															surface.keep(&label);
 														} else {
 															let source =
 																crate::mentions::MentionSource {
@@ -11282,6 +11444,151 @@ mod tests {
 			assert_eq!(shown.contains(cause), stopped, "{shown}");
 			assert_eq!(shown.contains("Use Reload"), !stopped, "{shown}");
 		}
+	}
+
+	#[test]
+	fn loading_state_transitions_expiry_and_invalidation() {
+		let mut state = channel_messages(1, 0);
+		state.auth = client_core::auth::AuthState::Authenticated;
+		state.gateway_connected = true;
+		let now = now_unix_seconds();
+		let snowflake_at = |unix_secs: i64, seq: u64| {
+			let ms = (unix_secs - 1_420_070_400).max(0) as u64 * 1000;
+			Id((ms << 22) | seq)
+		};
+		let mut message = text_message(1);
+		message.id = snowflake_at(now - 30, 1);
+		message.channel = Id(1);
+		message.kind = 20;
+		message.content.clear();
+		message.flags = model::LOADING;
+		let id = message.id;
+		let channel = message.channel;
+		assert!(message.is_loading());
+		assert!(matches!(
+			loading_state(&message, now),
+			Some(LoadingState::Thinking(remaining)) if remaining.as_secs() == 870
+		));
+		assert_eq!(
+			loading_state(&message, now + 870),
+			Some(LoadingState::TimedOut)
+		);
+
+		// Real content always wins over a stray LOADING flag.
+		let mut with_content = message.clone();
+		with_content.content = "Done".into();
+		assert!(!with_content.is_loading());
+		assert_eq!(loading_state(&with_content, now), None);
+
+		// Clearing LOADING via Event::Patch updates state and invalidates row height key.
+		state.timeline.seed_cache(vec![message]).unwrap();
+		let before_key = row_height_key(state.timeline.get(id).unwrap(), None, None, &state, false);
+		let patch = model::MessagePatch {
+			id,
+			channel,
+			content: model::Patch::Value("Synced".into()),
+			flags: model::Patch::Value(0),
+			poll: model::Patch::Absent,
+			sticker_items: model::Patch::Absent,
+			application_id: model::Patch::Absent,
+			extra_content: model::ExtraContentPatch::default(),
+			components: model::Patch::Absent,
+			reactions: model::Patch::Absent,
+			mentions: model::Patch::Absent,
+			edited: model::Patch::Absent,
+			embeds: model::Patch::Absent,
+			embeds_suppressed: model::Patch::Absent,
+			attachments: model::Patch::Absent,
+		};
+		state.apply(client_core::Envelope {
+			generation: state.generation,
+			event: client_core::Event::Patch(patch),
+		});
+		let updated = state.timeline.get(id).unwrap();
+		assert!(!updated.is_loading());
+		let after_key = row_height_key(updated, None, None, &state, false);
+		assert_ne!(before_key, after_key);
+	}
+
+	#[test]
+	fn loading_message_repaint_respects_focus_tweak_and_timeout() {
+		let now = now_unix_seconds();
+		let snowflake_at = |unix_secs: i64, seq: u64| {
+			let ms = (unix_secs - 1_420_070_400).max(0) as u64 * 1000;
+			Id((ms << 22) | seq)
+		};
+		let run = |age_secs: i64, focused: bool, static_tweak: bool| {
+			let mut state = channel_messages(1, 0);
+			let mut message = text_message(1);
+			message.id = snowflake_at(now - age_secs, 1);
+			message.channel = Id(1);
+			message.kind = 20;
+			message.content.clear();
+			message.flags = model::LOADING;
+			state.timeline.seed_cache(vec![message]).unwrap();
+
+			let ctx = egui::Context::default();
+			let tweaks: std::sync::Arc<std::collections::BTreeSet<_>> = std::sync::Arc::new(
+				static_tweak
+					.then_some(extensions::InterfaceTweak::StaticTypingIndicator)
+					.into_iter()
+					.collect(),
+			);
+			let mut view = TimelineView::default();
+			let mut avatars = crate::avatars::Avatars::default();
+			let mut profile = crate::profiles::ProfileSession::default();
+			let mut delay = std::time::Duration::MAX;
+			// Let the initial timeline layout settle before measuring steady-state repaint cadence.
+			for frame in 0..4 {
+				let input = egui::RawInput {
+					screen_rect: Some(egui::Rect::from_min_size(
+						egui::Pos2::ZERO,
+						egui::vec2(800.0, 480.0),
+					)),
+					focused,
+					time: Some(f64::from(frame)),
+					..Default::default()
+				};
+				let output = ctx.run_ui(input, |ui| {
+					crate::interface_tweaks::publish(ui.ctx(), &tweaks);
+					egui::CentralPanel::default().show(ui, |ui| {
+						view.show(
+							ui,
+							&mut state,
+							&mut None,
+							&mut None,
+							(&mut avatars, &mut profile),
+							None,
+						);
+					});
+				});
+				delay = output
+					.viewport_output
+					.values()
+					.next()
+					.map(|viewport| viewport.repaint_delay)
+					.unwrap_or(std::time::Duration::MAX);
+				output.drop_without_applying_deltas();
+			}
+			delay
+		};
+
+		assert!(
+			run(5, true, false) <= std::time::Duration::from_millis(100),
+			"focused active loading row must animate"
+		);
+		assert!(
+			run(5, false, false) > std::time::Duration::from_secs(60),
+			"unfocused loading row must wait until expiry instead of polling"
+		);
+		assert!(
+			run(5, true, true) > std::time::Duration::from_secs(60),
+			"static typing tweak must hold dots still until expiry"
+		);
+		assert!(
+			run(20 * 60, true, false) > std::time::Duration::from_secs(60),
+			"expired loading row must stop animating"
+		);
 	}
 }
 
