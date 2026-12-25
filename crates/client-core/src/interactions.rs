@@ -165,6 +165,10 @@ impl AutocompleteState {
 			&& self.option_name.as_deref() == Some(option_name)
 	}
 }
+pub(crate) struct PendingCommand {
+	pub(crate) command: String,
+	pub(crate) application_name: String,
+}
 pub struct Pending {
 	pub nonce: String,
 	pub channel: Id,
@@ -172,6 +176,7 @@ pub struct Pending {
 	pub message: Option<Id>,
 	pub deadline: Instant,
 	modal: bool,
+	command: Option<PendingCommand>,
 }
 #[derive(Default)]
 pub struct Interactions {
@@ -179,6 +184,7 @@ pub struct Interactions {
 	pub modal: Option<Modal>,
 	pub error: Option<&'static str>,
 	pub ephemeral: Vec<Message>,
+	failed_ephemeral: Vec<Id>,
 	pub autocomplete: AutocompleteState,
 	pub(crate) sequence: u64,
 	modal_channel: Option<Id>,
@@ -189,12 +195,16 @@ impl Interactions {
 	pub fn busy(&self) -> bool {
 		self.pending.is_some()
 	}
+	pub fn is_failed_ephemeral(&self, id: Id) -> bool {
+		self.failed_ephemeral.contains(&id)
+	}
 	pub fn reset(&mut self) {
 		self.pending = None;
 		self.completed = None;
 		self.modal = None;
 		self.modal_channel = None;
 		self.ephemeral.clear();
+		self.failed_ephemeral.clear();
 		self.autocomplete.clear();
 		self.error = None;
 	}
@@ -321,7 +331,7 @@ impl State {
 			component_type: c.kind,
 			values,
 		};
-		self.begin_interaction(application, Some(message), flags, data)
+		self.begin_interaction(application, Some(message), flags, data, None)
 	}
 	pub(crate) fn begin_interaction(
 		&mut self,
@@ -329,6 +339,7 @@ impl State {
 		message_id: Option<Id>,
 		message_flags: u64,
 		data: Data,
+		command: Option<PendingCommand>,
 	) -> Option<Command> {
 		let channel_id = self.selected?;
 		let guild_id = self.channel(channel_id)?.guild;
@@ -348,6 +359,7 @@ impl State {
 			message: message_id,
 			deadline: Instant::now() + Duration::from_secs(30),
 			modal: matches!(data, Data::Modal { .. }),
+			command,
 		});
 		self.interactions.completed = None;
 		self.interactions.error = None;
@@ -381,7 +393,7 @@ impl State {
 			custom_id: modal.custom_id.clone(),
 			components,
 		};
-		self.begin_interaction(modal.application_id, None, 0, data)
+		self.begin_interaction(modal.application_id, None, 0, data, None)
 	}
 	pub fn dismiss_interaction_modal(&mut self) {
 		if !self.interactions.busy() {
@@ -391,7 +403,14 @@ impl State {
 		}
 	}
 	pub fn dismiss_ephemeral(&mut self, id: Id) {
+		let before = self.interactions.ephemeral.len();
 		self.interactions.ephemeral.retain(|m| m.id != id);
+		self.interactions
+			.failed_ephemeral
+			.retain(|entry| *entry != id);
+		if self.interactions.ephemeral.len() != before {
+			self.revision = self.revision.wrapping_add(1);
+		}
 	}
 	pub fn expire_interaction(&mut self, now: Instant) {
 		if !self.interactions_allowed()
@@ -418,9 +437,11 @@ impl State {
 			.as_ref()
 			.is_some_and(|p| now >= p.deadline)
 		{
-			self.interactions.pending = None;
+			let pending = self.interactions.pending.take().unwrap();
 			self.interactions.error =
 				Some("No response received; check the conversation before trying again");
+			self.record_failed_command(pending, None);
+			self.revision = self.revision.wrapping_add(1);
 		}
 		if self
 			.interactions
@@ -447,26 +468,7 @@ impl State {
 		match event {
 			Event::Session(_) => {}
 			Event::Ephemeral(message) => {
-				if !message.ephemeral
-					|| Some(message.channel) != self.selected
-					|| !session_cache::Timeline::valid_message(&message)
-					|| message.bytes() > 256 * 1024
-				{
-					return Ok(());
-				}
-				self.interactions.ephemeral.retain(|m| m.id != message.id);
-				while self.interactions.ephemeral.len() >= 16
-					|| self
-						.interactions
-						.ephemeral
-						.iter()
-						.map(Message::bytes)
-						.sum::<usize>() + message.bytes()
-						> 512 * 1024
-				{
-					self.interactions.ephemeral.remove(0);
-				}
-				self.interactions.ephemeral.push(*message);
+				self.push_ephemeral(*message, false);
 			}
 			Event::Modal { nonce, modal } => {
 				let pending = self
@@ -532,6 +534,7 @@ impl State {
 					self.interaction_failed(
 						&nonce,
 						"The application could not complete this interaction",
+						None,
 					);
 				}
 			}
@@ -543,7 +546,8 @@ impl State {
 					self.interactions.autocomplete.loading = false;
 					self.interactions.autocomplete.deadline = None;
 				} else {
-					self.interaction_failed(&nonce, failure.label());
+					let label = failure.label();
+					self.interaction_failed(&nonce, label, Some(label));
 				}
 				if failure.ends_session() {
 					self.fail(failure);
@@ -566,16 +570,156 @@ impl State {
 		self.revision = self.revision.wrapping_add(1);
 		Ok(())
 	}
-	fn interaction_failed(&mut self, nonce: &str, error: &'static str) {
+	fn interaction_failed(&mut self, nonce: &str, error: &'static str, detail: Option<&str>) {
 		if self
 			.interactions
 			.pending
 			.as_ref()
 			.is_some_and(|p| p.nonce == nonce)
 		{
-			self.interactions.pending = None;
+			let pending = self.interactions.pending.take().unwrap();
 			self.interactions.error = Some(error);
+			self.record_failed_command(pending, detail);
 		}
+	}
+	fn push_ephemeral(&mut self, message: Message, failed: bool) {
+		if !message.ephemeral
+			|| Some(message.channel) != self.selected
+			|| !session_cache::Timeline::valid_message(&message)
+			|| message.bytes() > 256 * 1024
+		{
+			return;
+		}
+		let id = message.id;
+		self.interactions.ephemeral.retain(|m| m.id != id);
+		self.interactions
+			.failed_ephemeral
+			.retain(|entry| *entry != id);
+		while self.interactions.ephemeral.len() >= 16
+			|| self
+				.interactions
+				.ephemeral
+				.iter()
+				.map(Message::bytes)
+				.sum::<usize>()
+				+ message.bytes()
+				> 512 * 1024
+		{
+			let removed = self.interactions.ephemeral.remove(0);
+			self.interactions
+				.failed_ephemeral
+				.retain(|entry| *entry != removed.id);
+		}
+		self.interactions.ephemeral.push(message);
+		if failed {
+			self.interactions.failed_ephemeral.push(id);
+		}
+	}
+	fn record_failed_command(&mut self, pending: Pending, detail: Option<&str>) {
+		let Some(command) = pending.command else {
+			return;
+		};
+		if Some(pending.channel) != self.selected {
+			return;
+		}
+		const DISCORD_EPOCH_MS: u128 = 1_420_070_400_000;
+		let now_ms = SystemTime::now()
+			.duration_since(UNIX_EPOCH)
+			.unwrap_or_default()
+			.as_millis();
+		let base = (now_ms
+			.saturating_sub(DISCORD_EPOCH_MS)
+			.min((u64::MAX >> 22) as u128) as u64)
+			<< 22;
+		let latest = self
+			.timeline
+			.iter()
+			.filter(|m| m.channel == pending.channel)
+			.map(|m| m.id.0)
+			.chain(self.interactions.ephemeral.iter().map(|m| m.id.0))
+			.max()
+			.unwrap_or(0);
+		let id = Id(base.max(latest.saturating_add(1)).max(1));
+		let mut author = self
+			.timeline
+			.iter()
+			.rev()
+			.find(|m| {
+				m.channel == pending.channel
+					&& (m.application_id == Some(pending.application)
+						|| (m.author.id == pending.application
+							&& m.author.kind != model::AccountKind::Human))
+			})
+			.map(|m| m.author.clone())
+			.or_else(|| {
+				self.members
+					.as_ref()
+					.filter(|members| members.channel == pending.channel)
+					.and_then(|members| {
+						members.slots.iter().flatten().find_map(|slot| match slot {
+							model::MemberSlot::Person(member)
+								if member.user.id == pending.application
+									&& member.user.kind != model::AccountKind::Human =>
+							{
+								Some(member.user.clone())
+							}
+							_ => None,
+						})
+					})
+			})
+			.unwrap_or(model::User {
+				id: pending.application,
+				name: command.application_name,
+				avatar: None,
+				webhook: false,
+				kind: model::AccountKind::App,
+				discriminator: 0,
+				primary_guild: None,
+				cosmetics: None,
+			});
+		if author.kind == model::AccountKind::Human {
+			author.kind = model::AccountKind::App;
+		}
+		let interaction = self.user.clone().map(|user| {
+			Box::new(model::Interaction {
+				user,
+				command: command.command,
+			})
+		});
+		let message = Message {
+			poll: None,
+			sticker_items: Vec::new(),
+			flags: 1 << 6,
+			ephemeral: true,
+			components: Vec::new(),
+			application_id: Some(pending.application),
+			reactions: Some(Vec::new()),
+			id,
+			channel: pending.channel,
+			author,
+			author_roles: Vec::new(),
+			author_nick: None,
+			content: detail.unwrap_or_default().to_owned(),
+			mentions: Vec::new(),
+			mention_roles: Vec::new(),
+			mention_everyone: false,
+			suppress_notifications: false,
+			edited: false,
+			edited_at: None,
+			revision: 0,
+			nonce: None,
+			reply_to: None,
+			kind: 20,
+			reply_deleted: false,
+			forwarded: false,
+			interaction,
+			unsupported: false,
+			extra_content: model::ExtraContent::default(),
+			embeds: Vec::new(),
+			embeds_suppressed: false,
+			attachments: Vec::new(),
+		};
+		self.push_ephemeral(message, true);
 	}
 }
 
@@ -620,12 +764,22 @@ impl State {
 				self.interactions
 					.ephemeral
 					.retain(|m| m.channel != *channel || m.id != *id);
-				before != self.interactions.ephemeral.len()
+				if self.interactions.ephemeral.len() != before {
+					self.interactions
+						.failed_ephemeral
+						.retain(|entry| *entry != *id);
+					true
+				} else {
+					false
+				}
 			}
 			crate::Event::DeleteBulk { channel, ids } => {
 				self.interactions
 					.ephemeral
 					.retain(|m| m.channel != *channel || !ids.contains(&m.id));
+				self.interactions
+					.failed_ephemeral
+					.retain(|entry| self.interactions.ephemeral.iter().any(|m| m.id == *entry));
 				false
 			}
 			_ => false,

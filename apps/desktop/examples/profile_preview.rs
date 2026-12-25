@@ -859,6 +859,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 			| "slash-commands"
 			| "slash-command-search"
 			| "slash-command-options"
+			| "slash-loading"
 			| "profile-card"
 			| "collectibles"
 			| "member-tags"
@@ -988,7 +989,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 			});
 			let mut state = if matches!(
 				page.as_str(),
-				"slash-commands" | "slash-command-search" | "slash-command-options"
+				"slash-commands"
+					| "slash-command-search"
+					| "slash-command-options"
+					| "slash-loading"
 			) {
 				slash_demo::preview()
 			} else if page == "friends" {
@@ -1070,6 +1074,102 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 					.timeline
 					.seed_cache(messages.into_iter().chain(std::iter::once(clip)).collect())
 					.expect("valid synthetic embeds");
+			}
+			if page == "slash-loading" {
+				let channel = state.selected.expect("synthetic command conversation");
+				state.drafts.remove(&channel);
+				let now_ms = std::time::SystemTime::now()
+					.duration_since(std::time::UNIX_EPOCH)
+					.unwrap_or_default()
+					.as_millis();
+				let snowflake = |age_secs: u128, seq: u64| {
+					let ts_ms = now_ms
+						.saturating_sub(age_secs * 1000)
+						.saturating_sub(1_420_070_400_000);
+					model::Id(((ts_ms as u64) << 22) | seq)
+				};
+				let invoker = state.user.clone().unwrap_or_else(|| model::User {
+					id: model::Id(42),
+					name: "Synthetic User".into(),
+					avatar: None,
+					webhook: false,
+					kind: model::AccountKind::Human,
+					discriminator: 0,
+					primary_guild: None,
+					cosmetics: None,
+				});
+				let bot = |id: u64, name: &str| model::User {
+					id: model::Id(id),
+					name: name.into(),
+					avatar: None,
+					webhook: false,
+					kind: model::AccountKind::App,
+					discriminator: 0,
+					primary_guild: None,
+					cosmetics: None,
+				};
+				let mut expired = test_support::message(1, channel);
+				expired.id = snowflake(20 * 60, 1);
+				expired.author = bot(99001, "Masaru-bot (synthetic)");
+				expired.application_id = Some(model::Id(99001));
+				expired.kind = 20;
+				expired.flags = 1 << 7;
+				expired.content.clear();
+				expired.attachments.clear();
+				expired.embeds.clear();
+				expired.reactions = Some(vec![]);
+				expired.interaction = Some(Box::new(model::Interaction {
+					user: invoker.clone(),
+					command: "sync now".into(),
+				}));
+
+				let mut active = test_support::message(2, channel);
+				active.id = snowflake(5, 2);
+				active.author = bot(99000, "Atlas (synthetic)");
+				active.application_id = Some(model::Id(99000));
+				active.kind = 20;
+				active.flags = 1 << 7;
+				active.content.clear();
+				active.attachments.clear();
+				active.embeds.clear();
+				active.reactions = Some(vec![]);
+				active.interaction = Some(Box::new(model::Interaction {
+					user: invoker.clone(),
+					command: "ping".into(),
+				}));
+
+				let mut private_loading = test_support::message(3, channel);
+				private_loading.id = snowflake(2, 3);
+				private_loading.author = bot(99010, "Studio (synthetic)");
+				private_loading.application_id = Some(model::Id(99010));
+				private_loading.kind = 20;
+				private_loading.ephemeral = true;
+				private_loading.flags = (1 << 6) | (1 << 7);
+				private_loading.content.clear();
+				private_loading.attachments.clear();
+				private_loading.embeds.clear();
+				private_loading.reactions = Some(vec![]);
+				private_loading.interaction = Some(Box::new(model::Interaction {
+					user: invoker,
+					command: "canvas image create".into(),
+				}));
+
+				state.timeline.clear();
+				state
+					.timeline
+					.seed_cache(vec![expired, active])
+					.expect("valid synthetic loading messages");
+				let _ = state.apply_interaction(client_core::interactions::Event::Ephemeral(
+					Box::new(private_loading),
+				));
+				// Simulate an immediate INTERACTION_FAILURE with no MESSAGE_CREATE.
+				if let Ok(client_core::Command::Interaction(request)) =
+					state.prepare_application_command(model::Id(99102), &[], &[])
+				{
+					let _ = state.apply_interaction(client_core::interactions::Event::Failed {
+						nonce: request.nonce,
+					});
+				}
 			}
 			if page == "markdown" {
 				let channel = state.selected.expect("synthetic markdown conversation");
@@ -1211,7 +1311,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 					| "post-intro" | "markdown"
 					| "channel-links"
 					| "channel-link-replies"
-					| "embeds"
+					| "embeds" | "slash-loading"
 			) {
 				// State is primed above; the normal offline messaging surface renders the list.
 			} else if page == "slash-commands" {

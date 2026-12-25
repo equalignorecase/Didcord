@@ -447,6 +447,9 @@ impl Interaction {
 /// Message flag: this message started a thread, whose thread channel shares its ID.
 /// [Documented message flags](https://docs.discord.com/developers/resources/message#message-object)
 pub const HAS_THREAD: u64 = 1 << 5;
+/// Message flag: this message is an Interaction Response and the bot is "thinking".
+/// [Documented message flags](https://docs.discord.com/developers/resources/message#message-object)
+pub const LOADING: u64 = 1 << 7;
 #[derive(Clone, PartialEq, Eq)]
 pub struct Message {
 	pub poll: Option<Box<polls::Poll>>,
@@ -505,6 +508,21 @@ impl Message {
 	/// Whether the service, not a user, generated this message.
 	pub fn is_system(&self) -> bool {
 		system_messages::is_system(self.kind)
+	}
+
+	/// Whether this message is a deferred interaction response still waiting for bot content.
+	pub fn is_loading(&self) -> bool {
+		self.flags & LOADING != 0
+			&& self.content.trim().is_empty()
+			&& self.attachments.is_empty()
+			&& (self.embeds.is_empty() || self.embeds_suppressed)
+			&& self.components.is_empty()
+			&& self.sticker_items.is_empty()
+			&& self.poll.is_none()
+			&& !self.extra_content.any()
+			&& !self.forwarded
+			&& !self.unsupported
+			&& self.system_message().is_none()
 	}
 
 	pub fn display_text(&self) -> std::borrow::Cow<'_, str> {
