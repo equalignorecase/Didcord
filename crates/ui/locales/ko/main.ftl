@@ -4039,6 +4039,8 @@ updates-update-settings-copy-system-and-client-environment-details-formatted-for
 # Context: update_settings
 updates-update-settings-could-not-load-or-save-update-preferences-changes-may-not = 업데이트 설정을 불러오거나 저장하지 못했습니다. 다시 시작하면 변경 사항이 유지되지 않을 수 있습니다.
 # Context: update_settings
+updates-update-settings-macos-translocated-copy = macOS가 응용 프로그램 폴더의 Didcord가 아닌 임시 복사본을 실행하고 있습니다. Didcord를 종료한 뒤 Finder에서 원본 Didcord.app을 응용 프로그램 폴더로 옮기고 거기서 다시 열어 주세요. 실행 중이거나 터미널 명령으로 옮기면 App Translocation이 해제되지 않습니다.
+# Context: update_settings
 updates-update-settings-download-update = 업데이트 다운로드
 # Context: update_settings
 updates-update-settings-download-updates-in-the-background-restart-when-you-are-ready = 백그라운드에서 업데이트를 다운로드합니다. 준비되면 다시 시작하세요. 이 설정을 꺼도 시작 시와 일정 간격으로 업데이트를 확인합니다.

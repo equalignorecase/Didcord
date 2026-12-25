@@ -128,6 +128,47 @@ fn verify_appimage(path: &Path) -> Result<(), String> {
 	Ok(())
 }
 
+/// Locates the installed macOS bundle for `exe` (`<bundle>.app/Contents/MacOS/didcord`).
+#[cfg(target_os = "macos")]
+fn install_macos(exe: PathBuf) -> Result<PathBuf, String> {
+	fn bundle_of(exe: &Path) -> Option<PathBuf> {
+		let app = exe.parent()?.parent()?.parent()?;
+		if exe.file_name().is_none_or(|name| name != "didcord")
+			|| exe
+				.parent()
+				.and_then(Path::file_name)
+				.is_none_or(|name| name != "MacOS")
+			|| app.extension().is_none_or(|extension| extension != "app")
+		{
+			return None;
+		}
+		Some(app.to_owned())
+	}
+	let running = bundle_of(&exe).ok_or(
+		"Run the installed Didcord.app to install updates; source builds cannot replace themselves.",
+	)?;
+	if platform::translocation::on_disk_image(&running) {
+		return Err(
+			"Move Didcord to Applications or another writable folder before updating.".into(),
+		);
+	}
+	if running
+		.components()
+		.any(|c| c.as_os_str() == "AppTranslocation")
+	{
+		return match exe
+			.file_name()
+			.and_then(|name| platform::translocation::original_bundle(&running, name))
+		{
+			Some(original) => Ok(original),
+			None => Err(ui::i18n::translate(
+				"updates-update-settings-macos-translocated-copy",
+			)),
+		};
+	}
+	Ok(running)
+}
+
 fn installation() -> Result<PathBuf, String> {
 	let exe = std::env::current_exe()
 		.and_then(fs::canonicalize)
@@ -173,28 +214,12 @@ fn installation() -> Result<PathBuf, String> {
 			exe
 		}
 	};
-	if cfg!(target_os = "macos") {
-		let app = exe
-			.parent()
-			.and_then(Path::parent)
-			.and_then(Path::parent)
-			.ok_or("Run the installed Didcord.app to install updates.")?;
-		if exe.file_name().is_none_or(|name| name != "didcord")
-			|| exe
-				.parent()
-				.and_then(Path::file_name)
-				.is_none_or(|name| name != "MacOS")
-			|| app.extension().is_none_or(|extension| extension != "app")
-		{
-			return Err("Run the installed Didcord.app to install updates; source builds cannot replace themselves.".into());
-		}
-		if app.starts_with("/Volumes") || app.to_string_lossy().contains("/AppTranslocation/") {
-			return Err(
-				"Move Didcord to Applications or another writable folder before updating.".into(),
-			);
-		}
-		Ok(app.to_owned())
-	} else if cfg!(windows) {
+	#[cfg(target_os = "macos")]
+	{
+		install_macos(exe)
+	}
+	#[cfg(windows)]
+	{
 		let root = exe
 			.parent()
 			.ok_or("Cannot locate the installed application folder.")?;
@@ -205,7 +230,9 @@ fn installation() -> Result<PathBuf, String> {
 			return Err("Run Didcord from an extracted release package to install updates; source builds cannot replace themselves.".into());
 		}
 		Ok(root.to_owned())
-	} else {
+	}
+	#[cfg(not(any(target_os = "macos", windows)))]
+	{
 		Err("Use your package manager to update Didcord on Linux.".into())
 	}
 }
@@ -807,6 +834,55 @@ fn verify_mac(candidate: &Path, installed: &Path) -> Result<(), String> {
 	Ok(())
 }
 
+/// A translocated launch updates the recovered original, which can be newer than the
+/// running copy that the update was offered to.
+#[cfg(target_os = "macos")]
+fn refuse_downgrade(installed: &Path, version: &str) -> Result<(), String> {
+	let read = |key: &str| {
+		Command::new("/usr/libexec/PlistBuddy")
+			.arg("-c")
+			.arg(format!("Print :{key}"))
+			.arg(installed.join("Contents/Info.plist"))
+			.stderr(Stdio::null())
+			.output()
+			.ok()
+			.filter(|output| output.status.success())
+			.map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+	};
+	let current = read("CFBundleShortVersionString")
+		.and_then(|version| semver::Version::parse(&version).ok())
+		.ok_or("Cannot read the installed application version.")?;
+	let offered = semver::Version::parse(version)
+		.map_err(|_| "The update has an invalid version.".to_owned())?;
+	let offered_run = offered
+		.pre
+		.as_str()
+		.rsplit('.')
+		.next()
+		.and_then(|run| run.parse::<u64>().ok());
+	let installed_run = read("CFBundleVersion").and_then(|build| {
+		build
+			.split('.')
+			.next()
+			.and_then(|run| run.parse::<u64>().ok())
+	});
+	let older = match (offered.major, offered.minor, offered.patch).cmp(&(
+		current.major,
+		current.minor,
+		current.patch,
+	)) {
+		std::cmp::Ordering::Less => true,
+		std::cmp::Ordering::Greater => false,
+		std::cmp::Ordering::Equal => installed_run
+			.zip(offered_run)
+			.is_some_and(|(installed, offered)| installed > offered),
+	};
+	if older {
+		return Err("The Didcord copy being replaced is newer than this update. Quit this copy and open the installed one.".into());
+	}
+	Ok(())
+}
+
 pub(super) struct Prepared {
 	pub(super) marker: PathBuf,
 	child: Child,
@@ -833,10 +909,9 @@ pub(super) fn prepare_restart(
 		Err(_) => return Err("Cannot reset the update handoff.".into()),
 	}
 	#[cfg(target_os = "macos")]
-	let _ = version;
-	#[cfg(target_os = "macos")]
 	let mut child = {
 		verify_mac(&directory.join("package/Didcord.app"), installation)?;
+		refuse_downgrade(installation, version.ok_or("The update has no version.")?)?;
 		let script = directory.join("install.sh");
 		fs::write(&script, MAC_HELPER)
 			.map_err(|_| "Cannot prepare the update helper.".to_owned())?;

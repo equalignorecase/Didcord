@@ -6,6 +6,7 @@ mod capture;
 mod crypto;
 mod diagnostics;
 mod jitter;
+mod limiter;
 mod mixer;
 mod presentation;
 pub mod screen;
@@ -50,6 +51,8 @@ pub struct Controls {
 	pub user_volumes: [(u64, u16); 64],
 	/// Watched stream playback percentage, independently muted with zero.
 	pub stream_volume: u16,
+	/// Stricter peak/RMS limiting with slower recovery to protect against sudden loud spikes.
+	pub anti_earrape: bool,
 }
 impl Default for Controls {
 	fn default() -> Self {
@@ -61,6 +64,7 @@ impl Default for Controls {
 			deafened: false,
 			user_volumes: [(0, 100); 64],
 			stream_volume: 100,
+			anti_earrape: true,
 		}
 	}
 }

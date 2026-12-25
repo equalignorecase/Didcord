@@ -561,6 +561,8 @@ pub struct MessagingUi {
 	/// Device-local voice intent, retained between calls and restarts.
 	pub voice_muted: bool,
 	pub voice_deafened: bool,
+	/// Inverse of the saved anti-earrape setting, so a default-constructed view keeps it on.
+	pub voice_anti_earrape_disabled: bool,
 	pub voice_processing: model::voice_settings::VoiceProcessing,
 	pub soundboard: soundboard::SoundboardUi,
 	pub voice_preview_requested: bool,
@@ -5042,6 +5044,7 @@ impl MessagingUi {
 			self.extensions.report_error(error);
 		}
 		self.keybinds_shortcut(&ctx);
+		self.settings_shortcuts(&ctx);
 		self.theme_preview_navigation(ui);
 		let settings_open =
 			self.settings.open || self.server_settings.is_open() || self.channel_menu.is_open();
@@ -5822,6 +5825,7 @@ impl MessagingUi {
 						self.timeline.extension_actions = self.extensions.message_actions();
 						self.timeline.quick_reactions =
 							Some(self.reaction_picker.quick_reactions(state));
+						self.timeline.reaction_picker_open = self.reaction_picker.reaction_target();
 						let mut seen = std::collections::BTreeSet::new();
 						let author_lookup: Vec<_> = state
 							.timeline

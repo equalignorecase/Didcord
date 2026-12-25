@@ -3516,6 +3516,10 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 	)
 }
 
+/// How far sidebar row highlights stop short of the panel edge: 1 px clear of the 2 px
+/// floating scrollbar drawn there, as Discord leaves.
+pub const SCROLL_GAP: f32 = 3.0;
+
 #[cfg(test)]
 mod sign_in_widget_tests {
 	use super::*;
