@@ -510,6 +510,7 @@ async fn run_inner(
 	video_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
 	let mut mixer = crate::mixer::Mixer::default();
 	let mut stream_playout = crate::stream_playout::Playout::default();
+	let mut output = crate::limiter::Output::default();
 	let mut seq_ack: i64 = -1;
 	let mut heartbeat_ms: Option<u64> = None;
 	let mut heartbeat_at = Instant::now();
@@ -763,7 +764,12 @@ async fn run_inner(
 					   // intervals) discards queued speech; mute/security gates always flush.
 					   // Ready can synchronously enqueue the first frame after a delayed tick.
 					   let resumed_capture = enabled && (!capture_enabled || capture_reset);
-					   let stalled = !resumed_capture && now.duration_since(capture_at) >= Duration::from_millis(80);
+					   let tick_gap = now.duration_since(capture_at);
+					   let stalled = !resumed_capture && tick_gap >= Duration::from_millis(80);
+					   // Brief 80-200 ms scheduler pauses discard stale outgoing capture, but
+					   // only a longer pause (>= 240 ms, beyond the 160 ms playback ring) clears
+					   // remote jitter buffers so incoming voices keep playing across small hiccups.
+					   let playback_stalled = !resumed_capture && tick_gap >= Duration::from_millis(240);
 					   capture_at = now;
 					   capture_enabled = enabled;
 					   capture_reset = false;
@@ -802,15 +808,16 @@ async fn run_inner(
 					   timestamp=timestamp.wrapping_add(960);
 					   let mut drops = 0;
 					   if enabled && !control.deafened {
-						   if stalled {mixer.clear();}
+						   if playback_stalled {mixer.clear();output.reset();}
 						   let start = metrics.start();
 						   let (frame,remote_audio)=mixer.pop_with_volumes(&control.user_volumes);
-		let extra=stream_audio.as_ref().and_then(|aux|stream_playout.next(aux,control.stream_volume,true,stalled));
-		let frame=crate::PlaybackFrame::mix(frame,extra);
+		let extra=stream_audio.as_ref().and_then(|aux|stream_playout.next(aux,control.stream_volume,true,playback_stalled));
+		// Speaker volume precedes the limiter so boosting it cannot clip on the device.
+		let frame=output.process(crate::PlaybackFrame::mix(frame,extra),control.output_volume);
 						   metrics.finish(crate::diagnostics::Stage::Mix, start);
 						   if let Some(frame)=frame {drops = u64::from(playback.try_send(frame).is_err());}
 						   if !heard && remote_audio {heard=true;emit(Status::RemoteAudio).map_err(|_|"Call interface closed")?;}
-					   } else {mixer.clear();if let Some(aux)=&stream_audio {let _=stream_playout.next(aux,0,false,false);}}
+					   } else {mixer.clear();output.reset();if let Some(aux)=&stream_audio {let _=stream_playout.next(aux,0,false,false);}}
 					   let loss_events = mixer.take_loss_events();
 					   if udp_failures.0.is_some() || loss_events >= 2 {
 						   clean_voice_ticks = 0;

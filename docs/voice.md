@@ -34,7 +34,9 @@ unofficial and live-unverified. The offline debug check is
 The Audio menu provides saved Microphone gain and Speaker volume controls from 0% to
 200%, initially 100%. Reset levels restores both to 100%. Changes apply to the active call
 without reopening devices and survive restart/logout through device preferences. Demo edits
-remain session-only. Zero silences that signal; values above 100% boost and may clip.
+remain session-only. Zero silences that signal; values above 100% boost. Microphone gain
+above 100% may clip. Speaker volume is applied to call and stream audio before the playback
+limiter described below; the microphone test applies it on the audio worker.
 These are software levels, not system mixer settings or automatic gain control. Existing mute,
 deafen, push-to-talk, permission and encrypted-readiness gates continue taking precedence.
 Opening settings or changing a level never starts a call or opens a microphone.
@@ -47,8 +49,17 @@ the received signal. Screen-share audio has its own mix and is unaffected. Overr
 in device preferences and restored before the first UI frame,
 so they carry across calls, device changes, restart and logout. Demo edits remain session-only.
 At most 64 custom levels are retained; a full table replaces its first retained entry.
-Nothing is sent to Discord. Boosting may clip; physical listening and
-native slider interaction remain unverified.
+Nothing is sent to Discord. User and stream volume follow the curve of Discord's
+`@discordapp/perceptual` package: 0–100% spans −50 to 0 dB and 100–200% adds up to +6 dB, so
+200% is about twice the amplitude and 50% is −25 dB. Volume changes glide across one 20 ms
+frame instead of stepping. Boosted or simultaneous voices may sum past full scale, so the mixed
+call and stream frame passes a peak limiter instead of a per-sample clamp: it looks 1 ms ahead,
+keeps every sample under −0.2 dBFS, interpolates gain within each 1 ms block, recovers over
+about 80 ms and fades the delayed millisecond out when playback stops. Each frame records who
+owns that delayed millisecond, so when a watched stream rekeys, playback drops only that stream's
+samples and keeps call audio. Turning stream volume to 0% fades the playing frame out before
+the stream stops. Signals that stay below the ceiling pass unchanged apart from the 1 ms delay.
+Physical listening and native slider interaction remain unverified.
 
 Guild voice participant menus also offer **Server mute / Server unmute**, **Move to**,
 and **Disconnect** when the account has the corresponding channel permissions.
@@ -60,7 +71,7 @@ existing single outstanding administration request and bounded REST response. Fa
 remain visible in the status bar. Live participant state continues to come from Gateway
 events; offline fixtures simulate those events locally. Live moderation remains unverified.
 
-Device-free tests cover gain, clipping, invalid PCM, independent live changes and gates. Actual
+Device-free tests cover gain, limiting, volume ramps, invalid PCM, independent live changes and gates. Actual
 gain perception, microphone/speaker hardware, native slider interaction and callback latency
 remain unverified. Owner-controlled live checks should include 0/100/200% on each control,
 Reset levels, mute/deafen/PTT precedence and changing devices while custom levels are selected.
@@ -132,7 +143,7 @@ For the owner-controlled live gate, leave the peer connected in a private DM cal
 DM in Didcord, wait for the banner, then explicitly Join. Verify no new ring, actual two-way
 audio, leaving/rejoining while the peer stays, and disappearance after the peer ends the call.
 
-Mute/deafen, saved input/output selection and focused V push-to-talk are implemented. Remappable mute and deafen bindings use global native registration when supported and when a modifier is present; they fall back to focused input on Wayland or when registration is unavailable. Settings → Keybinds offers **Enable global keybinds**, saved on this device and enabled by default. Turning it off unregisters global voice shortcuts; mute, deafen and push-to-talk still work while Didcord is focused, with the existing text-entry guards. Push-to-talk releases when focus is lost and is disabled while text entry has focus. It remains focused-only by default. Push to Mute is unassigned by default; once bound, holding it mutes the microphone during a call and releasing it restores the previous state, and it registers globally like push-to-talk. Voice and other remappable actions can also use mouse 3, 4 or 5, optionally with modifiers; left and right click cancel recording instead. A bound mouse button no longer starts middle-click autoscroll or back/forward navigation. Mouse bindings work while Didcord is focused on every platform and, with global keybinds enabled, are polled globally on Windows only; macOS, X11 and the Wayland portal have no global mouse-button registration. The Keybinds page also lists up to 32 **Custom bindings** that add extra chords to any action, including the four global voice actions. A chord may belong to only one binding, so recording a key or mouse button that is already taken is refused. Devices are initialized only following an explicit call with authenticated empty-room waiting or encrypted readiness, or an explicit local microphone test; no microphone test runs at startup. Acoustic echo cancellation follows the selected input profile; see below for its limits. A microphone that fails to open or start, reports a fatal callback error, or delivers no audio callbacks for five seconds is disabled with a visible warning. The call and speaker playback remain connected, and the client periodically retries microphone setup in the background while selecting another input immediately retries. Transient buffer discontinuities and non-fatal stream glitches do not disable the microphone. Ordinary silence does not trigger the warning. Selected speaker failures can fall back to the default output; an unusable output can still fail the call.
+Mute/deafen, saved input/output selection and focused V push-to-talk are implemented. Remappable mute and deafen bindings use global native registration when supported and when a modifier is present; they fall back to focused input on Wayland or when registration is unavailable. Settings → Keybinds offers **Enable global keybinds**, saved on this device and enabled by default. Turning it off unregisters global voice shortcuts; mute, deafen and push-to-talk still work while Didcord is focused, with the existing text-entry guards. Push-to-talk releases when focus is lost and is disabled while text entry has focus. It remains focused-only by default. Push to Mute is unassigned by default; once bound, holding it mutes the microphone during a call and releasing it restores the previous state, and it registers globally like push-to-talk. Voice and other remappable actions can also use mouse 3, 4 or 5, optionally with modifiers; left and right click cancel recording instead. A bound mouse button no longer starts middle-click autoscroll or back/forward navigation. Mouse bindings work while Didcord is focused on every platform and, with global keybinds enabled, are polled globally on Windows only; macOS, X11 and the Wayland portal have no global mouse-button registration. The Keybinds page also lists up to 32 **Custom bindings** that add extra chords to any action, including the four global voice actions. A chord may belong to only one binding, so recording a key or mouse button that is already taken is refused. Devices are initialized only following an explicit call with authenticated empty-room waiting or encrypted readiness, or an explicit local microphone test; no microphone test runs at startup. Acoustic echo cancellation follows the selected input profile; see below for its limits. A microphone that fails to open or start, or reports a fatal callback error, is disabled with a visible warning. The call and speaker playback remain connected, and the client periodically retries microphone setup in the background while selecting another input immediately retries. Transient buffer discontinuities and non-fatal stream glitches do not disable the microphone. Ordinary silence never does either: a microphone that is open but delivers no callbacks stays open. Selected speaker failures can fall back to the default output; an unusable output can still fail the call.
 
 One-to-one DM calls accept only their expected peer. Group DM and server calls support up to 64 total participants, with independent bounded decoder/jitter state and mixed mono playback. Only DAVE version 1 is accepted; encryption downgrades and group identities outside the authenticated participant roster fail closed. Stage channels and recording are unsupported. Outgoing screen sharing and macOS camera support is described below. Voice WebSocket resumption has a finite retry budget; an established call can then attempt bounded rejoining after media failure. A resumable main Gateway disconnect preserves the call; a fresh Gateway session invalidates it. Exhausted recovery requires an explicit new call. Voice credentials, ephemeral DAVE identities and audio stay in bounded session memory. The displayed privacy code applies to the current group epoch; identities are not remembered across calls. Comparing codes does not establish long-term identity verification or text-message encryption.
 
@@ -235,6 +246,19 @@ Actual stream failure still uses bounded recovery and creates a replacement host
 This addresses a device-restart path consistent with issue #569's repeated audio
 resets; the reporter's Linux/PipeWire call still requires a live retest.
 
+A call that never opened audio retries its devices for about six seconds before it
+reports a failure, so a device that is briefly invalidated — a headset reconnecting, a
+monitor waking — no longer ends the call. The retry window is measured on the worker
+itself: interface wake-ups for unrelated settings cannot shorten it.
+
+A capture stream is retired only by the device itself. A backend may stop delivering
+capture callbacks without the device being gone, so a gap in the callbacks never closes
+the stream. Real loss arrives through the backend's error callback
+(`DeviceNotAvailable`, `StreamInvalidated`), which still reopens the device. On macOS,
+microphone capture starts before output format selection and voice playback keeps the
+active CoreAudio format so Bluetooth headsets (such as AirPods switching to 24 kHz call
+mode) are not forced back to 48 kHz.
+
 A voice-server crash (WebSocket close 4015) uses the existing two-attempt resume budget,
 retaining the UDP connection, acknowledged signaling cursor and encrypted group. A failed
 WebSocket opening handshake consumes one attempt. Terminal
@@ -281,8 +305,10 @@ The Linux-focused code audit corrected these reproducible failures:
   unlimited; a pending transition is not treated as idle waiting.
 - Audio resumes at the nearest buffered packet after three concealment packets,
   preserving valid successors across larger loss bursts and sequence wraparound.
-  A call tick delayed by at least 80 ms discards old decoded audio, as stream
-  playback already did.
+  A call tick delayed by at least 80 ms discards stale outgoing capture; remote
+  call and stream playback clear only after a longer pause of at least 240 ms
+  (beyond the 160 ms playback ring) so brief scheduler hiccups do not empty active
+  jitter buffers.
 - The Linux native video decoder admits at most four compressed access units /
   8,650,752 bytes before the native pipeline. Overflow enters the existing keyframe
   recovery path. GStreamer older than 1.20 uses the bounded software fallback.
@@ -351,7 +377,8 @@ a terminal failure; copy the failed-call reason as well when troubleshooting.
 failure and checks that subsequent cleanup/progress events retain its original reason.
 
 Set `DIDCORD_VOICE_DIAGNOSTICS=1` before launching Didcord to get aggregate voice
-timings on stderr every five seconds and a best-effort final summary on teardown.
+timings on stderr every five seconds and a best-effort final summary on teardown. A
+recovery wait is sliced so a report that comes due during it is still published on time.
 `StreamSend` reports the active screen encoder; `Transport` reports camera encoding
 and call video decoding; `StreamReceive` reports its own video decoding. Values are
 `hardware`, `software`, `mixed` for simultaneously active backends, or `unknown`
@@ -387,6 +414,13 @@ Sonora echo-processing crates, RNNoise (`nnnoiseless` and its FFT chain) and lib
 while keeping application code unoptimized and debuggable; release builds remain the reference for overall performance. Rebuild and
 restart to apply this change. Compare speaking, muted and noise-suppression-on/off windows to narrow
 the cause; UI frame diagnostics help identify excessive rendering separately.
+
+Audio reports also carry `capture:` counters for every capture-stream transition:
+`opened`, `call_ended`, `revision`, `default_changed`, `device_error`,
+`microphone_error`, `open_failed` and `microphone_discarded`. `capture_errors:` splits
+the fatal backend kinds into `not_available`, `invalidated`, `busy` and `other`. A window
+without transitions omits both sections. The counters are fixed-size; no device name,
+path or media enters the report.
 
 Logging is off by default. Fixed numeric reports go through an eight-slot queue to a
 separate writer; media workers never wait for stderr. Output stops after 8,192 reports
