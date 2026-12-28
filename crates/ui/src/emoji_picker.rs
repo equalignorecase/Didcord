@@ -581,6 +581,15 @@ impl Picker {
 		self.open
 	}
 
+	/// The message an open reaction popout targets, if any; the timeline keeps that
+	/// message's inline add-reaction pill painted while the popout is up.
+	pub(crate) fn reaction_target(&self) -> Option<Id> {
+		match self.reaction {
+			Some((Target::React(message), _, _)) if self.open => Some(message),
+			_ => None,
+		}
+	}
+
 	pub(crate) fn dismiss(&mut self, state: &mut State, commands: &mut Vec<Command>) {
 		if std::mem::take(&mut self.open) {
 			self.close_gifs(state, commands);
@@ -729,10 +738,20 @@ impl Picker {
 			self.open = false;
 			return;
 		}
-		let trigger = ui.interact(anchor, trigger_id, egui::Sense::hover());
-		// The real trigger is the hover-toolbar button, which is not registered while the
-		// popout covers the message row. Keep a node for the id focus is returned to, or
-		// AccessKit's tree validation panics on a focused id missing from the node list.
+		// Reuse the trigger's live registration when it is still rendered (the inline
+		// add-reaction pill stays up while the popout is open); re-registering it at the
+		// saved anchor would snap its hit area, and the popout anchor, back to where the
+		// row was when the pill was clicked after a scroll.
+		let trigger = ui
+			.ctx()
+			.read_response(trigger_id)
+			.filter(|live| live.rect.is_positive() && live.rect.is_finite())
+			.unwrap_or_else(|| {
+				// The real trigger is the hover-toolbar button, which is not registered while the
+				// popout covers the message row. Keep a node for the id focus is returned to, or
+				// AccessKit's tree validation panics on a focused id missing from the node list.
+				ui.interact(anchor, trigger_id, egui::Sense::hover())
+			});
 		trigger.widget_info(|| {
 			egui::WidgetInfo::labeled(
 				egui::Role::Button,

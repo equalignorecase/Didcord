@@ -385,7 +385,9 @@ impl Menu {
 		// Discord parity: a bare "/" browses by application beside an icon rail; once the
 		// user types a name, one flat "commands matching" list with per-row icons takes over.
 		let flat = self.query.as_deref().is_some_and(|query| !query.is_empty());
-		let footer = self.error.is_some() || state.application_commands.error.is_some();
+		let footer = self.error.is_some()
+			|| state.application_commands.error.is_some()
+			|| state.application_commands.partial.is_some();
 		let footer_height = if footer { FOOTER } else { 0.0 };
 		// Application commands still loading lead the list as one group of placeholder rows.
 		let pending = state.application_commands.loading && self.filter != Filter::Builtins;
@@ -858,7 +860,11 @@ impl Menu {
 		);
 		body.set_clip_rect(footer_rect);
 		body.spacing_mut().item_spacing.x = 8.0;
-		let Some(hint) = self.error.or(state.application_commands.error) else {
+		let Some(hint) = self
+			.error
+			.or(state.application_commands.error)
+			.or(state.application_commands.partial)
+		else {
 			return;
 		};
 		if !state.application_commands.loading
@@ -873,10 +879,19 @@ impl Menu {
 		{
 			self.retry = true;
 		}
+		let mut hover = hint.to_owned();
+		if let Some(partial) = state
+			.application_commands
+			.partial
+			.filter(|partial| *partial != hint)
+		{
+			hover.push('\n');
+			hover.push_str(partial);
+		}
 		body.add(
 			egui::Label::new(egui::RichText::new(hint).size(12.0).color(colors.danger)).truncate(),
 		)
-		.on_hover_text(hint);
+		.on_hover_text(hover);
 	}
 	/// The active application's icon replaces the attach button, as in the official client.
 	pub fn composer_badge(&self, ui: &mut egui::Ui, state: &State, avatars: &mut Avatars) -> bool {
@@ -909,9 +924,7 @@ impl Menu {
 		self.active.as_ref().is_some_and(|active| {
 			!state.interactions.busy()
 				&& state.interactions.modal.is_none()
-				&& state.application_commands_cover(channel)
-				&& !state.application_commands.loading
-				&& state.application_commands.error.is_none()
+				&& state.slash_catalog_ready(channel)
 				&& state.application_commands.commands.iter().any(|command| {
 					command.id == active.id
 						&& state.can_use_application_command(channel, command)
@@ -2040,6 +2053,7 @@ mod tests {
 				default_member_permissions: None,
 				permissions: Default::default(),
 				application_permissions: Default::default(),
+				from_channel: false,
 			};
 			let Some(Command::ApplicationCommands { request, .. }) =
 				state.request_application_commands(channel, true)
@@ -2051,7 +2065,7 @@ mod tests {
 			denied.application_id = Id(989);
 			denied.name = "restricted".into();
 			denied.permissions.user = Some(false);
-			state.apply_application_commands(channel, request, Ok(vec![app, denied]));
+			state.apply_application_commands(channel, request, Ok((vec![app, denied], None)));
 			state.drafts.insert(channel, "/".into());
 			for _ in 0..3 {
 				frame(&mut view, &mut state, None);
@@ -2210,6 +2224,14 @@ mod tests {
 			view.slash_commands.focus_argument = true;
 			frame(&mut view, &mut state, None);
 			assert!(view.slash_commands.can_submit(&state, channel));
+			// A partial guild catalog is missing guild overrides, so Send must wait for Refresh;
+			// a DM partial stays submittable.
+			state.application_commands.partial = Some("Connection failed");
+			assert!(
+				!view.slash_commands.can_submit(&state, channel),
+				"partial guild catalog must be refreshed before Send"
+			);
+			state.application_commands.partial = None;
 			assert!(
 				matches!(
 					frame(&mut view, &mut state, Some((egui::Key::Enter, false))).as_slice(),
@@ -2254,6 +2276,7 @@ mod tests {
 				application_icon: None,
 				permissions: Default::default(),
 				application_permissions: Default::default(),
+				from_channel: false,
 			}
 		};
 

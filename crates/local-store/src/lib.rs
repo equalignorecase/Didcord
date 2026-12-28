@@ -132,6 +132,8 @@ pub struct AppPreferences {
 	pub voice_push_to_talk: bool,
 	pub voice_muted: bool,
 	pub voice_deafened: bool,
+	/// Stricter output peak/RMS limiter with slower recovery, enabled by default.
+	pub voice_anti_earrape: bool,
 	pub voice_input: Option<String>,
 	pub voice_output: Option<String>,
 	pub input_percent: u16,
@@ -198,6 +200,7 @@ impl Default for AppPreferences {
 			voice_push_to_talk: false,
 			voice_muted: false,
 			voice_deafened: false,
+			voice_anti_earrape: true,
 			voice_input: None,
 			voice_output: None,
 			input_percent: 100,

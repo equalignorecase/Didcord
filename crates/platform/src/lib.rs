@@ -21,6 +21,8 @@ pub mod save;
 pub mod single_instance;
 pub mod startup;
 pub mod system_theme;
+#[cfg(target_os = "macos")]
+pub mod translocation;
 pub mod tray;
 pub mod video;
 #[cfg(target_os = "macos")]

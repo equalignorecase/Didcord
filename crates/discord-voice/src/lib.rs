@@ -53,6 +53,8 @@ pub struct Controls {
 	pub stream_volume: u16,
 	/// Speaker volume percentage (0–200) for call and stream audio, applied before the limiter.
 	pub output_volume: u16,
+	/// Stricter peak/RMS limiting with slower recovery to protect against sudden loud spikes.
+	pub anti_earrape: bool,
 }
 impl Default for Controls {
 	fn default() -> Self {
@@ -65,6 +67,7 @@ impl Default for Controls {
 			user_volumes: [(0, 100); 64],
 			stream_volume: 100,
 			output_volume: 100,
+			anti_earrape: true,
 		}
 	}
 }

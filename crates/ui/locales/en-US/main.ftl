@@ -4088,6 +4088,8 @@ updates-update-settings-copy-system-and-client-environment-details-formatted-for
 # Context: update_settings
 updates-update-settings-could-not-load-or-save-update-preferences-changes-may-not = Could not load or save update preferences. Changes may not survive restart.
 # Context: update_settings
+updates-update-settings-macos-translocated-copy = macOS is running a temporary copy of Didcord, not the copy in your Applications folder. Quit Didcord, then in Finder move the original Didcord.app into Applications and open Didcord from Applications. Moving the app while Didcord is running, or with Terminal commands, does not clear App Translocation.
+# Context: update_settings
 updates-update-settings-download-update = Download update
 # Context: update_settings
 updates-update-settings-download-updates-in-the-background-restart-when-you-are-ready = Download updates in the background. Restart when you are ready. Didcord still checks at startup and periodically when this is off.

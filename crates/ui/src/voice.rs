@@ -796,9 +796,11 @@ impl MessagingUi {
 				}
 				row.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
 				let hovered = !dragging_any && (row.contains_pointer() || row.has_focus());
+				let mut body = rect;
+				body.max.x -= design::SCROLL_GAP;
 				if hovered {
 					ui.painter().rect_filled(
-						rect.shrink2(egui::vec2(0.0, 1.0)),
+						body.shrink2(egui::vec2(0.0, 1.0)),
 						8,
 						crate::design::row_highlight(ui, colors.hover, 1.0),
 					);
@@ -808,9 +810,8 @@ impl MessagingUi {
 				} else {
 					colors.muted
 				};
-				// Keep the avatar and LIVE pill clear of the row's rounded hover edge while
-				// the row itself still spans the full width for hit testing.
-				let content = rect.shrink2(egui::vec2(8.0, 0.0));
+				// Keep the avatar and LIVE pill clear of the row's rounded hover edge.
+				let content = body.shrink2(egui::vec2(8.0, 0.0));
 				let mut inner = ui.new_child(
 					egui::UiBuilder::new()
 						.max_rect(content)
@@ -4653,7 +4654,7 @@ impl MessagingUi {
 				let mut share_clicked = false;
 				ui.horizontal(|ui| {
 					ui.spacing_mut().item_spacing.x = 8.0;
-					let width = ((ui.available_width() - 4.0 * 8.0 - 24.0) / 4.0).max(24.0);
+					let width = ((ui.available_width() - 5.0 * 8.0 - 24.0) / 5.0).max(24.0);
 					camera_clicked = card_action(
 						ui,
 						width,
@@ -4755,6 +4756,24 @@ impl MessagingUi {
 					);
 					if sb_card_btn.clicked() {
 						self.soundboard.toggle(sb_card_btn.rect);
+					}
+					let anti_earrape = !self.voice_anti_earrape_disabled;
+					if card_action(
+						ui,
+						width,
+						crate::icons::Icon::ShieldWarning,
+						true,
+						anti_earrape,
+						if anti_earrape {
+							"Turn off anti-earrape mode"
+						} else {
+							"Turn on anti-earrape mode"
+						},
+						"Caps sudden loud spikes and sustained screaming bursts in voice playback.",
+					)
+					.clicked()
+					{
+						self.voice_anti_earrape_disabled = !self.voice_anti_earrape_disabled;
 					}
 				});
 				if camera_clicked && let Some(command) = state.set_call_camera(!camera) {

@@ -6,6 +6,8 @@ use crate::{
 };
 use opus2::{Channels, Decoder};
 
+const MAX_CONSECUTIVE_DECODE_ERRORS: u8 = 8;
+
 struct Speaker {
 	user: u64,
 	ssrc: u32,
@@ -16,6 +18,7 @@ struct Speaker {
 	length: usize,
 	activity: u8,
 	gain: crate::limiter::Ramp,
+	decode_errors: u8,
 }
 #[derive(Default)]
 pub(crate) struct Mixer {
@@ -53,6 +56,7 @@ impl Mixer {
 			length: 0,
 			activity: 0,
 			gain: crate::limiter::Ramp::default(),
+			decode_errors: 0,
 		});
 		Ok(())
 	}
@@ -83,6 +87,7 @@ impl Mixer {
 			speaker.length = 0;
 			speaker.activity = 0;
 			speaker.gain.reset();
+			speaker.decode_errors = 0;
 		}
 	}
 	pub fn take_loss_events(&mut self) -> u64 {
@@ -142,12 +147,28 @@ impl Mixer {
 					} else {
 						speaker.pcm.len()
 					};
-					let Ok(length) =
-						speaker
-							.decoder
-							.decode_float(opus, &mut speaker.pcm[..limit], decode_fec)
-					else {
-						continue;
+					let length = match speaker.decoder.decode_float(
+						opus,
+						&mut speaker.pcm[..limit],
+						decode_fec,
+					) {
+						Ok(length) if length <= limit => {
+							speaker.decode_errors = 0;
+							length
+						}
+						_ => {
+							speaker.decode_errors = speaker.decode_errors.saturating_add(1);
+							if speaker.decode_errors >= MAX_CONSECUTIVE_DECODE_ERRORS {
+								speaker.decode_errors = 0;
+								speaker.pcm.fill(0.0);
+								speaker.offset = 0;
+								speaker.length = 0;
+								if let Ok(fresh) = Decoder::new(48_000, Channels::Mono) {
+									speaker.decoder = fresh;
+								}
+							}
+							continue;
+						}
 					};
 					speaker.offset = 0;
 					speaker.length = length;

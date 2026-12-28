@@ -1021,7 +1021,9 @@ impl MessagingUi {
 									)
 								})
 								.inner;
+							// Stop just short of the scrollbar, as Discord does.
 							let row = rect.shrink2(egui::vec2(0.0, 1.0));
+							let row = row.with_max_x(row.right() - design::SCROLL_GAP);
 							if draggable && response.drag_started_by(egui::PointerButton::Primary) {
 								response.dnd_set_drag_payload(ChannelDrag(channel.id));
 							}
@@ -1114,12 +1116,31 @@ impl MessagingUi {
 									label.size().x + 12.0
 								});
 							let request = slot == Slot::Request;
+							let dm_close = dm_list && !request && matches!(channel.kind, 1 | 3);
+							let close_enabled = if channel.kind == 3 {
+								(state.demo || state.gateway_connected)
+									&& !state.group_action_pending()
+									&& !state.user_action_pending()
+							} else {
+								crate::profiles::actions_enabled(state)
+							};
+							let close_id = ui.make_persistent_id(("dm-row-close", channel.id));
+							let close_focused = ui
+								.ctx()
+								.memory(|memory| memory.focused())
+								.is_some_and(|id| id == close_id);
+							let close_width = if dm_close && (hovered || close_focused) {
+								28.0
+							} else {
+								0.0
+							};
+							let mut close_clicked = false;
 							let trailing = badge_width
-								+ if external.is_some() || request {
-									30.0
-								} else {
-									0.0
-								} + channel_marks::trailing(access);
+								+ close_width + if external.is_some() || request {
+								30.0
+							} else {
+								0.0
+							} + channel_marks::trailing(access);
 							let content = egui::Rect::from_min_max(
 								egui::pos2(highlight.left() + 8.0, row.top()),
 								egui::pos2(row.right() - 8.0 - trailing, row.bottom()),
@@ -1348,7 +1369,8 @@ impl MessagingUi {
 								let mut open = ui.new_child(
 									egui::UiBuilder::new()
 										.max_rect(egui::Rect::from_center_size(
-											row.right_center() - egui::vec2(18.0 + lane, 0.0),
+											row.right_center()
+												- egui::vec2(18.0 + lane + close_width, 0.0),
 											egui::Vec2::splat(28.0),
 										))
 										.layout(egui::Layout::left_to_right(egui::Align::Center)),
@@ -1390,7 +1412,10 @@ impl MessagingUi {
 							}
 							if let Some(label) = new_label {
 								let pos = row.right_center()
-									- egui::vec2(8.0 + lane + label.size().x, label.size().y * 0.5);
+									- egui::vec2(
+										8.0 + lane + close_width + label.size().x,
+										label.size().y * 0.5,
+									);
 								ui.painter().galley(pos, label, colors.muted);
 							}
 							if count > 0 {
@@ -1399,11 +1424,11 @@ impl MessagingUi {
 									row.right_center()
 										- egui::vec2(
 											20.0 + lane
-												+ if external.is_some() || request {
-													30.0
-												} else {
-													0.0
-												},
+												+ close_width + if external.is_some() || request {
+												30.0
+											} else {
+												0.0
+											},
 											0.0,
 										),
 									count,
@@ -1415,6 +1440,56 @@ impl MessagingUi {
 										colors.sidebar
 									},
 								);
+							}
+							if dm_close {
+								let close_rect = egui::Rect::from_center_size(
+									row.right_center() - egui::vec2(18.0, 0.0),
+									egui::vec2(28.0, 28.0),
+								);
+								let close = ui.interact(close_rect, close_id, egui::Sense::click());
+								let label = language.text(if channel.kind == 3 {
+									"group-menu-menu-leave-group"
+								} else {
+									"user-menu-contents-close-dm"
+								});
+								close.widget_info(|| {
+									egui::WidgetInfo::labeled(
+										egui::Role::Button,
+										close_enabled,
+										&label,
+									)
+								});
+								if hovered || close.hovered() || close.has_focus() {
+									if close.hovered() || close.has_focus() {
+										ui.painter().rect_filled(close_rect, 6, colors.hover);
+									}
+									crate::icons::paint(
+										ui.painter(),
+										crate::icons::Icon::Close,
+										egui::Rect::from_center_size(
+											close_rect.center(),
+											egui::Vec2::splat(crate::icons::button_glyph_size(
+												28.0,
+											)),
+										),
+										if !close_enabled {
+											colors.muted.gamma_multiply(0.5)
+										} else if close.hovered() || close.has_focus() {
+											colors.text_strong
+										} else {
+											colors.muted
+										},
+									);
+								}
+								if close.on_hover_text(label).clicked() {
+									close_clicked = true;
+									if close_enabled && channel.kind == 3 {
+										self.group_menu.open(state, channel, false);
+									} else if close_enabled {
+										self.user_action =
+											Some(crate::user_menu::Action::CloseDm(channel.id));
+									}
+								}
 							}
 							if let Some(glyph) = glyph {
 								channel_marks::paint(ui.painter(), access, row, glyph, name_color);
@@ -1480,10 +1555,10 @@ impl MessagingUi {
 							if channel.guild.is_some() {
 								self.channel_menu.context(&response, state, channel, view);
 							}
-							if enabled {
+							if enabled && !close_clicked {
 								self.preload.conversation(&response, || Some(channel.id));
 							}
-							if enabled && response.clicked() {
+							if enabled && response.clicked() && !close_clicked {
 								selected = Some(channel.id);
 							}
 							if !enabled

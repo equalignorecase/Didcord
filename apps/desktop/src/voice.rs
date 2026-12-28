@@ -1189,6 +1189,7 @@ impl Voice {
 			let user_volumes = ui.voice_user_volumes();
 			let stream_volume = ui.voice_stream_volume();
 			let output_volume = ui.voice_gain.output_percent;
+			let anti_earrape = !ui.voice_anti_earrape_disabled;
 			let activity_threshold_db = ui
 				.voice_processing
 				.effective()
@@ -1200,6 +1201,7 @@ impl Voice {
 					&& control.user_volumes == user_volumes
 					&& control.stream_volume == stream_volume
 					&& control.output_volume == output_volume
+					&& control.anti_earrape == anti_earrape
 					&& control.activity_threshold_db == activity_threshold_db
 				{
 					false
@@ -1209,6 +1211,7 @@ impl Voice {
 					control.user_volumes = user_volumes;
 					control.stream_volume = stream_volume;
 					control.output_volume = output_volume;
+					control.anti_earrape = anti_earrape;
 					control.activity_threshold_db = activity_threshold_db;
 					true
 				}
@@ -1950,6 +1953,7 @@ impl Voice {
 			user_volumes: ui.voice_user_volumes(),
 			stream_volume: ui.voice_stream_volume(),
 			output_volume: ui.voice_gain.output_percent,
+			anti_earrape: !ui.voice_anti_earrape_disabled,
 		});
 		let remote_video: Arc<std::sync::Mutex<RemotePictures>> =
 			Arc::new(std::sync::Mutex::new(Vec::new()));
