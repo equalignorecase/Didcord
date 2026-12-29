@@ -2075,8 +2075,8 @@ impl Picker {
 							// A window narrower than the default must not write an
 							// out-of-range preference; the display clamps separately.
 							if (response.dragged() || response.drag_stopped())
-								&& room >= min_width
-								&& let Some((start, Some(origin), moved)) = ui.data(|data| {
+								&& room >= min_width && let Some((start, Some(origin), moved)) = ui
+								.data(|data| {
 									data.get_temp::<(f32, Option<egui::Pos2>, bool)>(anchor_id)
 								}) {
 								// The release ends the drag: a move after it in the same

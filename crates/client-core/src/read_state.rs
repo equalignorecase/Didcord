@@ -1220,12 +1220,11 @@ impl State {
 							.entries
 							.get(channel)
 							.map_or(0, |(_, current)| *current)
-							== *epoch
-							&& self
-								.read_state
-								.row(*channel)
-								.flatten()
-								.is_none_or(|id| id < *target)
+							== *epoch && self
+							.read_state
+							.row(*channel)
+							.flatten()
+							.is_none_or(|id| id < *target)
 					}) {
 					self.read_state.status = Some((
 						*channel,

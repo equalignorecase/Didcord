@@ -870,8 +870,7 @@ pub fn show(
 								large_thumbnail(embed).filter(|_| count == 1 && playable.is_none());
 							let thumbnail = embed.thumbnail.as_ref().filter(|_| {
 								playable.is_none()
-									&& large.is_none()
-									&& ui.available_width() >= 300.0
+									&& large.is_none() && ui.available_width() >= 300.0
 							});
 							let body_width = (ui.available_width()
 								- if thumbnail.is_some() { 96.0 } else { 0.0 })
@@ -1084,8 +1083,7 @@ pub fn show(
 								clip_preview(ui, clip, images, demo);
 							}
 							if playable.is_none()
-								&& thumbnail.is_none()
-								&& large.is_none()
+								&& thumbnail.is_none() && large.is_none()
 								&& let Some(image) = &embed.thumbnail
 							{
 								image_preview(

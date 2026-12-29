@@ -197,8 +197,7 @@ impl Source {
 					match total {
 						Some(total)
 							if response.status() == wreq::StatusCode::OK
-								&& start == 0
-								&& total > 0
+								&& start == 0 && total > 0
 								&& total <= CHUNK =>
 						{
 							(total, total)

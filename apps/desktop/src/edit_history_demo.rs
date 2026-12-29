@@ -157,8 +157,7 @@ impl eframe::App for EvidenceApp {
 				}
 				if std::fs::metadata(&output)
 					.map_err(|error| error.to_string())?
-					.len()
-					!= encoded.len() as u64
+					.len() != encoded.len() as u64
 				{
 					return Err("Screenshot file is shorter than the encoded PNG".into());
 				}

@@ -540,8 +540,7 @@ impl PermissionsUi {
 							dialog::hint(ui, "channel-access-unavailable");
 							retry = ui.button(translate("channel-menu-show-retry")).clicked();
 						} else if state.can_lookup_channel_members(channel.id)
-							&& !query.is_empty()
-							&& (!current || !lookup.finished)
+							&& !query.is_empty() && (!current || !lookup.finished)
 						{
 							dialog::hint(ui, "loading-people");
 						} else if count == 0 {
@@ -565,8 +564,7 @@ impl PermissionsUi {
 					.map(Id)
 					.filter(|&id| {
 						id.0 != 0
-							&& id != guild
-							&& allowed((1, id))
+							&& id != guild && allowed((1, id))
 							&& !roles.iter().any(|r| r.id == id)
 							&& !rows.iter().any(|o| o.id == id && o.kind != 1)
 					});

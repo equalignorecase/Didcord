@@ -336,9 +336,8 @@ impl InboxUi {
 														});
 													let gap = ui.spacing().item_spacing.x;
 													let actions = 56.0
-														+ gap * 2.0
-														+ badge_width
-															.map_or(0.0, |width| width + gap);
+														+ gap * 2.0 + badge_width
+														.map_or(0.0, |width| width + gap);
 													let context_width =
 														(ui.available_width() - actions).max(20.0);
 													ui.vertical(|ui| {
@@ -620,8 +619,7 @@ fn message_preview(
 					colors.muted,
 				)
 				.size()
-				.x
-				+ 6.0;
+				.x + 6.0;
 			crate::timeline::compact_header(
 				ui,
 				column,

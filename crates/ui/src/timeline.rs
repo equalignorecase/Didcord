@@ -4304,11 +4304,10 @@ impl TimelineView {
 												&& !(self.hide_media_links
 													&& crate::embeds::standalone_media_links(
 														message,
-													)
-													&& !crate::embeds::linked_media_folded(
-														ui.ctx(),
-														message,
-													)) {
+													) && !crate::embeds::linked_media_folded(
+													ui.ctx(),
+													message,
+												)) {
 												let jumbo = formatted.jumbo();
 												text_line = ui
 													.scope(|ui| {
@@ -4425,8 +4424,8 @@ impl TimelineView {
 												|a: &model::Attachment| {
 													!media
 														&& crate::embeds::attachment_spoiler(a)
-														&& !before.2.contains(&a.id)
-														&& !(blur_spoilers && is_blur_media(a))
+														&& !before.2.contains(&a.id) && !(blur_spoilers
+														&& is_blur_media(a))
 												};
 											let show_reveal_button = embed_concealed
 												|| (!message.extra_content.components_v2
@@ -4537,9 +4536,8 @@ impl TimelineView {
 													&& state.can_clear_embeds(
 														message.channel,
 														message.id,
-													)
-													&& !message.embeds.is_empty()
-													&& !message.embeds_suppressed
+													) && !message.embeds.is_empty() && !message
+													.embeds_suppressed
 												{
 													let block = egui::Rect::from_min_max(
 														egui::pos2(ui.max_rect().left(), embed_top),
@@ -4609,10 +4607,10 @@ impl TimelineView {
 													}
 												}
 											}
-											if before != (text, media, revealed_attachments.clone()) {
+											if before != (text, media, revealed_attachments.clone())
+											{
 												if text == 0
-													&& !media
-													&& revealed_attachments.is_empty()
+													&& !media && revealed_attachments.is_empty()
 												{
 													self.revealed.remove(&id);
 												} else {
@@ -4655,12 +4653,10 @@ impl TimelineView {
 														.show(|ui| {
 															ui.set_min_width(220.0);
 															ui.set_max_width(420.0);
-															let max_height = (ui
-																.ctx()
-																.viewport_rect()
-																.height()
-																- 120.0)
-																.max(160.0);
+															let max_height =
+																(ui.ctx().viewport_rect().height()
+																	- 120.0)
+																	.max(160.0);
 															egui::ScrollArea::vertical()
 																.max_height(max_height)
 																.auto_shrink([false, true])
@@ -6972,8 +6968,10 @@ mod tests {
 								.iter()
 								.map(|row| {
 									let left = text.pos.x
-										+ row.pos.x
-										+ row.glyphs.first().map_or(0.0, |glyph| glyph.pos.x);
+										+ row.pos.x + row
+										.glyphs
+										.first()
+										.map_or(0.0, |glyph| glyph.pos.x);
 									let top = text.pos.y + row.pos.y;
 									egui::Rect::from_min_max(
 										egui::pos2(left, top),

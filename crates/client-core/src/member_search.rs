@@ -250,11 +250,10 @@ impl State {
 				if rows.len() <= LIMIT
 					&& rows.iter().all(|m| {
 						m.valid() && m.roles.len() <= model::permissions::MAX_MEMBER_ROLES
-					})
-					&& (request.users.is_empty()
-						|| rows
-							.iter()
-							.all(|member| request.users.contains(&member.user.id)))
+					}) && (request.users.is_empty()
+					|| rows
+						.iter()
+						.all(|member| request.users.contains(&member.user.id)))
 					&& rows.iter().map(Member::bytes).sum::<usize>() <= MAX_BYTES =>
 			{
 				if request.slot == 1 {

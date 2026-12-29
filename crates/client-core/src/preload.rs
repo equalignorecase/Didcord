@@ -162,11 +162,10 @@ impl<K: Copy + PartialEq> Intent<K> {
 			|| self.attempts.iter().any(|(known, known_version, at)| {
 				(*known, *known_version) == (target, version)
 					&& now.saturating_duration_since(*at) < ATTEMPT_AGE
-			})
-			|| (cooldown
-				&& self.failed.iter().any(|(known, at)| {
-					*known == target && now.saturating_duration_since(*at) < FAILED_COOLDOWN
-				})) {
+			}) || (cooldown
+			&& self.failed.iter().any(|(known, at)| {
+				*known == target && now.saturating_duration_since(*at) < FAILED_COOLDOWN
+			})) {
 			return None;
 		}
 		self.attempts.retain(|(known, ..)| *known != target);

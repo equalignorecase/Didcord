@@ -975,10 +975,10 @@ impl RichActivity {
 				.is_none_or(|at| at <= MAX_ACTIVITY_TIMESTAMP)
 			&& self.ends_at.is_none_or(|end| {
 				end <= MAX_ACTIVITY_TIMESTAMP && self.started_at.is_none_or(|start| end > start)
-			})
-			&& self.sync_id.as_deref().is_none_or(|id| {
-				id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
-			})
+			}) && self
+			.sync_id
+			.as_deref()
+			.is_none_or(|id| id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric()))
 	}
 	pub fn heap_bytes(&self) -> usize {
 		self.name.capacity()

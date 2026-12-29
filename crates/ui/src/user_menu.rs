@@ -493,18 +493,17 @@ pub(super) fn contents(
 			group.guild.is_none()
 				&& group.kind == 3
 				&& group.recipients.iter().any(|member| member.id == user.id)
-		})
-		&& ui
-			.add_enabled(
-				enabled && !state.group_action_pending(),
-				egui::Button::new(
-					egui::RichText::new(crate::i18n::translate(
-						"user-menu-contents-remove-from-group",
-					))
-					.color(colors.danger),
-				),
-			)
-			.clicked()
+		}) && ui
+		.add_enabled(
+			enabled && !state.group_action_pending(),
+			egui::Button::new(
+				egui::RichText::new(crate::i18n::translate(
+					"user-menu-contents-remove-from-group",
+				))
+				.color(colors.danger),
+			),
+		)
+		.clicked()
 	{
 		*action = Some(Action::RemoveFromGroup {
 			channel: group.id,
