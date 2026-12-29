@@ -3598,6 +3598,7 @@ impl State {
 				Ok(())
 			}
 			Event::RecipientRemoved { channel, user } => {
+				self.observe_group_recipient(channel, user, false);
 				if self.user.as_ref().is_some_and(|u| u.id == user) {
 					self.end_voice_channel(channel);
 					self.read_state.forget(channel);
@@ -3613,34 +3614,7 @@ impl State {
 					}
 					return;
 				}
-				if let Some(index) = self
-					.channel_index(channel)
-					.filter(|&index| self.channels[index].guild.is_none())
-				{
-					let c = &mut self.channels[index];
-					c.recipients.retain(|u| u.id != user);
-					for (id, participants) in &mut self.voice.dm_participants {
-						if *id == channel {
-							participants.retain(|p| p.user != user);
-						}
-					}
-					for (id, ringing) in &mut self.voice.dm_ringing {
-						if *id == channel {
-							ringing.retain(|id| *id != user);
-						}
-					}
-					if let Some(call) = &mut self.voice.active
-						&& call.channel == channel
-					{
-						call.participants.retain(|p| p.user != user);
-						if call.watching == Some(user) {
-							call.watching = None;
-						}
-					}
-					if self.selected == Some(channel) && self.members.is_some() {
-						let _ = self.request_members();
-					}
-				}
+				self.remove_dm_recipient(channel, user);
 				Ok(())
 			}
 			Event::MemberPresence { .. }

@@ -13,10 +13,29 @@ impl DiscordApi {
 			return Err(Failure::Protocol);
 		}
 		let channel = action.channel();
+		if let Action::RemoveRecipient { user, .. } = action {
+			let body = self
+				.request_limited(
+					Method::DELETE,
+					&format!("/channels/{channel}/recipients/{user}"),
+					None,
+					1024,
+				)
+				.await
+				.map_err(|failure| {
+					if failure == Failure::Capacity {
+						Failure::Ambiguous
+					} else {
+						failure
+					}
+				})?;
+			return body.is_empty().then_some(None).ok_or(Failure::Ambiguous);
+		}
 		let leaving = matches!(action, Action::Leave(_));
 		let renaming = matches!(&action, Action::Edit { name: Some(_), .. });
 		let payload = match action {
 			Action::Leave(_) => None,
+			Action::RemoveRecipient { .. } => unreachable!(),
 			Action::Edit { name, icon, .. } => {
 				let mut body = serde_json::json!({});
 				if let Some(name) = name {

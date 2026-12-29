@@ -2201,6 +2201,7 @@ user-menu-contents-add-friend-nickname = เพิ่มชื่อเล่น
 user-menu-contents-add-note = เพิ่มโน้ต
 user-menu-contents-block = บล็อก
 user-menu-contents-close-dm = ปิดแชตส่วนตัว
+user-menu-contents-remove-from-group = ลบออกจากกลุ่ม
 user-menu-contents-edit-friend-nickname = แก้ไขชื่อเล่นเพื่อน
 user-menu-contents-mention = กล่าวถึง (@mention)
 user-menu-contents-mute-conversation = ปิดเสียงการสนทนา

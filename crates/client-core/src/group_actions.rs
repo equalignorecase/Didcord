@@ -9,6 +9,11 @@ pub const MAX_ICON_DATA_URI: usize = 22 + 4 * (256_usize * 1024).div_ceil(3);
 
 pub enum Action {
 	Leave(Id),
+	/// Removes another member; the owner's own account leaves through `Leave`.
+	RemoveRecipient {
+		channel: Id,
+		user: Id,
+	},
 	Edit {
 		channel: Id,
 		name: Option<String>,
@@ -19,13 +24,16 @@ pub enum Action {
 impl Action {
 	pub fn channel(&self) -> Id {
 		match self {
-			Self::Leave(channel) | Self::Edit { channel, .. } => *channel,
+			Self::Leave(channel)
+			| Self::Edit { channel, .. }
+			| Self::RemoveRecipient { channel, .. } => *channel,
 		}
 	}
 	pub fn valid(&self) -> bool {
 		self.channel().0 != 0
 			&& match self {
 				Self::Leave(_) => true,
+				Self::RemoveRecipient { user, .. } => user.0 != 0,
 				Self::Edit { name, icon, .. } => {
 					(name.is_some() || !matches!(icon, Patch::Absent))
 						&& name.as_ref().is_none_or(|name| {
@@ -58,11 +66,25 @@ pub enum Event {
 		result: Result<Option<ChannelPatch>, Failure>,
 	},
 }
+#[derive(Clone, Copy)]
+enum PendingKind {
+	Leave,
+	Edit { renaming: bool },
+	RemoveRecipient(Id),
+}
+
+#[derive(Clone, Copy)]
+struct Pending {
+	channel: Id,
+	request: u64,
+	kind: PendingKind,
+	observed: bool,
+}
+
 #[derive(Default)]
 pub struct Actions {
 	sequence: u64,
-	// channel, request, leaving, renaming, newer service change observed
-	pending: Option<(Id, u64, bool, bool, bool)>,
+	pending: Option<Pending>,
 	status: Option<(Id, &'static str)>,
 	completed: Option<(Id, u64, bool)>,
 }
@@ -106,6 +128,49 @@ impl State {
 	pub fn is_group_dm(&self, channel: Id) -> bool {
 		self.channel(channel)
 			.is_some_and(|c| c.guild.is_none() && c.kind == 3)
+	}
+	pub(crate) fn remove_dm_recipient(&mut self, channel: Id, user: Id) {
+		let Some(index) = self
+			.channel_index(channel)
+			.filter(|&index| self.channels[index].guild.is_none())
+		else {
+			return;
+		};
+		self.channels[index].recipients.retain(|u| u.id != user);
+		for (id, participants) in &mut self.voice.dm_participants {
+			if *id == channel {
+				participants.retain(|p| p.user != user);
+			}
+		}
+		for (id, ringing) in &mut self.voice.dm_ringing {
+			if *id == channel {
+				ringing.retain(|id| *id != user);
+			}
+		}
+		if let Some(call) = &mut self.voice.active
+			&& call.channel == channel
+		{
+			call.participants.retain(|p| p.user != user);
+			if call.watching == Some(user) {
+				call.watching = None;
+			}
+		}
+		if self.selected == Some(channel) && self.members.is_some() {
+			let _ = self.request_members();
+		}
+	}
+	pub fn remove_group_recipient(&mut self, channel: Id, user: Id) -> Option<Command> {
+		let owner = self.user.as_ref()?.id;
+		if self.selected != Some(channel)
+			|| user == owner
+			|| !self.channel(channel).is_some_and(|group| {
+				group.guild.is_none()
+					&& group.kind == 3
+					&& group.recipients.iter().any(|member| member.id == user)
+			}) {
+			return None;
+		}
+		self.request_group_action(Action::RemoveRecipient { channel, user })
 	}
 	pub fn leave_group_reason(&self, channel: Id) -> Option<&'static str> {
 		if !self.is_group_dm(channel) {
@@ -160,30 +225,45 @@ impl State {
 		}
 		self.group_actions.sequence = self.group_actions.sequence.wrapping_add(1);
 		let request = self.group_actions.sequence;
-		self.group_actions.pending = Some((
+		self.group_actions.pending = Some(Pending {
 			channel,
 			request,
-			matches!(action, Action::Leave(_)),
-			matches!(&action, Action::Edit { name: Some(_), .. }),
-			false,
-		));
+			kind: match &action {
+				Action::Leave(_) => PendingKind::Leave,
+				Action::Edit { name, .. } => PendingKind::Edit {
+					renaming: name.is_some(),
+				},
+				Action::RemoveRecipient { user, .. } => PendingKind::RemoveRecipient(*user),
+			},
+			observed: false,
+		});
 		self.group_actions.status = None;
 		self.group_actions.completed = None;
 		Some(Command::GroupAction { action, request })
 	}
 	pub(crate) fn cancel_group_action(&mut self) {
-		if let Some((channel, request, _, _, _)) = self.group_actions.pending.take() {
-			self.group_actions.status =
-				Some((channel, "Outcome unknown; check Discord before retrying"));
-			self.group_actions.completed = Some((channel, request, false));
+		if let Some(pending) = self.group_actions.pending.take() {
+			self.group_actions.status = Some((
+				pending.channel,
+				"Outcome unknown; check Discord before retrying",
+			));
+			self.group_actions.completed = Some((pending.channel, pending.request, false));
 		}
 	}
 	pub(crate) fn observe_group_change(&mut self, channel: Id, recreated: bool) {
-		if let Some((target, _, leaving, _, observed)) = &mut self.group_actions.pending
-			&& *target == channel
-			&& (recreated || !*leaving)
+		if let Some(pending) = &mut self.group_actions.pending
+			&& pending.channel == channel
+			&& (recreated || matches!(pending.kind, PendingKind::Edit { .. }))
 		{
-			*observed = true;
+			pending.observed = true;
+		}
+	}
+	pub(crate) fn observe_group_recipient(&mut self, channel: Id, user: Id, added: bool) {
+		if let Some(pending) = &mut self.group_actions.pending
+			&& pending.channel == channel
+			&& matches!(pending.kind, PendingKind::RemoveRecipient(target) if !added && target == user)
+		{
+			pending.observed = true;
 		}
 	}
 	pub(crate) fn apply_group_action(&mut self, event: Event) -> Result<(), &'static str> {
@@ -192,20 +272,17 @@ impl State {
 			request,
 			result,
 		} = event;
-		let Some((target, sequence, leaving, renaming, observed)) = self.group_actions.pending
-		else {
+		let Some(pending) = self.group_actions.pending else {
 			return Ok(());
 		};
-		if channel != target || request != sequence {
+		if channel != pending.channel || request != pending.request {
 			return Ok(());
 		}
 		self.group_actions.pending = None;
-		let result = result.and_then(|patch| {
-			if leaving && patch.is_none() {
-				return Ok(None);
-			}
-			if !leaving
-				&& patch.as_ref().is_some_and(|p| {
+		let result = result.and_then(|patch| match pending.kind {
+			PendingKind::Leave | PendingKind::RemoveRecipient(_) if patch.is_none() => Ok(None),
+			PendingKind::Edit { renaming }
+				if patch.as_ref().is_some_and(|p| {
 					p.id == channel
 						&& match &p.name {
 							Patch::Value(name) => {
@@ -222,22 +299,29 @@ impl State {
 						Patch::Null => true,
 						Patch::Absent => false,
 					}
-				}) {
+				}) =>
+			{
 				Ok(patch)
-			} else {
-				Err(Failure::Ambiguous)
 			}
+			_ => Err(Failure::Ambiguous),
 		});
 		self.group_actions.completed = Some((channel, request, result.is_ok()));
-		let status = match result {
-			Err(failure) => {
+		let status = match (result, pending.kind) {
+			(Err(failure), _) => {
 				if failure.ends_session() {
 					self.fail(failure);
 				}
 				failure.label()
 			}
-			Ok(_) if observed => "Request completed; latest group settings shown",
-			Ok(Some(patch)) => {
+			(Ok(_), PendingKind::RemoveRecipient(user)) => {
+				if !pending.observed && self.is_group_dm(channel) {
+					self.remove_dm_recipient(channel, user);
+					self.invalidate_navigation();
+				}
+				"Member removed"
+			}
+			(Ok(_), _) if pending.observed => "Request completed; latest group settings shown",
+			(Ok(Some(patch)), _) => {
 				if let Some(group) = self
 					.channels
 					.iter_mut()
@@ -254,7 +338,7 @@ impl State {
 				}
 				"Group updated"
 			}
-			Ok(None) => {
+			(Ok(None), _) => {
 				self.remove_channels(&std::collections::BTreeSet::from([channel]));
 				if self.selected == Some(channel) {
 					self.arrived_home();
@@ -474,5 +558,64 @@ mod tests {
 			}),
 		});
 		assert_eq!(state.group_action_completed(Id(10), request), None);
+	}
+
+	#[test]
+	fn removing_a_member_needs_a_current_member_and_applies_only_a_confirmed_write() {
+		let mut state = state();
+		let make_user = |id| model::User {
+			id: Id(id),
+			name: format!("Synthetic {id}"),
+			avatar: None,
+			webhook: false,
+			kind: Default::default(),
+			discriminator: 0,
+			username: None,
+			primary_guild: None,
+			cosmetics: None,
+		};
+		let owner = make_user(1);
+		let member = make_user(2);
+		let stranger = make_user(3);
+		state.user = Some(owner.clone());
+		state.channels[0].recipients = vec![owner.clone(), member.clone()];
+		// The signed-in account leaves through Leave, and only members of the open group qualify.
+		assert!(state.remove_group_recipient(Id(10), owner.id).is_none());
+		assert!(state.remove_group_recipient(Id(10), stranger.id).is_none());
+		state.selected = Some(Id(11));
+		assert!(state.remove_group_recipient(Id(10), member.id).is_none());
+		state.selected = Some(Id(10));
+		// A rejected write leaves the roster as it was.
+		let remove = state.remove_group_recipient(Id(10), member.id).unwrap();
+		finish(&mut state, remove, Err(Failure::Forbidden));
+		assert!(
+			state
+				.channel(Id(10))
+				.unwrap()
+				.recipients
+				.iter()
+				.any(|user| user.id == member.id)
+		);
+		// A confirmed write removes the member locally when the gateway has not yet said so,
+		// with the rest of their group state. A late add event for them is not that removal.
+		state.voice.dm_ringing.push((Id(10), vec![member.id]));
+		let remove = state.remove_group_recipient(Id(10), member.id).unwrap();
+		state.apply(Envelope {
+			generation: state.generation,
+			event: CoreEvent::RecipientAdded {
+				channel: Id(10),
+				user: member.clone(),
+			},
+		});
+		finish(&mut state, remove, Ok(None));
+		assert!(
+			!state
+				.channel(Id(10))
+				.unwrap()
+				.recipients
+				.iter()
+				.any(|user| user.id == member.id)
+		);
+		assert_eq!(state.voice.dm_ringing, [(Id(10), vec![])]);
 	}
 }
