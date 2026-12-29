@@ -3011,3 +3011,22 @@ reading-chat-reading-settings-show-attachment-media = แสดงรูปภ�
 reading-chat-reading-settings-show-attachment-media-description = แสดงรูปภาพและวิดีโอที่อัปโหลดไปยัง Discord เมื่อปิดจะแสดงเป็นการ์ดไฟล์และไม่ดาวน์โหลดจนกว่าจะเปิดดู
 folded-media-show-preview = แสดงตัวอย่าง
 folded-media-link-preview = ตัวอย่างลิงก์
+
+# Spotify Listen Along & Playback Controls
+settings-activity-spotify-group = การเล่น Spotify
+settings-activity-spotify-listen-along = ฟังไปด้วยกันและการควบคุมการเล่น
+settings-activity-spotify-listen-along-description = เมื่อเปิด การ์ด Spotify ของเพื่อนจะมีปุ่มฟังไปด้วยกันเพื่อเริ่มเล่นเพลงเดียวกันตามเวลาจริง และการ์ด Spotify ของคุณเองจะมีปุ่มเล่น หยุด ข้าม และย้อนกลับ ต้องใช้ Spotify Premium และอุปกรณ์ที่เปิดใช้งานอยู่ Didcord เก็บโทเค็น Spotify ไว้ในหน่วยความจำของเซสชันนี้เท่านั้นและส่งไปยัง api.spotify.com เท่านั้น
+spotify-listen-along = ฟังไปด้วยกัน
+spotify-stop-listening-along = หยุดฟังไปด้วยกัน
+spotify-play = เล่น
+spotify-pause = หยุดชั่วคราว
+spotify-next-track = เพลงถัดไป
+spotify-previous-track = เพลงก่อนหน้า
+spotify-notice-started = กำลังฟังไปด้วยกัน การเล่นจะติดตามการเปลี่ยนเพลงของเพื่อน
+spotify-notice-stopped = หยุดฟังไปด้วยกันแล้ว
+spotify-notice-premium-required = ต้องใช้ Spotify Premium และสิทธิ์ควบคุมการเล่น โปรดตรวจสอบบัญชี Spotify ที่เชื่อมไว้ในตั้งค่า Discord
+spotify-notice-no-active-device = ไม่พบอุปกรณ์ Spotify ที่ใช้งานอยู่ เปิด Spotify บนมือถือ คอมพิวเตอร์ หรือลำโพงแล้วลองใหม่
+spotify-notice-expired = สิทธิ์เข้าถึง Spotify หมดอายุ ลองใหม่อีกครั้งสักครู่
+spotify-notice-rate-limited = Spotify จำกัดอัตราคำขอ โปรดรอสักครู่แล้วลองใหม่
+spotify-notice-unavailable = ไม่พบบัญชี Spotify ที่เชื่อมไว้สำหรับการควบคุมการเล่น
+spotify-notice-failed = ไม่สามารถเริ่มหรือดำเนินการเล่น Spotify ต่อได้

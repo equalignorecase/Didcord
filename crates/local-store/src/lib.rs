@@ -117,6 +117,8 @@ pub struct AppPreferences {
 	pub spoiler_media_style: model::SpoilerMediaStyle,
 	/// Link previews, linked media and uploaded media that draw by themselves.
 	pub link_media: model::LinkMediaPreferences,
+	/// Device-local opt-in to Spotify Listen Along and playback controls.
+	pub spotify_listen_along: bool,
 	/// Request a conversation's page while the pointer rests on it. Off unless the owner turns
 	/// it on: the official client makes no such requests. A saved value is kept as it is.
 	pub preload_on_hover: bool,
@@ -206,6 +208,7 @@ impl Default for AppPreferences {
 			keep_edit_history: false,
 			spoiler_media_style: model::SpoilerMediaStyle::default(),
 			link_media: model::LinkMediaPreferences::default(),
+			spotify_listen_along: false,
 			preload_on_hover: false,
 			auto_idle: true,
 			hide_title_bar: false,

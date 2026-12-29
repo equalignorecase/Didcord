@@ -5408,3 +5408,22 @@ reading-chat-reading-settings-show-attachment-media = Show uploaded images and v
 reading-chat-reading-settings-show-attachment-media-description = Show images and videos uploaded to Discord. When off, they appear as file cards and nothing is downloaded until you open them.
 folded-media-show-preview = Show preview
 folded-media-link-preview = Link preview
+
+# Spotify Listen Along & Playback Controls
+settings-activity-spotify-group = Spotify playback
+settings-activity-spotify-listen-along = Listen Along and playback controls
+settings-activity-spotify-listen-along-description = When on, a friend's Spotify card offers Listen Along, which starts the same track at the same position on your Spotify device and follows their track changes, and your own Spotify card gains play, pause, next and previous controls. Playback control needs Spotify Premium and an active device. Didcord keeps the Spotify access token only in memory for this session and never saves or sends it anywhere except api.spotify.com.
+spotify-listen-along = Listen Along
+spotify-stop-listening-along = Stop listening along
+spotify-play = Play
+spotify-pause = Pause
+spotify-next-track = Next track
+spotify-previous-track = Previous track
+spotify-notice-started = You're listening along. Playback follows your friend's track changes.
+spotify-notice-stopped = Stopped listening along.
+spotify-notice-premium-required = Spotify Premium and playback permission are required. Check the Spotify account linked in your Discord settings.
+spotify-notice-no-active-device = No active Spotify device found. Open Spotify on a phone, computer or speaker, then try again.
+spotify-notice-expired = Your Spotify access expired. Try again in a moment.
+spotify-notice-rate-limited = Spotify is rate limiting these requests. Wait a moment, then try again.
+spotify-notice-unavailable = No linked Spotify account is available for playback control.
+spotify-notice-failed = Spotify playback could not start or continue.
