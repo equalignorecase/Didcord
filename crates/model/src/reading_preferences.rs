@@ -5,6 +5,8 @@ pub struct ReadingPreferences {
 	/// Server rail width; bounded so 40px tiles remain usable.
 	pub rail_width: u16,
 	pub sidebar_width: u16,
+	/// Expression picker popout width, dragged from its left edge like Discord.
+	pub picker_width: u16,
 	/// Member list and search result pane width.
 	pub member_width: u16,
 	/// Member list in servers; direct and group messages keep their own choice.
@@ -30,6 +32,7 @@ impl Default for ReadingPreferences {
 			zoom_percent: 100,
 			rail_width: 64,
 			sidebar_width: 236,
+			picker_width: 424,
 			member_width: 240,
 			show_members: true,
 			show_members_dms: true,
@@ -47,6 +50,7 @@ impl Default for ReadingPreferences {
 }
 impl ReadingPreferences {
 	pub const DOUBLE_CLICK_REACTIONS: [&'static str; 6] = ["❤️", "👍", "😂", "🎉", "😮", "😢"];
+	pub const PICKER_WIDTH_RANGE: std::ops::RangeInclusive<u16> = 424..=u16::MAX;
 
 	pub fn double_click_emoji(self) -> &'static str {
 		Self::DOUBLE_CLICK_REACTIONS
@@ -59,6 +63,7 @@ impl ReadingPreferences {
 		(50..=150).contains(&self.zoom_percent)
 			&& (48..=96).contains(&self.rail_width)
 			&& (190..=360).contains(&self.sidebar_width)
+			&& Self::PICKER_WIDTH_RANGE.contains(&self.picker_width)
 			&& (180..=360).contains(&self.member_width)
 			&& self.message_density <= 2
 			&& (80..=140).contains(&self.message_text_percent)

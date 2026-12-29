@@ -118,7 +118,10 @@ impl eframe::App for Preview {
 		let ctx = ui.ctx().clone();
 		ui::design::paint_backdrop(&ctx);
 		// Only synthetic fixtures execute these commands; no service adapters exist here.
-		for command in self.messaging.show(ui, &mut self.state) {
+		let mut commands = self.messaging.show(ui, &mut self.state);
+		// Star changes are collected after the widgets, as the app host does.
+		commands.extend(self.state.take_gif_favorites_command());
+		for command in commands {
 			let event = match command {
 				client_core::Command::ApplicationCommands {
 					channel,
@@ -936,6 +939,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 		})
 		.unwrap_or_default();
 	let light = args.iter().any(|arg| arg == "--light");
+	let picker_width = value("--picker-width=")
+		.map(str::parse::<u16>)
+		.transpose()?;
+	if picker_width
+		.is_some_and(|width| !model::ReadingPreferences::PICKER_WIDTH_RANGE.contains(&width))
+	{
+		return Err("Picker width out of range".into());
+	}
 	let toasts = args.iter().any(|arg| arg == "--toasts");
 	let transparency = value("--transparency=").map(str::parse::<u8>).transpose()?;
 	if transparency.is_some_and(|amount| amount > 100) {
@@ -1283,6 +1294,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 					},
 				);
 			}
+			if let Some(picker_width) = picker_width {
+				messaging.reading_preferences.picker_width = picker_width;
+			}
 			messaging.transparency_blur = transparency.is_some();
 			messaging.transparency = transparency.unwrap_or(0);
 			messaging.tray_available = platform::tray::supported();
@@ -1331,6 +1345,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 			} else if page == "stickers" {
 				test_support::seed_stickers(&mut state);
 				messaging.preview_sticker_picker();
+			} else if page == "gifs" {
+				let favorites: Vec<_> = test_support::gif_page(None)
+					.gifs
+					.into_iter()
+					.skip(2)
+					.take(5)
+					.collect();
+				state.restore_gif_favorites(favorites);
+				messaging.preview_gif_picker("trending");
 			} else if page == "collectibles" {
 				// Synthetic cosmetics: the UI draws their artwork locally, offline. They are
 				// opt-in, so this page turns all four on.

@@ -648,6 +648,7 @@ emoji-picker-gif-home-loading-trending-categories = กำลังโหลด�
 emoji-picker-popup-back-to-gif-categories = กลับไปยังหมวดหมู่ GIF
 emoji-picker-popup-cannot-add-this-reaction-right-now = ไม่สามารถเพิ่มปฏิกิริยานี้ได้ในขณะนี้
 emoji-picker-popup-click-a-gif-to-send-it-right-away = คลิกที่ GIF เพื่อส่งทันที
+emoji-picker-popup-drag-to-resize = ลากเพื่อปรับขนาด
 emoji-picker-popup-emoji = อิโมจิ
 emoji-picker-popup-frequently-used = ใช้บ่อย
 emoji-picker-popup-hover-a-sticker-to-preview-it = วางเมาส์บนสติกเกอร์เพื่อดูตัวอย่าง

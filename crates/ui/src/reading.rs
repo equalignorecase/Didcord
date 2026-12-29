@@ -150,6 +150,7 @@ impl MessagingUi {
 			value.zoom_percent = defaults.zoom_percent;
 			value.rail_width = defaults.rail_width;
 			value.sidebar_width = defaults.sidebar_width;
+			value.picker_width = defaults.picker_width;
 			value.member_width = defaults.member_width;
 			value.show_members = defaults.show_members;
 			value.show_members_dms = defaults.show_members_dms;

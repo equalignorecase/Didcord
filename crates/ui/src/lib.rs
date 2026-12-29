@@ -772,8 +772,8 @@ impl MessagingUi {
 	}
 
 	/// True while a drive needs the cursor position, including outside the window.
-	pub fn tracking_pointer(&self) -> bool {
-		self.scroll.tracking()
+	pub fn tracking_pointer(&self, ctx: &egui::Context) -> bool {
+		self.scroll.tracking() || self.emoji_picker.resizing(ctx)
 	}
 
 	/// Returns whether the configured push-to-talk chord is held in the focused window.
@@ -4121,6 +4121,7 @@ impl MessagingUi {
                                     .color(if count_before >= max_content { colors.danger } else { colors.muted }),
                             );
                         }
+                        self.emoji_picker.width = self.reading_preferences.picker_width;
                         let pick = ui
                             .add_enabled_ui(!application_command && !self.ime_active && !ime_this_frame, |ui| {
                                 self.emoji_picker.hide_nitro_emojis = self.hide_nitro_emojis;
@@ -4129,6 +4130,7 @@ impl MessagingUi {
                                     .show(ui, state, channel, &mut self.avatars, commands)
                             })
                             .inner;
+                        self.reading_preferences.picker_width = self.emoji_picker.width;
                         let picked = pick.is_some() && !self.emoji_picker.is_open();
                         // A chosen GIF is its own message; the typed draft stays untouched.
                         if self.emoji_picker.is_open() {
