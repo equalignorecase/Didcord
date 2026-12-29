@@ -79,6 +79,7 @@ pub const COMMAND_SLOTS: usize = 16; // ordinary commands <=16 KiB; bulk DM sett
 
 pub enum Command {
 	Polls(polls::Request),
+	PollVoters(polls::VotersRequest),
 	StickerPacks,
 	Sticker(Id),
 	SoundboardDefaultSounds,
@@ -505,6 +506,7 @@ fn prepare_navigation(
 }
 pub enum Event {
 	Polls(polls::Event),
+	PollVoters(polls::VotersPage),
 	StickerEntitlement {
 		user: Id,
 		premium_type: Patch<u8>,
@@ -1445,6 +1447,12 @@ impl State {
 		}
 	}
 
+	/// Leaves every conversation; an open voter list belongs to the one being left.
+	fn deselect(&mut self) {
+		self.selected = None;
+		self.polls.voters = None;
+	}
+
 	fn record(&mut self, place: Place) {
 		if self.trail.is_empty() && !matches!(place, Place::Home) {
 			self.trail.visit(Place::Home);
@@ -1582,7 +1590,7 @@ impl State {
 		self.link_resolution.clear();
 		self.last_viewed_dm = None;
 		self.application_commands.clear();
-		self.selected = None;
+		self.deselect();
 		self.history_navigation.clear();
 		self.search_target = None;
 		self.restore_scroll = false;
@@ -1597,7 +1605,7 @@ impl State {
 		{
 			self.trail.drop_current();
 		}
-		self.selected = None;
+		self.deselect();
 		self.link_resolution.clear();
 		self.history_navigation.clear();
 		self.search_target = None;
@@ -1630,7 +1638,7 @@ impl State {
 				Place::Home => {
 					self.park_reply();
 					self.application_commands.clear();
-					self.selected = None;
+					self.deselect();
 					self.link_resolution.clear();
 					self.history_navigation.clear();
 					self.search_target = None;
@@ -2555,6 +2563,16 @@ impl State {
 			});
 			return;
 		}
+		if let Command::PollVoters(request) = command {
+			let _ = self.apply_poll_voters(polls::VotersPage {
+				channel: request.channel,
+				message: request.message,
+				answer: request.answer,
+				request: request.request,
+				result: Err(auth::Failure::RateLimited),
+			});
+			return;
+		}
 		if let Command::Reactions(command) = command {
 			let event = match command {
 				reactions::Command::Read {
@@ -3266,6 +3284,7 @@ impl State {
 				Ok(())
 			}
 			Event::Polls(event) => self.apply_poll(event),
+			Event::PollVoters(page) => self.apply_poll_voters(page),
 			Event::Reactions(event) => self.apply_reactions(event),
 			Event::InviteChallenge { request, challenge } => {
 				self.apply_invite_challenge(request, *challenge);
@@ -4350,6 +4369,14 @@ impl State {
 		{
 			self.reply = None;
 		}
+		if self
+			.polls
+			.voters
+			.as_ref()
+			.is_some_and(|voters| self.timeline.is_deleted(voters.message))
+		{
+			self.polls.voters = None;
+		}
 		if access_changed {
 			self.reconcile_permissions(previous_access);
 			if self
@@ -4842,6 +4869,10 @@ impl Event {
 				Self::Reactions(reactions::Event::Read { result, .. }) => {
 					result.as_ref().map_or(0, |r| model::reaction_bytes(r))
 				}
+				Self::PollVoters(page) => page.result.as_ref().map_or(0, |users| {
+					users.capacity() * size_of::<User>()
+						+ users.iter().map(User::heap_bytes).sum::<usize>()
+				}),
 				Self::GuildJoined(guild) => guild.bytes(),
 				Self::Invite { code, result } => {
 					code.capacity() + result.as_ref().map_or(0, |embed| embed.bytes())

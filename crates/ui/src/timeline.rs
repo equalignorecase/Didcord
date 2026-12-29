@@ -30,7 +30,7 @@ struct RevealScroll {
 
 #[derive(Default)]
 pub struct TimelineView {
-	polls: crate::polls::Cards,
+	pub(super) polls: crate::polls::Cards,
 	pub(super) poll_action: Option<(Id, client_core::polls::Action)>,
 	pub(super) forward_request: Option<Id>,
 	pub(super) sticker_request: Option<Id>,

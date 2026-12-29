@@ -1139,6 +1139,12 @@ polls-card-vote = โหวต
 polls-card-end-confirm = ปิดโพลนี้สำหรับทุกคนหรือไม่?
 polls-card-end-now = ปิดตอนนี้
 polls-card-end-poll = ปิดโพล
+# Context: voters
+polls-voters-view = ดูผู้โหวต
+# Context: voters
+polls-voters-loading = กำลังโหลดผู้โหวต…
+# Context: voters
+polls-voters-none = ยังไม่มีใครโหวตตัวเลือกนี้
 polls-creator-title = สร้างโพล
 polls-creator-question = คำถาม
 polls-creator-question-hint = คุณต้องการถามคำถามอะไร?
@@ -1302,7 +1308,7 @@ reactions-show-users-loading-reactions = กำลังโหลดปฏิก
 reactions-show-users-nobody-currently-has-this-reaction = ยังไม่มีใครกดปฏิกิริยานี้
 reactions-show-users-reactions = ปฏิกิริยา
 reactions-show-users-retry = ลองใหม่
-reactions-show-users-showing-the-first-1-000-reactions = แสดงปฏิกิริยา 1,000 รายการแรก
+reactions-show-users-too-long = รายการนี้ยาวเกินกว่าจะแสดงทั้งหมด
 reading-chat-reading-settings-animate-gifs = เล่นภาพเคลื่อนไหว GIF
 reading-chat-reading-settings-animate-wheel-movement-and-jumps-between-messages = ทำให้การเลื่อนลูกกลิ้งเมาส์และการกระโดดไปยังข้อความนุ่มนวลขึ้น
 reading-chat-reading-settings-ask-before-opening-external-links-discord-links-always-open-directly = ถามก่อนเปิดลิงก์ภายนอก ลิงก์ของ Discord จะเปิดโดยตรงเสมอ
