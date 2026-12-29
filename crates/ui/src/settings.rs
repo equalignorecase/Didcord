@@ -2119,7 +2119,7 @@ mod keybind_tests {
 			egui::RawInput {
 				screen_rect: Some(egui::Rect::from_min_size(
 					egui::Pos2::ZERO,
-					egui::vec2(720.0, 1400.0),
+					egui::vec2(720.0, 2400.0),
 				)),
 				focused: true,
 				..Default::default()

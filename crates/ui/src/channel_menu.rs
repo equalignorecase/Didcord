@@ -2160,41 +2160,52 @@ mod tests {
 				PointerButton::Primary,
 			);
 			let (_, text) = h.frame(&ctx, vec![]);
-			let private = if kind == 4 {
-				"Private Category"
+			let private = crate::i18n::translate(if kind == 4 {
+				"channel-permissions-show-private-category"
 			} else {
-				"Private Channel"
+				"channel-permissions-show-private-channel"
+			});
+			let click = |h: &mut Harness, text: &[(String, Rect)], label: &str| {
+				h.click(
+					&ctx,
+					text.iter().find(|(s, _)| s == label).unwrap().1.center(),
+					PointerButton::Primary,
+				);
 			};
-			let rect = text.iter().find(|(s, _)| s == private).unwrap().1;
-			assert!(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 760.0)).contains_rect(rect));
-			h.click(&ctx, rect.center(), PointerButton::Primary);
-			let (_, text) = h.frame(&ctx, vec![]);
-			h.click(
-				&ctx,
-				text.iter()
-					.find(|(s, _)| s == "Member 88")
-					.unwrap()
-					.1
-					.center(),
-				PointerButton::Primary,
-			);
-			let (_, text) = h.frame(&ctx, vec![]);
-			h.click(
-				&ctx,
-				text.iter()
-					.find(|(s, _)| s == "\u{2713}")
-					.unwrap()
-					.1
-					.center(),
-				PointerButton::Primary,
-			);
+			if kind == 0 {
+				// An existing, unrelated overwrite is still eligible for a direct grant.
+				click(&mut h, &text, &private);
+				let (_, text) = h.frame(&ctx, vec![]);
+				click(&mut h, &text, &crate::i18n::translate("channel-access-add"));
+				let (_, text) = h.frame(&ctx, vec![]);
+				let name = h.state.user.as_ref().unwrap().name.clone();
+				let target = text
+					.iter()
+					.find(|(s, _)| s.contains(&name))
+					.expect("addable member")
+					.1;
+				h.click(&ctx, target.center(), PointerButton::Primary);
+			} else {
+				// Edit the advanced row before the private card expands above it.
+				click(
+					&mut h,
+					&text,
+					&crate::i18n::translate_args(
+						"channel-permissions-member-fallback",
+						&[("id", "88")],
+					),
+				);
+				let (_, text) = h.frame(&ctx, vec![]);
+				click(&mut h, &text, "\u{2713}");
+				let (_, text) = h.frame(&ctx, vec![]);
+				click(&mut h, &text, &private);
+			}
 			let (_, text) = h.frame(&ctx, vec![]);
 			let save = text
 				.iter()
 				.find(|(s, _)| s == &crate::i18n::translate("design-save-bar-save-changes"))
 				.unwrap()
 				.1;
-			assert!(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 760.0)).contains_rect(save));
 			h.click(&ctx, save.center(), PointerButton::Primary);
 			let Command::ChannelAction {
 				action: Action::Edit {

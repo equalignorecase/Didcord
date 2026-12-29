@@ -5436,3 +5436,6 @@ boost-goal-complete = Boost Goal 🎉
 # Owner Crown Badges
 owner-badge-server = Server Owner
 owner-badge-group-dm = Group DM Owner
+
+channel-permissions-role-fallback = Role { $id }
+channel-permissions-member-fallback = Member { $id }

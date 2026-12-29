@@ -1680,6 +1680,7 @@ fn demo_members(
 				small_image: None,
 				ends_at: None,
 				started_at: None,
+				sync_id: None,
 			}],
 		},
 	];
@@ -1721,7 +1722,6 @@ fn demo_members(
 			let mut member = members[0].clone();
 			member.user.id = model::Id(id);
 			member.user.name = name.into();
-			member.user.username = Some(format!("demo_{id}").into());
 			member.user.kind = if id == 9003 {
 				model::AccountKind::VerifiedBot
 			} else {

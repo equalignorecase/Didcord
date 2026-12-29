@@ -109,6 +109,8 @@ pub(crate) struct Avatars {
 	failed: HashSet<String>,
 	/// Sharper avatars whose load failed while on screen, with the frame they were last painted.
 	sharp_held: HashMap<String, u64>,
+	/// Frame each sharper avatar was last painted while waiting for its load.
+	sharp_seen: HashMap<String, u64>,
 	frame_id: u64,
 	requests: Vec<String>,
 	media: media::MediaLibrary,
@@ -403,6 +405,12 @@ impl Avatars {
 	}
 	/// Drained once per frame after the UI pass.
 	pub fn take_requests(&mut self) -> Vec<String> {
+		let current = self.frame_id;
+		self.sharp_held
+			.retain(|_, last_seen| current.saturating_sub(*last_seen) < 3);
+		self.sharp_seen
+			.retain(|_, last_seen| current.saturating_sub(*last_seen) < 3);
+		self.frame_id = self.frame_id.saturating_add(1);
 		self.media.end_frame();
 		self.release_idle(Instant::now());
 		std::mem::take(&mut self.requests)
@@ -706,11 +714,13 @@ impl Avatars {
 			self.failed.insert(key.clone());
 			// The hold starts at the frame the sharper avatar was last painted, not the frame
 			// the failure arrived, so a card that was closed by then retries when reopened.
-			if key.starts_with("sharp-avatar-") {
+			if key.starts_with("sharp-avatar-")
+				&& let Some(last_painted) = self.sharp_seen.remove(&key)
+			{
 				if self.sharp_held.len() >= ATTEMPTS {
 					self.sharp_held.clear();
 				}
-				self.sharp_held.insert(key.clone(), self.frame_id);
+				self.sharp_held.insert(key.clone(), last_painted);
 			}
 			if self.no_animations.len() >= 2048 {
 				self.no_animations.clear();
@@ -721,6 +731,7 @@ impl Avatars {
 		self.attempts.remove(&key);
 		self.failed.remove(&key);
 		self.sharp_held.remove(&key);
+		self.sharp_seen.remove(&key);
 		self.forget_raster(&key);
 		self.remember_source(&key, &image);
 		let (textures, bytes, limit, byte_limit) = if key.starts_with("emoji-") {
@@ -1456,8 +1467,11 @@ impl Avatars {
 			}
 			// A sharper load that failed while on screen is not asked for again while it stays
 			// there. A frame without it means the card closed, so opening it again retries.
-			let frame = ui.ctx().cumulative_pass_nr();
-			self.frame_id = frame;
+			let frame = self.frame_id;
+			if self.sharp_seen.len() >= ATTEMPTS && !self.sharp_seen.contains_key(&sharp) {
+				self.sharp_seen.clear();
+			}
+			self.sharp_seen.insert(sharp.clone(), frame);
 			let held = self
 				.sharp_held
 				.get_mut(&sharp)
@@ -1946,7 +1960,7 @@ impl Avatars {
 					.insert(key.to_string(), (Instant::now(), false));
 				self.accept(ui.ctx(), key.to_string(), Some(image));
 			}
-			if !self.paint(ui, &key, rect, (size * 0.5) as u8) {
+			if !self.paint_avatar(ui, &key, rect, (size * 0.5) as u8, demo) {
 				// Initials stand in only once the picture (custom or default) failed or stalled.
 				if !self.paint_loading(ui, &key, demo, rect, size * 0.5) {
 					crate::design::paint_avatar(ui, &user.name, size, rect);

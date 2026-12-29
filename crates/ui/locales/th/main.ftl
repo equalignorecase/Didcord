@@ -3039,3 +3039,18 @@ boost-goal-complete = เป้าหมายการบูสต์ครบ�
 # Owner Crown Badges
 owner-badge-server = เจ้าของเซิร์ฟเวอร์
 owner-badge-group-dm = เจ้าของกลุ่มแชต
+
+settings-silent-typing = พิมพ์แบบเงียบ
+settings-silent-typing-enabled = ซ่อนสถานะกำลังพิมพ์ของฉัน
+settings-silent-typing-enabled-description = อุปกรณ์นี้จะหยุดส่งสถานะกำลังพิมพ์ตามที่ตั้งค่าด้านล่าง สถานะกำลังพิมพ์จากคนอื่นยังคงแสดงตามปกติ และไม่ส่งเนื้อหาข้อความหรือการตั้งค่าบัญชีออกไป
+settings-silent-typing-default-hidden = ซ่อนไว้ยกเว้นตำแหน่งที่ระบุ
+settings-silent-typing-default-hidden-description = เปิด: ซ่อนสถานะกำลังพิมพ์ทุกที่ยกเว้นช่องและเซิร์ฟเวอร์ที่ระบุ ปิด: แสดงสถานะกำลังพิมพ์ทุกที่ยกเว้นช่องและเซิร์ฟเวอร์ที่ระบุ
+settings-silent-typing-locations-description = รหัสช่องหรือเซิร์ฟเวอร์คั่นด้วยจุลภาค สูงสุด 64 รหัสที่ไม่ซ้ำกัน หากแก้ไขไม่ถูกต้อง ซ้ำ หรือเกินกำหนด จะคงรายการเดิมไว้
+settings-silent-typing-locations-hint = 123456789012345678, 987654321098765432
+settings-silent-typing-locations-rejected = การแก้ไขถูกปฏิเสธ รายการตำแหน่งเดิมยังคงใช้งานอยู่ กรุณาแก้ไขรหัสแล้วลองอีกครั้ง
+settings-name-display = การแสดงชื่อ
+settings-prefer-friend-nickname = ใช้ชื่อเล่นเพื่อนก่อน
+settings-prefer-friend-nickname-description = เมื่อคุณตั้งชื่อเล่นส่วนตัวให้เพื่อนที่ยืนยันแล้ว ให้แสดงชื่อเล่นนั้นแทนชื่อเล่นในเซิร์ฟเวอร์ ส่วนอื่นยังคงแสดงตามปกติ
+
+channel-permissions-role-fallback = บทบาท { $id }
+channel-permissions-member-fallback = สมาชิก { $id }

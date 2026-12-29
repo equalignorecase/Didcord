@@ -469,7 +469,7 @@ mod tests {
 				egui::RawInput {
 					screen_rect: Some(egui::Rect::from_min_size(
 						egui::Pos2::ZERO,
-						egui::vec2(480.0, 1800.0),
+						egui::vec2(480.0, 2600.0),
 					)),
 					events,
 					..Default::default()

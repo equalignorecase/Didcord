@@ -96,8 +96,9 @@ impl Instance {
 			wake();
 		});
 		#[cfg(target_os = "windows")]
-		if let Some(event) = self.event.take() {
+		if let Some(event) = self.event.as_mut() {
 			event.listen(Arc::clone(&request));
+			self.pipe = win::Pipe::listen(Arc::clone(&request));
 		}
 		#[cfg(target_os = "linux")]
 		if let Some(listener) = self.listener.take() {
@@ -120,6 +121,11 @@ impl Instance {
 	/// Gives up the claim when shutdown begins. A shutdown that then hangs, such as a media
 	/// driver's exit handler, would otherwise keep accepting and swallowing later launches.
 	pub fn release(&mut self) {
+		#[cfg(target_os = "windows")]
+		{
+			drop(self.event.take());
+			drop(self.pipe.take());
+		}
 		#[cfg(target_os = "linux")]
 		if let Some(socket) = self.socket.take() {
 			socket.remove();
@@ -130,9 +136,28 @@ impl Instance {
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
 mod win {
+	use std::{
+		sync::{
+			Arc,
+			atomic::{AtomicBool, Ordering},
+		},
+		thread::JoinHandle,
+		time::Duration,
+	};
 	use windows::{
 		Win32::{
-			Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0},
+			Foundation::{
+				CloseHandle, ERROR_ALREADY_EXISTS, ERROR_PIPE_CONNECTED, GENERIC_WRITE,
+				GetLastError, HANDLE, WAIT_OBJECT_0,
+			},
+			Storage::FileSystem::{
+				CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_MODE, OPEN_EXISTING,
+				PIPE_ACCESS_INBOUND, ReadFile, WriteFile,
+			},
+			System::Pipes::{
+				ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
+				PIPE_TYPE_BYTE, PIPE_WAIT,
+			},
 			System::Threading::{
 				CreateEventW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, SetEvent,
 				WaitForSingleObject,
@@ -142,30 +167,237 @@ mod win {
 		core::HSTRING,
 	};
 
+	#[derive(Clone, Copy)]
+	struct RawHandle(HANDLE);
+	// SAFETY: kernel handles may be waited on and closed from another thread while
+	// coordinated by Drop.
+	unsafe impl Send for RawHandle {}
+	unsafe impl Sync for RawHandle {}
+	impl RawHandle {
+		fn raw(self) -> HANDLE {
+			self.0
+		}
+	}
+
 	/// A named auto-reset event in this logon session; it disappears with its last handle.
-	pub struct Event(HANDLE);
-	// SAFETY: kernel event handles may be waited on and closed from any thread.
-	unsafe impl Send for Event {}
+	pub struct Event {
+		handle: RawHandle,
+		stopping: Arc<AtomicBool>,
+		listener: Option<JoinHandle<()>>,
+	}
+
+	impl Drop for Event {
+		fn drop(&mut self) {
+			self.stopping.store(true, Ordering::Release);
+			// SAFETY: setting and closing the event wakes any blocked wait before join.
+			unsafe {
+				let _ = SetEvent(self.handle.raw());
+				let _ = CloseHandle(self.handle.raw());
+			}
+			if let Some(listener) = self.listener.take() {
+				let _ = listener.join();
+			}
+		}
+	}
 
 	fn name() -> HSTRING {
 		HSTRING::from(format!("Local\\{}.show", super::NAME))
 	}
 
-	/// `None` when another instance owns the event and was signalled.
-	pub fn claim() -> Option<Option<Event>> {
-		let name = name();
+	/// `None` when another instance owns the event and was signalled and the URL was
+	/// delivered. `Some(None)` means no usable instance guard.
+	pub fn claim(url: Option<&str>) -> Option<Option<Event>> {
+		match claim_named(&name()) {
+			Some(Some(event)) => Some(Some(event)),
+			None => {
+				let delivered = match url {
+					Some(url) => {
+						let mut delivered = false;
+						for _ in 0..200 {
+							if forward(url) {
+								delivered = true;
+								break;
+							}
+							std::thread::sleep(Duration::from_millis(50));
+						}
+						delivered
+					}
+					None => true,
+				};
+				if delivered { None } else { Some(None) }
+			}
+			Some(None) => Some(None),
+		}
+	}
+
+	fn session_id() -> u32 {
+		use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+		use windows::Win32::System::Threading::GetCurrentProcessId;
+		let mut session = 0_u32;
+		// SAFETY: the process ID is valid and the output pointer is a writable u32.
+		match unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) } {
+			Ok(()) => session,
+			Err(_) => 0,
+		}
+	}
+
+	fn pipe_name() -> HSTRING {
+		HSTRING::from(format!(
+			r"\\.\pipe\{}.{}.deep-link",
+			super::NAME,
+			session_id()
+		))
+	}
+
+	pub(super) struct Pipe {
+		handle: RawHandle,
+		stopping: Arc<AtomicBool>,
+		listener: Option<JoinHandle<()>>,
+	}
+
+	impl Pipe {
+		pub(super) fn listen(request: Arc<dyn Fn() + Send + Sync>) -> Option<Self> {
+			let name = pipe_name();
+			// SAFETY: the name and mode are valid; a failure is reported, not panicked.
+			let handle = unsafe {
+				CreateNamedPipeW(
+					&name,
+					PIPE_ACCESS_INBOUND,
+					PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+					1,
+					0,
+					0,
+					0,
+					None,
+				)
+			};
+			if handle.is_invalid() {
+				return None;
+			}
+			let handle = RawHandle(handle);
+			let stopping = Arc::new(AtomicBool::new(false));
+			let worker_stopping = Arc::clone(&stopping);
+			let thread_handle = handle;
+			let thread = std::thread::Builder::new()
+				.name("didcord-deep-link".into())
+				.spawn(move || {
+					loop {
+						if worker_stopping.load(Ordering::Acquire) {
+							break;
+						}
+						// SAFETY: the pipe handle is valid for the thread's lifetime.
+						let connected = unsafe { ConnectNamedPipe(thread_handle.raw(), None) };
+						match connected {
+							Ok(()) => {}
+							Err(error) if error.code() == ERROR_PIPE_CONNECTED.to_hresult() => {}
+							Err(_) => {
+								if worker_stopping.load(Ordering::Acquire) {
+									break;
+								}
+								std::thread::sleep(Duration::from_millis(50));
+								continue;
+							}
+						}
+						let url = read_url(thread_handle.raw());
+						if !url.is_empty() {
+							crate::deep_link::offer(url);
+						}
+						(*request)();
+						// SAFETY: disconnecting before the next connect is the documented
+						// server cycle for a byte-mode pipe.
+						let _ = unsafe { DisconnectNamedPipe(thread_handle.raw()) };
+					}
+				});
+			Some(Self {
+				handle,
+				stopping,
+				listener: thread.ok(),
+			})
+		}
+	}
+
+	impl Drop for Pipe {
+		fn drop(&mut self) {
+			self.stopping.store(true, Ordering::Release);
+			// SAFETY: closing the handle terminates a blocked connect/read.
+			let _ = unsafe { CloseHandle(self.handle.raw()) };
+			if let Some(listener) = self.listener.take() {
+				let _ = listener.join();
+			}
+		}
+	}
+
+	fn read_url(handle: HANDLE) -> String {
+		let mut url = String::new();
+		let mut buffer = [0_u8; 2048];
+		loop {
+			let mut read = 0;
+			// SAFETY: `buffer` is valid for `read` bytes and the handle is the server's.
+			if unsafe { ReadFile(handle, Some(&mut buffer), Some(&mut read), None) }.is_err() {
+				break;
+			}
+			if read == 0 {
+				break;
+			}
+			let chunk = &buffer[..read as usize];
+			match chunk.iter().position(|byte| *byte == b'\n') {
+				Some(position) => {
+					url.push_str(&String::from_utf8_lossy(&chunk[..position]));
+					break;
+				}
+				None => url.push_str(&String::from_utf8_lossy(chunk)),
+			}
+			if url.len() > 2048 {
+				break;
+			}
+		}
+		url
+	}
+
+	fn forward(url: &str) -> bool {
+		let name = pipe_name();
+		// SAFETY: the name is a valid pipe path and the access rights match the server.
+		let Ok(handle) = (unsafe {
+			CreateFileW(
+				&name,
+				GENERIC_WRITE.0,
+				FILE_SHARE_MODE(0),
+				None,
+				OPEN_EXISTING,
+				FILE_FLAGS_AND_ATTRIBUTES(0),
+				None,
+			)
+		}) else {
+			return false;
+		};
+		let mut message = url.as_bytes().to_vec();
+		message.push(b'\n');
+		let mut written = 0;
+		// SAFETY: `message` outlives the call and `written` points at its counter.
+		let ok = unsafe { WriteFile(handle, Some(&message), Some(&mut written), None) }.is_ok()
+			&& written as usize == message.len();
+		// SAFETY: the handle is ours and no longer used.
+		let _ = unsafe { CloseHandle(handle) };
+		ok
+	}
+
+	fn claim_named(name: &HSTRING) -> Option<Option<Event>> {
 		// SAFETY: the name outlives the call; default security keeps the event per-session.
-		let Ok(handle) = (unsafe { CreateEventW(None, false, false, &name) }) else {
+		let Ok(handle) = (unsafe { CreateEventW(None, false, false, name) }) else {
 			return Some(None);
 		};
 		// SAFETY: read immediately after the CreateEventW call that set it.
 		if unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
-			return Some(Some(Event(handle)));
+			return Some(Some(Event {
+				handle: RawHandle(handle),
+				stopping: Arc::new(AtomicBool::new(false)),
+				listener: None,
+			}));
 		}
 		// SAFETY: closes only the duplicate handle opened above.
 		let _ = unsafe { CloseHandle(handle) };
 		// SAFETY: the name outlives the call and the returned handle is closed below.
-		let Ok(existing) = (unsafe { OpenEventW(EVENT_MODIFY_STATE, false, &name) }) else {
+		let Ok(existing) = (unsafe { OpenEventW(EVENT_MODIFY_STATE, false, name) }) else {
 			return Some(None);
 		};
 		// SAFETY: this launch was started by the user, so it may lend foreground rights to the
@@ -179,18 +411,23 @@ mod win {
 	}
 
 	impl Event {
-		fn wait(&self) -> bool {
-			// SAFETY: the handle stays open for the process lifetime of the waiting thread.
-			unsafe { WaitForSingleObject(self.0, INFINITE) == WAIT_OBJECT_0 }
-		}
-		pub fn listen(self, request: impl Fn() + Send + 'static) {
-			let _ = std::thread::Builder::new()
+		pub fn listen(&mut self, request: Arc<dyn Fn() + Send + Sync>) {
+			if self.listener.is_some() {
+				return;
+			}
+			let handle = self.handle;
+			let stopping = Arc::clone(&self.stopping);
+			self.listener = std::thread::Builder::new()
 				.name("didcord-instance".into())
 				.spawn(move || {
-					while self.wait() {
-						request();
+					// SAFETY: the handle stays open until Drop signals `stopping` and joins.
+					while unsafe { WaitForSingleObject(handle.raw(), INFINITE) } == WAIT_OBJECT_0
+						&& !stopping.load(Ordering::Acquire)
+					{
+						(*request)();
 					}
-				});
+				})
+				.ok();
 		}
 	}
 }

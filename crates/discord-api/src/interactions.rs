@@ -348,55 +348,66 @@ mod tests {
 			api.base = format!("http://{}", listener.local_addr().unwrap());
 			api.interaction_session(Some(zeroize::Zeroizing::new("synthetic-session".into())))
 				.unwrap();
-			let server =
-				tokio::spawn(async move {
-					for step in 0..3 {
-						let (mut socket, _) = listener.accept().await.unwrap();
-						let mut bytes = Vec::new();
-						let (header_end, length) = loop {
-							let mut chunk = [0; 1024];
-							let read = socket.read(&mut chunk).await.unwrap();
-							assert!(read > 0);
-							bytes.extend_from_slice(&chunk[..read]);
-							assert!(bytes.len() <= 16 * 1024);
-							if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
-								let headers = std::str::from_utf8(&bytes[..end]).unwrap();
-								let length = headers
-									.lines()
-									.find_map(|line| {
-										let (key, value) = line.split_once(':')?;
-										key.eq_ignore_ascii_case("content-length")
-											.then(|| value.trim().parse::<usize>().unwrap())
-									})
-									.unwrap_or(0);
-								if bytes.len() >= end + 4 + length {
-									break (end + 4, length);
-								}
+			let server = tokio::spawn(async move {
+				for step in 0..5 {
+					let (mut socket, _) = listener.accept().await.unwrap();
+					let mut bytes = Vec::new();
+					let (header_end, length) = loop {
+						let mut chunk = [0; 1024];
+						let read = socket.read(&mut chunk).await.unwrap();
+						assert!(read > 0);
+						bytes.extend_from_slice(&chunk[..read]);
+						assert!(bytes.len() <= 16 * 1024);
+						if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+							let headers = std::str::from_utf8(&bytes[..end]).unwrap();
+							let length = headers
+								.lines()
+								.find_map(|line| {
+									let (key, value) = line.split_once(':')?;
+									key.eq_ignore_ascii_case("content-length")
+										.then(|| value.trim().parse::<usize>().unwrap())
+								})
+								.unwrap_or(0);
+							if bytes.len() >= end + 4 + length {
+								break (end + 4, length);
 							}
-						};
-						let headers = std::str::from_utf8(&bytes[..header_end]).unwrap();
-						assert!(headers.contains("SYNTHETIC_SLASH_TOKEN"));
-						if step == 2 {
+						}
+					};
+					let headers = std::str::from_utf8(&bytes[..header_end]).unwrap();
+					assert!(headers.contains("SYNTHETIC_SLASH_TOKEN"));
+					if step == 3 || step == 4 {
+						if step == 3 {
 							assert!(headers.starts_with(
 								"GET /guilds/20/application-command-index HTTP/1.1\r\n"
 							));
-							socket
-								.write_all(
-									format!(
-										"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-										discord_protocol::MAX_WIRE + 1
-									)
-									.as_bytes(),
-								)
-								.await
-								.unwrap();
-							continue;
+						} else {
+							assert!(headers.starts_with(
+								"GET /users/@me/application-command-index HTTP/1.1\r\n"
+							));
 						}
-						let (status, response) = if step == 0 {
+						socket
+							.write_all(
+								format!(
+									"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+									discord_protocol::MAX_WIRE + 1
+								)
+								.as_bytes(),
+							)
+							.await
+							.unwrap();
+						continue;
+					}
+					let (status, response) =
+						if step == 0 {
 							assert!(headers.starts_with(
 								"GET /guilds/20/application-command-index HTTP/1.1\r\n"
 							));
 							("200 OK", index.as_str())
+						} else if step == 1 {
+							assert!(headers.starts_with(
+								"GET /users/@me/application-command-index HTTP/1.1\r\n"
+							));
+							("200 OK", "{\"application_commands\":[]}")
 						} else {
 							assert!(headers.starts_with("POST /interactions HTTP/1.1\r\n"));
 							let body: Value =
@@ -442,18 +453,18 @@ mod tests {
 							);
 							("204 No Content", "")
 						};
-						socket
-							.write_all(
-								format!(
-									"HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
-									response.len()
-								)
-								.as_bytes(),
+					socket
+						.write_all(
+							format!(
+								"HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+								response.len()
 							)
-							.await
-							.unwrap();
-					}
-				});
+							.as_bytes(),
+						)
+						.await
+						.unwrap();
+				}
+			});
 			let Event::ApplicationCommands {
 				channel: Id(21),
 				request: 7,
@@ -751,7 +762,7 @@ mod tests {
 			assert_eq!(fallback[0].name, "usercmd");
 			assert_eq!(
 				partial.map(|failure| failure.label()),
-				Some("Discord sent a response Didcord cannot read."),
+				Some(Failure::Protocol.label()),
 				"a dropped channel index is surfaced, not hidden"
 			);
 			// Account-only discovery that fails: error, not an empty catalog.

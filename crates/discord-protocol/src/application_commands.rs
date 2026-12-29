@@ -134,11 +134,13 @@ pub fn decode(bytes: &[u8], guild: Option<Id>) -> Result<Vec<Command>, DecodeErr
 		if header.kind != 1
 			|| header.nsfw
 			|| header.guild_id.is_some_and(|id| Some(id) != guild)
-			|| header
-				.contexts
-				.as_ref()
-				.is_some_and(|contexts| !contexts.0.contains(&u8::from(guild.is_none())))
-			|| (guild.is_none() && header.dm_permission == Some(false))
+			|| header.contexts.as_ref().is_some_and(|contexts| {
+				if guild.is_some() {
+					!contexts.0.contains(&0)
+				} else {
+					!contexts.0.contains(&1) && !contexts.0.contains(&2)
+				}
+			}) || (guild.is_none() && header.dm_permission == Some(false))
 		{
 			continue;
 		}

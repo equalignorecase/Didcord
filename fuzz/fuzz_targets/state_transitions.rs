@@ -49,6 +49,7 @@ fn ready() -> Event {
 				user_limit: None,
 				slowmode: 0,
 				tags: None,
+				owner: None,
 			})
 			.collect(),
 		permissions: p::Snapshot {

@@ -764,7 +764,10 @@ mod tests {
 		else {
 			panic!()
 		};
-		let large = |id| User { ..user(id) };
+		let large = |id| User {
+			name: "a".repeat(128 * 1024),
+			..user(id)
+		};
 		state
 			.apply_reactions(Event::Users {
 				channel,
