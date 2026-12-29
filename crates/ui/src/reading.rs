@@ -223,6 +223,15 @@ impl MessagingUi {
 						}
 					});
 			});
+			design::card_divider(ui);
+			ui.add_enabled_ui(value.message_density == 0, |ui| {
+				design::switch(
+					ui,
+					"reading-chat-reading-settings-show-avatars-in-compact-mode",
+					Some("reading-chat-reading-settings-show-avatars-in-compact-mode-description"),
+					&mut value.show_avatars_in_compact,
+				);
+			});
 			ui.add_space(8.0);
 			design::slider_row(
 				ui,
@@ -303,6 +312,7 @@ impl MessagingUi {
 			value.animate_gifs = defaults.animate_gifs;
 			value.hide_media_links = defaults.hide_media_links;
 			value.message_density = defaults.message_density;
+			value.show_avatars_in_compact = defaults.show_avatars_in_compact;
 			value.message_text_percent = defaults.message_text_percent;
 			self.hide_blocked_messages = false;
 			self.hide_ignored_messages = false;

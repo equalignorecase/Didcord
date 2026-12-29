@@ -5975,6 +5975,8 @@ impl MessagingUi {
 								2 => 2,
 								_ => 0,
 							};
+						self.timeline.show_avatars_in_compact =
+							self.reading_preferences.show_avatars_in_compact;
 						let font_scale =
 							f32::from(self.reading_preferences.message_text_percent) / 100.0;
 						let mut style = (**ui.style()).clone();
@@ -11324,7 +11326,7 @@ pub fn debug_image_sharing(state: &mut State) -> (Vec<model::ImageShare>, String
 		pending::show(
 			ui,
 			state.pending.last().unwrap(),
-			(false, 10, false),
+			(false, 10, false, false),
 			state,
 			(
 				&mut view.avatars,
@@ -11335,6 +11337,7 @@ pub fn debug_image_sharing(state: &mut State) -> (Vec<model::ImageShare>, String
 			),
 			view.pending_upload.as_ref(),
 			(&mut None, &mut None, &mut false),
+			&mut None,
 		);
 	});
 	assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == "Restore to composer")), "sending artwork has no restore button");

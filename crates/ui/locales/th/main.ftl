@@ -1329,6 +1329,10 @@ reading-chat-reading-settings-scrolling = การเลื่อนหน้�
 reading-chat-reading-settings-scrolling-speed = ความเร็วในการเลื่อน
 reading-chat-reading-settings-smooth-scrolling = การเลื่อนแบบนุ่มนวล
 reading-chat-reading-settings-compact-message-spacing = โหมดข้อความกระชับ
+# Context: chat_reading_settings
+reading-chat-reading-settings-show-avatars-in-compact-mode = แสดงรูปโปรไฟล์ในโหมดกระชับ
+# Context: chat_reading_settings
+reading-chat-reading-settings-show-avatars-in-compact-mode-description = แสดงรูปโปรไฟล์ขนาดเล็กข้างชื่อผู้ใช้เมื่อเปิดโหมดข้อความกระชับ
 reading-chat-reading-settings-tighter-gaps-between-message-groups = แสดงชื่อข้างข้อความโดยไม่มีรูปโปรไฟล์ พร้อมลดระยะห่างระหว่างข้อความและเส้นแบ่ง
 reading-chat-reading-settings-visible-chat-gifs-play-automatically = เล่นไฟล์ GIF ที่มองเห็นในแชตโดยอัตโนมัติ
 reading-layout-settings-channel-and-conversation-list-width-in-wide-windows = ความกว้างของรายการช่องและการสนทนาเมื่อหน้าต่างกว้าง

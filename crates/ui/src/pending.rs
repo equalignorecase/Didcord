@@ -26,11 +26,12 @@ impl Upload {
 /// Attachment tile width and overall card width follow the confirmed-message layout.
 const MAX_WIDTH: f32 = 432.0;
 
+#[allow(clippy::too_many_arguments)]
 pub fn show(
 	ui: &mut egui::Ui,
 	pending: &Pending,
 	// Whether the row continues a group, and the gap above a new group.
-	(compact, gap, irc): (bool, i8, bool),
+	(compact, gap, irc, show_avatars_in_compact): (bool, i8, bool, bool),
 	state: &State,
 	media: (
 		&mut crate::avatars::Avatars,
@@ -41,6 +42,7 @@ pub fn show(
 	),
 	upload: Option<&Upload>,
 	(restore, dismiss, cancel): (&mut Option<String>, &mut Option<String>, &mut bool),
+	user_action: &mut Option<crate::user_menu::Action>,
 ) {
 	let colors = design::palette(ui);
 	let (avatars, opening, profile, channel, formats) = media;
@@ -87,8 +89,28 @@ pub fn show(
 						ui,
 						width,
 						egui::FontId::new(15.5, design::medium_family(ui.ctx())),
+						show_avatars_in_compact,
 						|ui| {
 							ui.set_max_width(width);
+							if show_avatars_in_compact && let Some(user) = &state.user {
+								let avatar = avatars
+									.show(
+										ui,
+										user,
+										crate::timeline::COMPACT_AVATAR_SIZE,
+										state.demo,
+									)
+									.on_hover_cursor(egui::CursorIcon::PointingHand);
+								crate::user_menu::show(
+									&avatar,
+									state,
+									user,
+									crate::user_menu::Place::Open,
+									profile,
+									user_action,
+								);
+								profile.person_click(ui, &avatar, None, user);
+							}
 							ui.add(
 								egui::Label::new(
 									design::medium(

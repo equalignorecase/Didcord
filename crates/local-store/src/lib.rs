@@ -684,6 +684,7 @@ impl LocalStore {
 			has_message_density,
 			has_message_text_percent,
 			has_picker_width,
+			has_show_avatars_in_compact,
 		] = existing_columns(
 			&transaction,
 			"reading_preferences",
@@ -693,6 +694,7 @@ impl LocalStore {
 				"message_density",
 				"message_text_percent",
 				"picker_width",
+				"show_avatars_in_compact",
 			],
 		)?;
 		if !has_rail_width {
@@ -709,6 +711,9 @@ impl LocalStore {
 		}
 		if !has_picker_width {
 			transaction.execute_batch("ALTER TABLE reading_preferences ADD COLUMN picker_width INTEGER NOT NULL DEFAULT 424 CHECK(typeof(picker_width)='integer' AND picker_width BETWEEN 424 AND 65535);")?;
+		}
+		if !has_show_avatars_in_compact {
+			transaction.execute_batch("ALTER TABLE reading_preferences ADD COLUMN show_avatars_in_compact INTEGER NOT NULL DEFAULT 0 CHECK(typeof(show_avatars_in_compact)='integer' AND show_avatars_in_compact IN (0,1));")?;
 		}
 		let [has_author_roles, has_author_nick] =
 			existing_columns(&transaction, "messages", ["author_roles", "author_nick"])?;
@@ -864,9 +869,10 @@ impl LocalStore {
 		let stored = self
 			.0
 			.query_row(
-				"SELECT zoom_percent,sidebar_width,show_members,animate_gifs,hide_media_links,confirm_external_links,smooth_scrolling,scroll_speed_percent,show_members_dms,message_density,double_click_reaction,double_click_reaction_enabled,rail_width,member_width,message_text_percent,picker_width FROM reading_preferences WHERE singleton=1",
+				"SELECT zoom_percent,sidebar_width,show_members,animate_gifs,hide_media_links,confirm_external_links,smooth_scrolling,scroll_speed_percent,show_members_dms,message_density,double_click_reaction,double_click_reaction_enabled,rail_width,member_width,message_text_percent,picker_width,show_avatars_in_compact FROM reading_preferences WHERE singleton=1",
 				[],
 				|row| {
+					let show_avatars_in_compact = matches!(row.get_ref(16)?, ValueRef::Integer(1));
 					Ok(match (
 						row.get_ref(0)?,
 						row.get_ref(1)?,
@@ -911,6 +917,7 @@ impl LocalStore {
 							show_members: members == 1,
 							show_members_dms: members_dms == 1,
 							message_density: message_density as u8,
+							show_avatars_in_compact,
 							message_text_percent: message_text_percent as u16,
 							double_click_reaction: double_click_reaction as u8,
 							double_click_reaction_enabled: double_click_enabled == 1,
@@ -940,10 +947,10 @@ impl LocalStore {
 			self.0
 				.execute("DELETE FROM reading_preferences WHERE singleton=1", [])?;
 		} else {
-			self.0.execute("INSERT INTO reading_preferences(singleton,zoom_percent,sidebar_width,show_members,animate_gifs,hide_media_links,confirm_external_links,smooth_scrolling,scroll_speed_percent,show_members_dms,compact_messages,double_click_reaction,double_click_reaction_enabled,rail_width,member_width,message_density,message_text_percent,picker_width)
-				VALUES(1,?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17) ON CONFLICT(singleton) DO UPDATE SET
-				zoom_percent=excluded.zoom_percent,sidebar_width=excluded.sidebar_width,show_members=excluded.show_members,animate_gifs=excluded.animate_gifs,hide_media_links=excluded.hide_media_links,confirm_external_links=excluded.confirm_external_links,smooth_scrolling=excluded.smooth_scrolling,scroll_speed_percent=excluded.scroll_speed_percent,show_members_dms=excluded.show_members_dms,compact_messages=excluded.compact_messages,double_click_reaction=excluded.double_click_reaction,double_click_reaction_enabled=excluded.double_click_reaction_enabled,rail_width=excluded.rail_width,member_width=excluded.member_width,message_density=excluded.message_density,message_text_percent=excluded.message_text_percent,picker_width=excluded.picker_width",
-				params![preferences.zoom_percent, preferences.sidebar_width, preferences.show_members, preferences.animate_gifs, preferences.hide_media_links, preferences.confirm_external_links, preferences.smooth_scrolling, preferences.scroll_speed_percent, preferences.show_members_dms, preferences.message_density == 0, preferences.double_click_reaction, preferences.double_click_reaction_enabled, preferences.rail_width, preferences.member_width, preferences.message_density, preferences.message_text_percent, preferences.picker_width])?;
+			self.0.execute("INSERT INTO reading_preferences(singleton,zoom_percent,sidebar_width,show_members,animate_gifs,hide_media_links,confirm_external_links,smooth_scrolling,scroll_speed_percent,show_members_dms,compact_messages,double_click_reaction,double_click_reaction_enabled,rail_width,member_width,message_density,message_text_percent,picker_width,show_avatars_in_compact)
+				VALUES(1,?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18) ON CONFLICT(singleton) DO UPDATE SET
+				zoom_percent=excluded.zoom_percent,sidebar_width=excluded.sidebar_width,show_members=excluded.show_members,animate_gifs=excluded.animate_gifs,hide_media_links=excluded.hide_media_links,confirm_external_links=excluded.confirm_external_links,smooth_scrolling=excluded.smooth_scrolling,scroll_speed_percent=excluded.scroll_speed_percent,show_members_dms=excluded.show_members_dms,compact_messages=excluded.compact_messages,double_click_reaction=excluded.double_click_reaction,double_click_reaction_enabled=excluded.double_click_reaction_enabled,rail_width=excluded.rail_width,member_width=excluded.member_width,message_density=excluded.message_density,message_text_percent=excluded.message_text_percent,picker_width=excluded.picker_width,show_avatars_in_compact=excluded.show_avatars_in_compact",
+				params![preferences.zoom_percent, preferences.sidebar_width, preferences.show_members, preferences.animate_gifs, preferences.hide_media_links, preferences.confirm_external_links, preferences.smooth_scrolling, preferences.scroll_speed_percent, preferences.show_members_dms, preferences.message_density == 0, preferences.double_click_reaction, preferences.double_click_reaction_enabled, preferences.rail_width, preferences.member_width, preferences.message_density, preferences.message_text_percent, preferences.picker_width, preferences.show_avatars_in_compact])?;
 		}
 		Ok(())
 	}

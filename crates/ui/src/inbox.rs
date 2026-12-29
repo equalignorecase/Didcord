@@ -151,7 +151,7 @@ impl InboxUi {
 				.size
 				.to_bits(),
 			preferences.message_density == 0,
-			false,
+			preferences.show_avatars_in_compact,
 		);
 		if self.layout != Some(layout) {
 			self.heights.clear();
@@ -626,6 +626,7 @@ fn message_preview(
 				ui,
 				column,
 				egui::FontId::proportional(12.0),
+				true,
 				|ui| {
 					ui.label(egui::RichText::new(&time).size(12.0).color(colors.muted));
 				},
@@ -642,7 +643,11 @@ fn message_preview(
 				&mut header,
 				row.width(),
 				name_font.clone(),
+				false,
 				|ui| {
+					if preferences.show_avatars_in_compact {
+						avatar(ui, crate::timeline::COMPACT_AVATAR_SIZE);
+					}
 					let name = egui::text::LayoutJob::simple(
 						author.to_owned(),
 						name_font,

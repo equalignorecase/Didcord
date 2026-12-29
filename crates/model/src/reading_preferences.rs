@@ -14,6 +14,7 @@ pub struct ReadingPreferences {
 	pub show_members_dms: bool,
 	/// Message spacing: 0 compact, 1 comfortable, 2 spacious.
 	pub message_density: u8,
+	pub show_avatars_in_compact: bool,
 	/// Message text size, independent of control and layout zoom.
 	pub message_text_percent: u16,
 	/// Explicit opt-in; double-clicks do not react by default.
@@ -37,6 +38,7 @@ impl Default for ReadingPreferences {
 			show_members: true,
 			show_members_dms: true,
 			message_density: 1,
+			show_avatars_in_compact: false,
 			message_text_percent: 100,
 			double_click_reaction_enabled: false,
 			double_click_reaction: 0,
