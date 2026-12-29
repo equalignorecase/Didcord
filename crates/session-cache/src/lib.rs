@@ -5,6 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const MAX_MESSAGES: usize = 500;
 pub const MAX_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_MUTATIONS: usize = 1024;
+/// Most per-user nickname corrections retained for one in-flight page.
+pub const MAX_PENDING_NICKS: usize = 64;
 
 fn keep_author_membership(message: &mut Message, roles: &[Id], nick: Option<&str>) {
 	if message.author_roles.is_empty() && !roles.is_empty() {
@@ -32,6 +34,8 @@ pub struct Timeline {
 	older_evicted: bool,
 	replace: bool,
 	preserve_deleted_messages: bool,
+	/// Nicknames set while a page was loading, applied to that page's rows per user.
+	pending_nick: BTreeMap<Id, Option<String>>,
 }
 impl Timeline {
 	pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Message> {
@@ -49,6 +53,40 @@ impl Timeline {
 	}
 	pub fn get_display(&self, id: Id) -> Option<&Message> {
 		self.messages.get(&id).and_then(Option::as_ref)
+	}
+	pub fn replace_author_nick(&mut self, user: Id, nick: Option<&str>) -> bool {
+		if user.0 == 0 {
+			return false;
+		}
+		let next_nick = nick
+			.filter(|n| !n.is_empty())
+			.map(|n| n.chars().take(128).collect::<String>());
+		if self.loading {
+			if !self.pending_nick.contains_key(&user) {
+				while self.pending_nick.len() >= MAX_PENDING_NICKS && !self.pending_nick.is_empty()
+				{
+					self.pending_nick.pop_first();
+				}
+			}
+			self.pending_nick.insert(user, next_nick.clone());
+		}
+		let mut any = false;
+		for message in self.messages.values_mut().flatten() {
+			if message.author.id != user || message.author.webhook {
+				continue;
+			}
+			if message.author_nick == next_nick {
+				continue;
+			}
+			let before = message.bytes();
+			message.author_nick = next_nick.clone();
+			self.bytes = self
+				.bytes
+				.saturating_sub(before)
+				.saturating_add(message.bytes());
+			any = true;
+		}
+		any
 	}
 	pub fn apply_author_membership(&mut self, user: Id, roles: &[Id], nick: Option<&str>) -> bool {
 		if user.0 == 0 {
@@ -186,6 +224,7 @@ impl Timeline {
 		self.changed.clear();
 		self.patches.clear();
 		self.patch_bytes = 0;
+		self.pending_nick.clear();
 	}
 	pub fn begin_append(&mut self) {
 		self.retain_older = false;
@@ -194,6 +233,7 @@ impl Timeline {
 		self.changed.clear();
 		self.patches.clear();
 		self.patch_bytes = 0;
+		self.pending_nick.clear();
 	}
 	pub fn cancel_page(&mut self) {
 		// Failure stops reconciliation, but preserves the window the user is reading.
@@ -202,6 +242,7 @@ impl Timeline {
 		self.changed.clear();
 		self.patches.clear();
 		self.patch_bytes = 0;
+		self.pending_nick.clear();
 	}
 	fn remember(&mut self, id: Id) -> Result<(), &'static str> {
 		if self.loading {
@@ -350,6 +391,14 @@ impl Timeline {
 		older: bool,
 	) -> Result<(), &'static str> {
 		self.retain_older = older;
+		for (user, nick) in std::mem::take(&mut self.pending_nick) {
+			for item in items
+				.iter_mut()
+				.filter(|item| item.author.id == user && !item.author.webhook)
+			{
+				item.author_nick = nick.clone();
+			}
+		}
 		// Inherit only requested rows, before replacement or eviction removes their metadata.
 		for item in &mut items {
 			if let Some(previous) = self.get_display(item.id) {

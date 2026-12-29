@@ -650,6 +650,65 @@ impl State {
 			self.preload.profile_retry = Some(command);
 		}
 	}
+	pub(crate) fn refresh_own_server_member(&mut self, user: Id, guild: Id, nick: Option<&str>) {
+		self.server_admin.reconcile_nickname(guild, user);
+		if let Some(list) = &mut self.members
+			&& list.guild == Some(guild)
+		{
+			for slot in list.slots.iter_mut().flatten() {
+				if let model::MemberSlot::Person(member) = slot
+					&& member.user.id == user
+				{
+					member.nick = nick.map(str::to_owned);
+				}
+			}
+			for chunk in self.member_chunks.chunks.values_mut() {
+				for slot in chunk.iter_mut().flatten() {
+					if let model::MemberSlot::Person(member) = slot
+						&& member.user.id == user
+					{
+						member.nick = nick.map(str::to_owned);
+					}
+				}
+			}
+		}
+		for view in &mut self.member_search {
+			if view
+				.request
+				.as_ref()
+				.is_some_and(|request| request.guild == guild)
+			{
+				for member in view.rows.iter_mut().filter(|member| member.user.id == user) {
+					member.nick = nick.map(str::to_owned);
+				}
+				if view.request.is_some() && !view.finished {
+					view.request = None;
+				}
+			}
+		}
+		let in_guild = self
+			.selected
+			.and_then(|id| self.channel(id))
+			.is_some_and(|channel| channel.guild == Some(guild));
+		if in_guild {
+			self.timeline.replace_author_nick(user, nick);
+		}
+	}
+	/// Drops a member's cached server profile, and closes it if shown, so it reloads with the
+	/// nickname that was just confirmed.
+	pub(crate) fn invalidate_server_profile(&mut self, user: Id, guild: Id) {
+		self.profile_cache
+			.entries
+			.retain(|entry| !(entry.user == user && entry.guild == Some(guild)));
+		self.preload.profiles.touch(None);
+		if self
+			.profile
+			.as_ref()
+			.is_some_and(|view| view.user == user && view.guild == Some(guild))
+		{
+			self.clear_profile();
+		}
+	}
 	pub fn clear_profile(&mut self) -> Command {
 		self.cancel_user_note_read();
 		self.profile_request = self.profile_request.wrapping_add(1);
