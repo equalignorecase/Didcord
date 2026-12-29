@@ -1321,6 +1321,12 @@ reading-chat-reading-settings-hide-blocked-messages = ซ่อนข้อค�
 reading-chat-reading-settings-hide-blocked-messages-description = ซ่อนผู้เขียนที่ถูกบล็อกออกจากแถวแชตบนอุปกรณ์นี้ ข้อความยังคงอยู่บน Discord และไม่เปลี่ยนสถานะการอ่าน
 reading-chat-reading-settings-hide-ignored-messages = ซ่อนข้อความของผู้ใช้ที่ถูกเพิกเฉยด้วย
 reading-chat-reading-settings-hide-ignored-messages-description = รวมผู้เขียนที่ถูกเพิกเฉยในตัวกรองบนเครื่อง ข้อความที่ไม่ทราบสถานะความสัมพันธ์จะไม่ถูกซ่อน
+# Context: chat_reading_settings
+reading-chat-reading-settings-keep-edit-history = เก็บประวัติการแก้ไขข้อความ
+# Context: chat_reading_settings
+reading-chat-reading-settings-keep-edit-history-description = จดจำข้อความเวอร์ชันก่อนหน้าเมื่อมีการแก้ไขระหว่างเปิด Didcord ไว้ในเซสชันนี้เท่านั้น ไม่บันทึกลงดิสก์
+# Context: chat_reading_settings
+reading-chat-reading-settings-clear-edit-history = ล้างประวัติการแก้ไข
 reading-chat-reading-settings-links = ลิงก์
 reading-chat-reading-settings-messages-and-media = ข้อความและสื่อ
 reading-chat-reading-settings-mouse-wheel-and-trackpad-movement-100-is-the-default = ความเร็วในการเลื่อนลูกกลิ้งเมาส์และแทร็กแพด ค่าเริ่มต้นคือ 100%
@@ -2170,6 +2176,8 @@ timeline-show-with-scroll-deleted-message-had-no-text = [ข้อความ�
 timeline-show-with-scroll-dismiss-message = ปิดข้อความ
 timeline-show-with-scroll-display-limited-copy-message-for-the-full-text = จำกัดการแสดงผล · คัดลอกข้อความเพื่ออ่านเนื้อหาเต็ม
 timeline-show-with-scroll-edited = (แก้ไขแล้ว)
+# Context: show_with_scroll
+timeline-edit-history-view = ดูประวัติการแก้ไข
 timeline-show-with-scroll-forwarded = ↪ ส่งต่อแล้ว
 timeline-show-with-scroll-history-is-not-available-yet-use-reload-to-try-again = ประวัติข้อความยังไม่พร้อมใช้งาน กด โหลดใหม่ เพื่อลองอีกครั้ง
 timeline-show-with-scroll-loading-messages = กำลังโหลดข้อความ…

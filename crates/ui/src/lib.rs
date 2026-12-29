@@ -387,6 +387,10 @@ pub struct MessagingUi {
 	/// Local render filters only; neither changes relationships nor service-side read state.
 	pub hide_blocked_messages: bool,
 	pub hide_ignored_messages: bool,
+	/// Keep prior versions of edited messages in session RAM only (device preference).
+	pub keep_edit_history: bool,
+	/// Set by the Chat settings page's clear button; consumed against the live state.
+	pub clear_edit_history_requested: bool,
 	pub show_hidden_channels: bool,
 	/// Folds the home list's message requests away; the device preference restores it.
 	pub message_requests_collapsed: bool,
@@ -937,6 +941,11 @@ impl MessagingUi {
 	pub fn preview_threads(&mut self, parent: Id) {
 		self.archive_parent = Some(parent);
 	}
+	/// Fixture-only: open the edit-history window for `message`, as the menu would.
+	#[cfg(any(test, feature = "demo"))]
+	pub fn preview_edit_history(&mut self, message: Id) {
+		self.timeline.view_edit_history = Some(message);
+	}
 	/// Fixture-only entry point: opens People and the profile card for `user` as if clicked.
 	#[cfg(any(test, feature = "demo"))]
 	pub fn preview_profile(&mut self, user: model::User) {
@@ -1344,6 +1353,7 @@ impl MessagingUi {
 			// Device-level chat filters belong to the device, not to the account being cleared.
 			hide_blocked_messages: self.hide_blocked_messages,
 			hide_ignored_messages: self.hide_ignored_messages,
+			keep_edit_history: self.keep_edit_history,
 			startup_enabled: self.startup_enabled,
 			startup_minimized: self.startup_minimized,
 			startup_available: self.startup_available,
@@ -5037,6 +5047,11 @@ impl MessagingUi {
 	/// Draws one frame of the signed-in client and returns the commands it produced for the
 	/// service layer.
 	pub fn show(&mut self, ui: &mut egui::Ui, state: &mut State) -> Vec<Command> {
+		state.set_keep_edit_history(self.keep_edit_history);
+		if self.clear_edit_history_requested {
+			self.clear_edit_history_requested = false;
+			state.clear_edit_history();
+		}
 		self.inbox.sync_scope(state);
 		interface_tweaks::publish(ui.ctx(), &self.interface_tweaks);
 		rtl::scope(

@@ -2317,6 +2317,12 @@ reading-chat-reading-settings-hide-ignored-messages = Also hide ignored users' m
 # Context: chat_reading_settings
 reading-chat-reading-settings-hide-ignored-messages-description = Include ignored authors in the local filter. Unknown relationship state never hides a message.
 # Context: chat_reading_settings
+reading-chat-reading-settings-keep-edit-history = Keep edit history
+# Context: chat_reading_settings
+reading-chat-reading-settings-keep-edit-history-description = Remember earlier versions of messages edited while Didcord is running. This session only; nothing is saved to disk.
+# Context: chat_reading_settings
+reading-chat-reading-settings-clear-edit-history = Clear edit history
+# Context: chat_reading_settings
 reading-chat-reading-settings-links = Links
 # Context: chat_reading_settings
 reading-chat-reading-settings-messages-and-media = Messages and media
@@ -4054,6 +4060,8 @@ timeline-show-with-scroll-dismiss-message = Dismiss message
 timeline-show-with-scroll-display-limited-copy-message-for-the-full-text = Display limited · Copy message for the full text
 # Context: show_with_scroll
 timeline-show-with-scroll-edited = (edited)
+# Context: show_with_scroll
+timeline-edit-history-view = View edit history
 # Context: show_with_scroll
 timeline-show-with-scroll-forwarded = ↪ Forwarded
 # Context: show_with_scroll

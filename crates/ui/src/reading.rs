@@ -203,6 +203,23 @@ impl MessagingUi {
 				);
 			});
 			design::card_divider(ui);
+			design::switch(
+				ui,
+				"reading-chat-reading-settings-keep-edit-history",
+				Some("reading-chat-reading-settings-keep-edit-history-description"),
+				&mut self.keep_edit_history,
+			);
+			ui.add_enabled_ui(self.keep_edit_history, |ui| {
+				if design::text_action(
+					ui,
+					&crate::i18n::translate("reading-chat-reading-settings-clear-edit-history"),
+				)
+				.clicked()
+				{
+					self.clear_edit_history_requested = true;
+				}
+			});
+			design::card_divider(ui);
 			design::row(ui, "reading-chat-message-density", None, |ui| {
 				let labels = [
 					"reading-chat-message-density-compact",
@@ -316,6 +333,7 @@ impl MessagingUi {
 			value.message_text_percent = defaults.message_text_percent;
 			self.hide_blocked_messages = false;
 			self.hide_ignored_messages = false;
+			self.keep_edit_history = false;
 			value.double_click_reaction_enabled = defaults.double_click_reaction_enabled;
 			value.double_click_reaction = defaults.double_click_reaction;
 			value.confirm_external_links = defaults.confirm_external_links;

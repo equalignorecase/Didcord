@@ -2700,7 +2700,6 @@ fn gif_grid(
 		.auto_shrink([false, false])
 		.show(ui, |ui| {
 			let width = ui.available_width();
-			let column = (width - TILE_GAP) / 2.0;
 			let columns = gif_columns(width);
 			let column = (width - (columns - 1) as f32 * TILE_GAP) / columns as f32;
 			let mut heights = vec![0.0f32; columns];

@@ -33,6 +33,7 @@ pub struct TimelineView {
 	pub(super) polls: crate::polls::Cards,
 	pub(super) poll_action: Option<(Id, client_core::polls::Action)>,
 	pub(super) forward_request: Option<Id>,
+	pub(super) view_edit_history: Option<Id>,
 	pub(super) sticker_request: Option<Id>,
 	pub(super) browse_sticker: Option<model::Sticker>,
 	pub(super) component_viewing: Option<(Id, u64)>,
@@ -1935,6 +1936,29 @@ fn deleted_message_actions(popup: egui::Popup<'_>, action: &mut Option<DeletedLo
 		}
 	});
 }
+fn show_edit_versions(ui: &mut egui::Ui, versions: &[client_core::EditVersion]) {
+	let colors = crate::design::palette(ui);
+	ui.label(
+		RichText::new(crate::i18n::translate("timeline-edit-history-view"))
+			.strong()
+			.color(colors.text),
+	);
+	for version in versions {
+		ui.add_space(6.0);
+		if let Some(edited) = version
+			.edited_at
+			.and_then(|nanos| time::OffsetDateTime::from_unix_timestamp_nanos(nanos).ok())
+		{
+			ui.label(
+				RichText::new(crate::local_time::full(edited))
+					.small()
+					.color(colors.muted),
+			);
+		}
+		ui.label(RichText::new(&version.content).color(colors.text));
+	}
+}
+
 /// Whether the first paragraph's first strong character reads right to left (bidi P2).
 fn starts_rtl(text: &str) -> bool {
 	use unicode_bidi::BidiClass::{AL, B, L, R};
@@ -1971,6 +1995,7 @@ fn message_actions(
 	pin: (bool, bool, &mut Option<(Id, Id, bool)>),
 	thread: (bool, &mut Option<(Id, Id)>),
 	forward: (bool, &mut Option<Id>),
+	edit_history: (bool, &mut Option<Id>),
 	view_reactions: Option<(
 		model::ReactionEmoji,
 		&mut Option<(Id, model::ReactionEmoji, bool)>,
@@ -2079,6 +2104,14 @@ fn message_actions(
 				.clicked()
 		{
 			*view = Some((message.id, emoji, true));
+			ui.close();
+		}
+		if edit_history.0
+			&& ui
+				.button(crate::i18n::translate("timeline-edit-history-view"))
+				.clicked()
+		{
+			*edit_history.1 = Some(message.id);
 			ui.close();
 		}
 		if ui
@@ -2735,6 +2768,26 @@ impl TimelineView {
 		session: &mut crate::scroll::Session,
 	) {
 		let width = ui.available_width();
+		if let Some(id) = self.view_edit_history {
+			if state.timeline.has_edit_history(id) {
+				let mut open = true;
+				egui::Window::new(crate::i18n::translate("timeline-edit-history-view"))
+					.open(&mut open)
+					.max_width(440.0)
+					.show(ui.ctx(), |ui| {
+						egui::ScrollArea::vertical()
+							.max_height(320.0)
+							.show(ui, |ui| {
+								show_edit_versions(ui, state.edit_version_slice(id));
+							});
+					});
+				if !open {
+					self.view_edit_history = None;
+				}
+			} else {
+				self.view_edit_history = None;
+			}
+		}
 		let channel_changed = self.channel != state.selected;
 		if channel_changed {
 			self.start_pinned = false;
@@ -4513,13 +4566,52 @@ impl TimelineView {
 												ui.ctx().request_repaint();
 											}
 											if message.edited {
-												ui.label(
-													RichText::new(crate::i18n::translate(
-														"timeline-show-with-scroll-edited",
-													))
-													.small()
-													.color(colors.muted),
-												);
+												let has_history =
+													state.timeline.has_edit_history(message.id);
+												let label = RichText::new(crate::i18n::translate(
+													"timeline-show-with-scroll-edited",
+												))
+												.small()
+												.color(colors.muted);
+												if has_history {
+													let resp = ui
+														.add(
+															egui::Label::new(label)
+																.sense(egui::Sense::click()),
+														)
+														.on_hover_cursor(
+															egui::CursorIcon::PointingHand,
+														);
+													surface.keep(&resp);
+													egui::Popup::menu(&resp)
+														.id(egui::Id::unique((
+															"edit-history-marker",
+															message.id.0,
+														)))
+														.show(|ui| {
+															ui.set_min_width(220.0);
+															ui.set_max_width(420.0);
+															let max_height = (ui
+																.ctx()
+																.viewport_rect()
+																.height()
+																- 120.0)
+																.max(160.0);
+															egui::ScrollArea::vertical()
+																.max_height(max_height)
+																.auto_shrink([false, true])
+																.show(ui, |ui| {
+																	show_edit_versions(
+																		ui,
+																		state.edit_version_slice(
+																			message.id,
+																		),
+																	);
+																});
+														});
+												} else {
+													ui.label(label);
+												}
 											}
 											if !message.components.is_empty() {
 												let shown = ui.scope(|ui| {
@@ -5408,6 +5500,10 @@ impl TimelineView {
 									&mut self.thread_request,
 								),
 								(state.can_forward(id), &mut self.forward_request),
+								(
+									state.timeline.has_edit_history(id),
+									&mut self.view_edit_history,
+								),
 								message
 									.reactions
 									.as_ref()
@@ -7333,6 +7429,7 @@ mod tests {
 							(&mut clear_embeds, &mut clear_embeds_direct),
 							(false, false, &mut None),
 							(own, &mut thread_request),
+							(false, &mut None),
 							(false, &mut None),
 							None,
 						)

@@ -111,6 +111,8 @@ pub struct AppPreferences {
 	pub hide_blocked_messages: bool,
 	/// When the blocked-message filter is on, also hide rows authored by ignored users.
 	pub hide_ignored_messages: bool,
+	/// Keep prior versions of edited messages in session RAM only.
+	pub keep_edit_history: bool,
 	/// Request a conversation's page while the pointer rests on it. Off unless the owner turns
 	/// it on: the official client makes no such requests. A saved value is kept as it is.
 	pub preload_on_hover: bool,
@@ -197,6 +199,7 @@ impl Default for AppPreferences {
 			convert_emoticons: false,
 			hide_blocked_messages: false,
 			hide_ignored_messages: false,
+			keep_edit_history: false,
 			preload_on_hover: false,
 			auto_idle: true,
 			hide_title_bar: false,
