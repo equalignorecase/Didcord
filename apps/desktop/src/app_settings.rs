@@ -29,6 +29,10 @@ impl Settings {
 		if !self.state.dirty || self.state.saving {
 			return false;
 		}
+		if !self.current.is_valid() {
+			// Window geometry changes without `observe`; the remembered folder gives way to it too.
+			self.current.save_folder = None;
+		}
 		let accepted = cache.is_some_and(|cache| {
 			cache.queue(
 				generation,
@@ -42,10 +46,44 @@ impl Settings {
 		self.state.failed = !accepted;
 		accepted
 	}
+	/// Keeps the folder of the last saved attachment, unless the preferences could not be
+	/// stored with it.
+	pub fn remember_save_folder(&mut self, folder: String) {
+		if self.current.save_folder.as_ref() == Some(&folder) {
+			return;
+		}
+		let previous = self.current.save_folder.replace(folder);
+		if self.current.is_valid() {
+			self.state.dirty = true;
+		} else {
+			self.current.save_folder = previous;
+		}
+	}
+	/// Stores a pending preference row synchronously when no later frame will
+	/// queue it, as at exit. Skips a write already in flight so an older
+	/// snapshot cannot land after the newer one.
+	pub fn flush_on_exit(&mut self) {
+		if !self.loaded || self.state.saving || !self.state.dirty {
+			return;
+		}
+		if !self.current.is_valid() {
+			self.current.save_folder = None;
+		}
+		match local_store::LocalStore::open_default()
+			.and_then(|store| store.save_app_preferences(&self.current))
+		{
+			Ok(()) => {
+				self.state.dirty = false;
+				self.state.failed = false;
+			}
+			Err(_) => self.state.failed = true,
+		}
+	}
 	/// Marks changed, valid device preferences for asynchronous persistence.
 	pub fn observe(&mut self, ui: &ui::MessagingUi) {
-		let value = AppPreferences {
+		let mut value = AppPreferences {
 			window_geometry: self.current.window_geometry,
+			save_folder: self.current.save_folder.clone(),
 			language: ui.language.preference().map(str::to_owned),
 			notifications_enabled: ui.notifications_enabled,
 			auto_update: ui.updates.auto_update,
@@ -97,6 +135,10 @@ impl Settings {
 		};
 		if value != self.current {
 			self.state.touched = true;
+			if !value.is_valid() {
+				// The remembered folder gives way to an edit that needs its space in the row.
+				value.save_folder = None;
+			}
 			self.state.failed = !value.is_valid();
 			if value.is_valid() {
 				self.current = value;

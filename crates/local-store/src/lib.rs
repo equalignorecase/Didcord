@@ -92,6 +92,10 @@ pub struct LocalStore(Connection);
 #[serde(default)]
 pub struct AppPreferences {
 	pub window_geometry: Option<WindowGeometry>,
+	/// Folder of the last saved attachment, where the next save dialog opens. Linux only:
+	/// desktop portals start in the home folder unless the application names one.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub save_folder: Option<String>,
 	/// `None` follows the operating-system locale; otherwise this is a bounded BCP 47 tag.
 	pub language: Option<String>,
 	pub notifications_enabled: bool,
@@ -179,6 +183,7 @@ impl Default for AppPreferences {
 	fn default() -> Self {
 		Self {
 			window_geometry: None,
+			save_folder: None,
 			language: None,
 			notifications_enabled: true,
 			auto_update: false,
@@ -255,7 +260,7 @@ impl AppPreferences {
 			&& self.keybinds.is_valid()
 			&& self.image_cache.is_valid()
 			&& self.silent_typing.is_valid()
-			&& [&self.voice_input, &self.voice_output]
+			&& [&self.save_folder, &self.voice_input, &self.voice_output]
 				.into_iter()
 				.all(|value| value.as_ref().is_none_or(|value| value.len() <= 1024))
 	}
