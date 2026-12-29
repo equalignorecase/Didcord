@@ -5312,3 +5312,16 @@ native-login-more-web = Web login
 native-login-web-detail = Opens Discord's login page in a temporary window. Needed for security keys and passkeys.
 # Context: native_login
 native-login-web-open = Open Discord's login page
+
+jump-to-first-message = Jump to first message
+post-menu-context-edit-tags = Edit Tags
+account-menu-presence-dnd-ended = Do Not Disturb ended
+account-menu-presence-duration-1-hour = For 1 Hour
+account-menu-presence-duration-15-minutes = For 15 Minutes
+account-menu-presence-duration-24-hours = For 24 Hours
+account-menu-presence-duration-3-days = For 3 Days
+account-menu-presence-duration-8-hours = For 8 Hours
+account-menu-presence-duration-forever = Forever
+account-menu-presence-until = Until { $time }
+account-menu-presence-until-tomorrow = Until tomorrow at { $time }
+account-menu-presence-until-date = Until { $date } at { $time }

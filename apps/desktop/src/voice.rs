@@ -1195,6 +1195,7 @@ impl Voice {
 				.effective()
 				.sensitivity_db
 				.unwrap_or(-70);
+			let push_to_talk = ui.voice_push_to_talk && ui.voice_ptt_active;
 			live.controls.send_if_modified(|control| {
 				if control.muted == muted
 					&& control.deafened == deafened
@@ -1203,6 +1204,7 @@ impl Voice {
 					&& control.output_volume == output_volume
 					&& control.anti_earrape == anti_earrape
 					&& control.activity_threshold_db == activity_threshold_db
+					&& control.push_to_talk == push_to_talk
 				{
 					false
 				} else {
@@ -1213,6 +1215,7 @@ impl Voice {
 					control.output_volume = output_volume;
 					control.anti_earrape = anti_earrape;
 					control.activity_threshold_db = activity_threshold_db;
+					control.push_to_talk = push_to_talk;
 					true
 				}
 			});
@@ -1950,6 +1953,7 @@ impl Voice {
 			camera: 0,
 			camera_rate: ui.voice_camera_rate,
 			deafened: false,
+			push_to_talk: ui.voice_push_to_talk && ui.voice_ptt_active,
 			user_volumes: ui.voice_user_volumes(),
 			stream_volume: ui.voice_stream_volume(),
 			output_volume: ui.voice_gain.output_percent,

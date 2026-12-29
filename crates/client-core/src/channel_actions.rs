@@ -161,6 +161,8 @@ pub enum Action {
 	PostArchive(bool),
 	PostLock(bool),
 	PostRename(String),
+	/// Adds (`true`) or removes one tag on a forum post, applied to its current tags.
+	PostTag(Id, bool),
 	PostPin(bool),
 	PostMute(Mute),
 	PostNotifications(u8),
@@ -221,6 +223,7 @@ impl Action {
 				matches!(seconds, 900 | 3600 | 10800 | 28800 | 86400)
 			}
 			Self::Notifications(level) | Self::PostNotifications(level) => *level <= 3,
+			Self::PostTag(tag, _) => tag.0 != 0,
 			_ => true,
 		}
 	}
@@ -624,6 +627,7 @@ impl State {
 							})
 					}
 					Action::PostRename(_) => self.can_edit_post(channel),
+					Action::PostTag(tag, on) => self.can_toggle_post_tag(channel, *tag, *on),
 					Action::CreateThread { message, .. } => {
 						self.can_create_thread(channel)
 							&& message.is_none_or(|id| {
@@ -890,6 +894,7 @@ impl State {
 					| Action::PostArchive(_)
 					| Action::PostLock(_)
 					| Action::PostRename(_)
+					| Action::PostTag(..)
 					| Action::PostPin(_)
 					| Action::PostMute(_)
 					| Action::PostNotifications(_),
@@ -913,6 +918,7 @@ impl State {
 							Action::PostLock(value) => details.locked == *value,
 							Action::PostPin(value) => details.pinned == *value,
 							Action::PostRename(value) => target.name == *value,
+							Action::PostTag(tag, on) => has_tag(target, *tag) == *on,
 							Action::PostMute(value) => details.muted == (*value != Mute::Unmute),
 							Action::PostNotifications(value) => details.level == *value,
 							_ => true,
@@ -987,34 +993,46 @@ impl State {
 				details,
 			}) => {
 				if observed
-					&& matches!(action, Action::PostRename(_))
 					&& self.is_thread_channel(channel)
 					&& self.can_view(channel)
-					&& self
-						.channel(channel)
-						.is_some_and(|c| c.name == updated.name)
-				{
-					// The name confirms the rename, but a same-name update can change other details.
+					&& self.channel(channel).is_some_and(|c| match &action {
+						Action::PostRename(_) => c.name == updated.name,
+						Action::PostTag(tag, on) => has_tag(c, *tag) == *on,
+						_ => false,
+					}) {
+					// The echo confirms the edit, but the same update can change other details.
 					self.channel_actions.post = None;
 				} else if self.is_thread_channel(channel) && self.can_view(channel) && !observed {
-					if self
+					let renamed = self
 						.channel(channel)
-						.is_some_and(|c| c.name != updated.name)
-					{
+						.is_some_and(|c| c.name != updated.name);
+					let retagged = matches!(action, Action::PostTag(..) | Action::PostLoad)
+						&& self
+							.channel(channel)
+							.is_some_and(|c| c.tags != updated.tags);
+					if renamed || retagged {
 						self.apply(crate::Envelope {
 							generation: self.generation,
 							event: crate::Event::ChannelChanged(model::ChannelPatch {
 								user_limit: Patch::Absent,
 								slowmode: Patch::Absent,
 								id: channel,
-								name: Patch::Value(updated.name.clone()),
+								name: if renamed {
+									Patch::Value(updated.name.clone())
+								} else {
+									Patch::Absent
+								},
 								icon: Patch::Absent,
 								last_message: Patch::Absent,
 								parent_id: Patch::Absent,
 								position: Patch::Absent,
 								kind: Patch::Absent,
 								message_count: Patch::Absent,
-								tags: Patch::Absent,
+								tags: match &updated.tags {
+									_ if !retagged => Patch::Absent,
+									Some(tags) => Patch::Value(tags.clone()),
+									None => Patch::Null,
+								},
 							}),
 						});
 					}
@@ -1032,11 +1050,12 @@ impl State {
 						} else if let Some(index) =
 							page.threads.iter().position(|c| c.id == channel)
 						{
-							if page.bytes() - page.threads[index].name.capacity()
-								+ updated.name.len() <= model::archives::MAX_BYTES
-							{
-								page.threads[index].name = updated.name.clone();
-							} else {
+							// Archived cards and tag filters read this row, so it follows the
+							// confirmed name and tags within the page's byte budget.
+							let row = &mut page.threads[index];
+							row.name = updated.name.clone();
+							row.tags = updated.tags.clone();
+							if page.bytes() > model::archives::MAX_BYTES {
 								view.page = None;
 							}
 						}
@@ -1257,6 +1276,12 @@ impl State {
 		Ok(())
 	}
 }
+fn has_tag(post: &model::Channel, tag: Id) -> bool {
+	post.tags
+		.as_deref()
+		.is_some_and(|tags| tags.applied.contains(&tag))
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;

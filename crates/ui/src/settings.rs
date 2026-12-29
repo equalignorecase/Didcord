@@ -241,6 +241,11 @@ impl MessagingUi {
 	pub fn open_settings(&mut self) {
 		self.settings.open = true;
 	}
+	pub(crate) fn open_profile_settings(&mut self) {
+		self.settings.open = true;
+		self.settings.page = Page::Profile;
+		self.settings.query.clear();
+	}
 	pub fn open_update_settings(&mut self) {
 		self.settings.open = true;
 		self.settings.page = Page::Updates;

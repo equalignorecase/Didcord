@@ -2920,3 +2920,16 @@ member-platform-desktop = เดสก์ท็อป
 member-platform-mobile = มือถือ
 member-platform-web = เว็บเบราว์เซอร์
 member-platform-vr = อุปกรณ์ VR
+
+jump-to-first-message = ไปยังข้อความแรก
+post-menu-context-edit-tags = แก้ไขแท็ก
+account-menu-presence-dnd-ended = สิ้นสุดโหมดห้ามรบกวนแล้ว
+account-menu-presence-duration-1-hour = 1 ชั่วโมง
+account-menu-presence-duration-15-minutes = 15 นาที
+account-menu-presence-duration-24-hours = 24 ชั่วโมง
+account-menu-presence-duration-3-days = 3 วัน
+account-menu-presence-duration-8-hours = 8 ชั่วโมง
+account-menu-presence-duration-forever = ตลอดไป
+account-menu-presence-until = จนถึง { $time }
+account-menu-presence-until-tomorrow = จนถึงพรุ่งนี้เวลา { $time }
+account-menu-presence-until-date = จนถึง { $date } เวลา { $time }
