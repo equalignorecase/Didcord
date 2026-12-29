@@ -3035,3 +3035,7 @@ spotify-notice-failed = ไม่สามารถเริ่มหรือ�
 boost-goal = เป้าหมายการบูสต์
 boost-goal-count = { $boosts }/{ $goal } บูสต์
 boost-goal-complete = เป้าหมายการบูสต์ครบแล้ว 🎉
+
+# Owner Crown Badges
+owner-badge-server = เจ้าของเซิร์ฟเวอร์
+owner-badge-group-dm = เจ้าของกลุ่มแชต

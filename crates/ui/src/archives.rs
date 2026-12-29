@@ -405,6 +405,7 @@ mod tests {
 			tags: None,
 			message_count: None,
 			icon: None,
+			owner: None,
 		}
 	}
 	fn archive_state(kind: u8) -> State {

@@ -24,6 +24,7 @@ fn state() -> State {
 			tags: None,
 			message_count: None,
 			last_message: None,
+			owner: None,
 		}],
 		..State::default()
 	}

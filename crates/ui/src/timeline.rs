@@ -6739,6 +6739,7 @@ mod tests {
 				message_count: None,
 				icon: None,
 				last_message: Some(Id(20)),
+				owner: None,
 			}],
 			..Default::default()
 		};
@@ -7135,6 +7136,7 @@ mod tests {
 				icon: None,
 				// Empty/short history can retain stale service latest metadata.
 				last_message: Some(Id(latest)),
+				owner: None,
 			}];
 			state
 				.apply_read_state(client_core::read_state::Event::Snapshot {
@@ -8197,6 +8199,7 @@ mod tests {
 						tags: None,
 						message_count: Some(3),
 						icon: None,
+						owner: None,
 					}),
 					last: Some(reply),
 				}),
@@ -8939,6 +8942,7 @@ mod tests {
 					message_count: None,
 					icon: None,
 					last_message: Some(Id(20)),
+					owner: None,
 				}],
 				..Default::default()
 			};
@@ -9074,6 +9078,7 @@ mod tests {
 				message_count: None,
 				icon: None,
 				last_message: None,
+				owner: None,
 			})
 			.collect::<Vec<_>>();
 		let permission_channels = channels
@@ -9357,6 +9362,7 @@ mod tests {
 					message_count: None,
 					icon: None,
 					last_message: Some(Id(20)),
+					owner: None,
 				}],
 				..Default::default()
 			};
@@ -9459,6 +9465,7 @@ mod tests {
 				message_count: None,
 				icon: None,
 				last_message: Some(Id(40)),
+				owner: None,
 			}],
 			..Default::default()
 		};
@@ -9565,6 +9572,7 @@ mod tests {
 				message_count: None,
 				icon: None,
 				last_message: Some(Id(40)),
+				owner: None,
 			}],
 			..Default::default()
 		};
@@ -9807,6 +9815,7 @@ mod tests {
 				message_count: None,
 				icon: None,
 				last_message: Some(Id(1)),
+				owner: None,
 			}],
 			..Default::default()
 		};
@@ -11037,6 +11046,7 @@ mod tests {
 			message_count: None,
 			icon: None,
 			last_message: None,
+			owner: None,
 		});
 		// Channel names are shown only with view and read permission.
 		state.user = Some(model::User {
@@ -11130,6 +11140,7 @@ mod tests {
 				message_count: model::Patch::Absent,
 				tags: model::Patch::Absent,
 				icon: model::Patch::Absent,
+				owner: model::Patch::Absent,
 			}),
 		});
 		assert_eq!(layout_key(state.timeline.get(Id(1)).unwrap()), message_key);
@@ -11846,6 +11857,7 @@ mod tests {
 				message_count: None,
 				icon: None,
 				last_message: (count > 0).then_some(Id(count)),
+				owner: None,
 			}],
 			..Default::default()
 		};

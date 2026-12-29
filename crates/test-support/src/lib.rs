@@ -370,6 +370,7 @@ pub fn demo_state() -> State {
 					member_list_id: Some("everyone".into()),
 					tags: None,
 					message_count: None,
+					owner: None,
 				},
 				Channel {
 					user_limit: None,
@@ -386,6 +387,7 @@ pub fn demo_state() -> State {
 					member_list_id: Some("everyone".into()),
 					tags: None,
 					message_count: None,
+					owner: None,
 				},
 				Channel {
 					user_limit: None,
@@ -402,6 +404,7 @@ pub fn demo_state() -> State {
 					member_list_id: None,
 					tags: None,
 					message_count: None,
+					owner: None,
 				},
 				Channel {
 					user_limit: None,
@@ -418,6 +421,7 @@ pub fn demo_state() -> State {
 					member_list_id: None,
 					tags: None,
 					message_count: None,
+					owner: None,
 				},
 				Channel {
 					user_limit: None,
@@ -443,6 +447,7 @@ pub fn demo_state() -> State {
 					member_list_id: None,
 					tags: None,
 					message_count: None,
+					owner: None,
 				},
 				Channel {
 					user_limit: None,
@@ -468,6 +473,7 @@ pub fn demo_state() -> State {
 					member_list_id: None,
 					tags: None,
 					message_count: None,
+					owner: None,
 				},
 				Channel {
 					user_limit: None,
@@ -496,6 +502,7 @@ pub fn demo_state() -> State {
 					member_list_id: None,
 					tags: None,
 					message_count: None,
+					owner: None,
 				},
 				Channel {
 					user_limit: None,
@@ -512,6 +519,7 @@ pub fn demo_state() -> State {
 					member_list_id: None,
 					tags: None,
 					message_count: None,
+					owner: Some(Id(2)),
 				},
 				Channel {
 					user_limit: None,
@@ -528,6 +536,7 @@ pub fn demo_state() -> State {
 					member_list_id: None,
 					tags: None,
 					message_count: None,
+					owner: None,
 				},
 				Channel {
 					user_limit: None,
@@ -544,6 +553,7 @@ pub fn demo_state() -> State {
 					member_list_id: None,
 					tags: Some(Box::new(forum_tags())),
 					message_count: None,
+					owner: None,
 				},
 				Channel {
 					user_limit: None,
@@ -563,6 +573,7 @@ pub fn demo_state() -> State {
 						..Default::default()
 					})),
 					message_count: Some(10),
+					owner: None,
 				},
 				Channel {
 					user_limit: None,
@@ -582,6 +593,7 @@ pub fn demo_state() -> State {
 						..Default::default()
 					})),
 					message_count: Some(0),
+					owner: None,
 				},
 				Channel {
 					user_limit: None,
@@ -601,6 +613,7 @@ pub fn demo_state() -> State {
 						..Default::default()
 					})),
 					message_count: Some(6),
+					owner: None,
 				},
 				Channel {
 					user_limit: None,
@@ -617,6 +630,7 @@ pub fn demo_state() -> State {
 					member_list_id: None,
 					tags: None,
 					message_count: Some(4),
+					owner: None,
 				},
 			],
 		},
@@ -838,6 +852,7 @@ pub fn voice_demo_state() -> State {
 		tags: None,
 		message_count: None,
 		last_message: None,
+		owner: None,
 	});
 	state.voice.roster = [
 		(1, "You (synthetic)", false, false, 25),
@@ -1075,6 +1090,7 @@ pub fn seed_access_marks(state: &mut State) {
 		member_list_id: None,
 		tags: None,
 		message_count: None,
+		owner: None,
 	};
 	state.channels.extend([
 		channel(60, 4, None, 2, "ACCESS"),

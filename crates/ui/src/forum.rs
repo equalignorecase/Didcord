@@ -2352,6 +2352,7 @@ mod tests {
 					tags: None,
 					message_count: Some(0),
 					icon: None,
+					owner: None,
 				}),
 			);
 			assert_eq!(state.posting.created, Some(Id(1_548_000_000_000_000_000)));
@@ -2458,6 +2459,7 @@ mod tests {
 						tags: None,
 						message_count: Some(2),
 						icon: None,
+						owner: None,
 					}],
 					more: false,
 					previews: Vec::new(),

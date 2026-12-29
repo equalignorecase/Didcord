@@ -77,6 +77,7 @@ pub fn channel(state: &State, user: Id) -> Result<Channel, Failure> {
 			member_list_id: None,
 			tags: None,
 			message_count: None,
+			owner: None,
 		}))
 }
 
@@ -101,6 +102,7 @@ pub fn group(state: &State, recipients: &[Id], request: u64) -> Result<Channel, 
 		member_list_id: None,
 		tags: None,
 		message_count: None,
+		owner: state.user.as_ref().map(|user| user.id),
 	})
 }
 

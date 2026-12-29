@@ -2504,6 +2504,7 @@ mod tests {
 					message_count: None,
 					icon: None,
 					last_message: None,
+					owner: None,
 				}],
 				..State::default()
 			};
@@ -2811,6 +2812,7 @@ mod tests {
 				message_count: None,
 				icon: None,
 				last_message: None,
+				owner: None,
 			});
 			let ctx = egui::Context::default();
 			let mut view = SearchUi {
@@ -2884,6 +2886,7 @@ mod tests {
 			message_count: None,
 			icon: None,
 			last_message: None,
+			owner: None,
 		};
 		let user = model::User {
 			kind: model::AccountKind::Human,

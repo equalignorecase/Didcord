@@ -512,6 +512,7 @@ mod tests {
 					member_list_id: None,
 					tags: None,
 					message_count: None,
+					owner: None,
 				})
 				.collect(),
 			..State::default()
@@ -1032,6 +1033,7 @@ mod tests {
 					tags: Patch::Absent,
 					position: Patch::Absent,
 					last_message: Patch::Absent,
+					owner: Patch::Absent,
 				}),
 				Event::Unavailable(Id(1)),
 				Event::Resync,

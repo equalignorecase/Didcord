@@ -5432,3 +5432,7 @@ spotify-notice-failed = Spotify playback could not start or continue.
 boost-goal = Boost Goal
 boost-goal-count = { $boosts }/{ $goal } Boosts
 boost-goal-complete = Boost Goal 🎉
+
+# Owner Crown Badges
+owner-badge-server = Server Owner
+owner-badge-group-dm = Group DM Owner
