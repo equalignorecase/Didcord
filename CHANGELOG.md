@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.0
+
+- Add a native Inbox popover for unread conversations and mentions.
+- Show thinking indicators while slash commands wait for bot responses and support private-channel DM command contexts.
+- Add Spotify Listen Along and playback controls on profile cards, plus simultaneous game, music, and multi-app local Rich Presence sharing.
+- Add blurred inline spoiler images and videos, media and link-preview folding, inline link-embed video playback, and 1 GiB resumable downloads with stall-based upload timeouts.
+- Add opt-in session-only edit history, embed removal on own messages, poll voter lists, thread/forum jump-to-first-message, and forum post tag editing.
+- Add server list toggle shortcut, resizable expression picker, compact-mode avatars, server and Group DM owner crowns, client platform icons, sharper HiDPI profile avatars, Server Boost Goal progress bar, and `discord://` / `discordapp://` deep links.
+- Add timed Do Not Disturb presets, silent typing and friend-nickname display settings, private channel access management, server nickname editing, Group DM member removal, stream zoom/pan, stream viewer list, and multichannel microphone support (>8 channels).
+- Reduce voice audio stuttering on macOS and keep UDP discovery alive across unrelated datagrams.
+- Upgrade `zbus` to `5.19.1` to address `RUSTSEC-2026-0724` and complete `en-US`, `th`, and `ko` catalog coverage.
+
 ## 0.1.14
 
 - Fix sign-in and connection failures reported as "Discord blocked this request" (code 40333) in 0.1.13.
