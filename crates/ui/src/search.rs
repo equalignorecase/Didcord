@@ -1912,6 +1912,7 @@ impl SearchUi {
 										avatars,
 										&mut self.opening,
 										media.download,
+										None,
 										profile,
 										state,
 										crate::design::MessageCardSurface::Opaque,

@@ -1014,6 +1014,14 @@ fn proxy_query(
 	url.into()
 }
 
+/// An embed video's proxied file: only Discord's media proxy (`/external/`) or attachment
+/// paths on Discord hosts, never the third-party origin itself.
+pub(crate) fn embed_video_url(source: &str) -> Option<url::Url> {
+	proxy_base(source).filter(|url| {
+		url.path().starts_with("/external/") || url.path().starts_with("/attachments/")
+	})
+}
+
 fn proxy_base(source: &str) -> Option<url::Url> {
 	if source.len() > 2048 || source.bytes().any(|b| b.is_ascii_control() || b == b'\\') {
 		return None;

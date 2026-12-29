@@ -147,6 +147,62 @@ pub fn standalone_media_links(message: &Message) -> bool {
 		})
 }
 
+fn proxied_name(proxy: &str) -> &str {
+	let path = proxy.split(['?', '#']).next().unwrap_or(proxy);
+	let name = path.rsplit('/').next().unwrap_or(path);
+	name.split_once("%3F")
+		.or_else(|| name.split_once("%3f"))
+		.map_or(name, |(base, _)| base)
+}
+
+fn is_poll_result(embed: &Embed) -> bool {
+	embed.kind == "poll_result"
+}
+
+pub(crate) fn video_attachment(embed: &Embed) -> Option<model::Attachment> {
+	if is_poll_result(embed) || inline_image(embed).is_some() {
+		return None;
+	}
+	let video = embed.video.as_ref()?;
+	let proxy = video.proxy_url.as_deref().filter(|proxy| {
+		proxied_name(proxy)
+			.rsplit_once('.')
+			.is_some_and(|(_, extension)| {
+				["mp4", "mov", "m4v", "webm", "mkv"]
+					.iter()
+					.any(|kind| extension.eq_ignore_ascii_case(kind))
+			})
+	})?;
+	let mut hasher = DefaultHasher::new();
+	proxy.hash(&mut hasher);
+	let filename = video
+		.url
+		.as_deref()
+		.unwrap_or(proxy)
+		.split(['?', '#'])
+		.next()
+		.and_then(|path| path.rsplit('/').next())
+		.filter(|name| !name.is_empty())
+		.map_or_else(
+			|| "video".to_owned(),
+			|name| name.chars().take(128).collect(),
+		);
+	Some(model::Attachment {
+		id: model::Id(hasher.finish()),
+		filename,
+		description: None,
+		content_type: None,
+		size: 0,
+		media: model::EmbedMedia {
+			url: embed.url.clone().or_else(|| video.url.clone()),
+			..video.clone()
+		},
+		spoiler: false,
+		duration_ms: None,
+		waveform: Vec::new(),
+	})
+}
+
 fn inline_image(embed: &Embed) -> Option<&model::EmbedMedia> {
 	matches!(embed.kind.as_str(), "image" | "gifv")
 		.then(|| {
@@ -165,7 +221,7 @@ fn inline_image(embed: &Embed) -> Option<&model::EmbedMedia> {
 
 /// A link that resolves to a hosted clip arrives as a video embed without a poster
 /// image. Discord draws the clip itself there, so the card shows its frames instead of
-/// an empty page; playback still opens in the browser through the card's video line.
+/// an empty page; without a proxied file to play, playback opens in the browser.
 fn clip_media(embed: &Embed) -> Option<&model::EmbedMedia> {
 	let clip = embed.video.as_ref()?;
 	(embed.image.is_none()
@@ -555,6 +611,7 @@ pub fn show(
 	images: &mut Avatars,
 	opening: &mut Option<String>,
 	download: &mut DownloadUi,
+	mut video: Option<&mut crate::video::VideoUi>,
 	profile: &mut crate::profiles::ProfileSession,
 	state: &client_core::State,
 	card_surface: crate::design::MessageCardSurface,
@@ -575,8 +632,7 @@ pub fn show(
 		let count = gallery_len(&message.embeds[index..]);
 		let group = &message.embeds[index..index + count];
 		let embed = &group[0];
-		// Poll results render as a dedicated card next to their system row.
-		if embed.kind == "poll_result" {
+		if is_poll_result(embed) {
 			index += count;
 			continue;
 		}
@@ -684,11 +740,15 @@ pub fn show(
 						.auto_shrink([false, true])
 						.show(ui, |ui| {
 							let part = 1 + index as u16 * 64;
-							let large = large_thumbnail(embed).filter(|_| count == 1);
-							let thumbnail = embed
-								.thumbnail
-								.as_ref()
-								.filter(|_| large.is_none() && ui.available_width() >= 300.0);
+							let playable =
+								video_attachment(embed).filter(|_| count == 1 && video.is_some());
+							let large =
+								large_thumbnail(embed).filter(|_| count == 1 && playable.is_none());
+							let thumbnail = embed.thumbnail.as_ref().filter(|_| {
+								playable.is_none()
+									&& large.is_none()
+									&& ui.available_width() >= 300.0
+							});
 							let body_width = (ui.available_width()
 								- if thumbnail.is_some() { 96.0 } else { 0.0 })
 							.max(1.0);
@@ -871,6 +931,18 @@ pub fn show(
 							}
 							if count > 1 {
 								gallery(ui, group, images, message.id, download, demo);
+							} else if let (Some(attachment), Some(video)) =
+								(&playable, video.as_deref_mut())
+							{
+								video.show(
+									ui,
+									message,
+									attachment,
+									crate::video::VideoOrigin::Embed,
+									download,
+									opening,
+									demo,
+								);
 							} else if let Some(image) = embed.image.as_ref().or(large) {
 								image_preview(
 									ui,
@@ -887,8 +959,10 @@ pub fn show(
 							} else if let Some(clip) = clip_media(embed) {
 								clip_preview(ui, clip, images, demo);
 							}
-							if thumbnail.is_none()
-								&& large.is_none() && let Some(image) = &embed.thumbnail
+							if playable.is_none()
+								&& thumbnail.is_none()
+								&& large.is_none()
+								&& let Some(image) = &embed.thumbnail
 							{
 								image_preview(
 									ui,
@@ -900,8 +974,9 @@ pub fn show(
 									demo,
 								);
 							}
-							if embed.video.is_some()
-								|| matches!(embed.kind.as_str(), "video" | "gifv")
+							if playable.is_none()
+								&& (embed.video.is_some()
+									|| matches!(embed.kind.as_str(), "video" | "gifv"))
 							{
 								ui.small(crate::i18n::translate(
 									"embeds-show-video-preview-playback-opens-in-your-browser",
@@ -1029,8 +1104,11 @@ pub fn estimated_height(embeds: &[Embed]) -> f32 {
 	while index < embeds.len() {
 		let count = gallery_len(&embeds[index..]);
 		let e = &embeds[index];
+		let video = video_attachment(e).filter(|_| count == 1);
 		let image_height = if count > 1 {
 			gallery_rect(count, count - 1, 456.0).bottom()
+		} else if let Some(video) = &video {
+			crate::video::estimated_height(video, 456.0)
 		} else if e.image.is_some() || large_thumbnail(e).is_some() || clip_media(e).is_some() {
 			200.0
 		} else {
@@ -1080,7 +1158,8 @@ pub fn estimated_height(embeds: &[Embed]) -> f32 {
 				lines = 1.0;
 			}
 			let text = 24.0 + lines * 20.0 + 6.0;
-			let thumb = if e.thumbnail.is_some() && large_thumbnail(e).is_none() {
+			let thumb = if e.thumbnail.is_some() && large_thumbnail(e).is_none() && video.is_none()
+			{
 				114.0
 			} else {
 				0.0
