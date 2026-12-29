@@ -1059,6 +1059,7 @@ markdown-confirm-external-link-only-the-start-fits = ส่งเฉพาะส
 markdown-confirm-external-link-this-destination-opens-in-your-default-browser = ปลายทางนี้จะเปิดในเบราว์เซอร์เริ่มต้นของคุณ
 markdown-show-emoji-copy-emoji = คัดลอกอิโมจิ
 markdown-show-run-channel-unavailable-or-unsupported-in-this-session = ช่องไม่พร้อมใช้งานหรือยังไม่รองรับในเซสชันนี้
+deep-link-not-a-chat = ลิงก์นี้ไม่ใช่ช่องหรือข้อความของ Discord
 markdown-show-run-load-channel = โหลดช่อง
 markdown-show-run-open-channel = เปิดช่อง
 markdown-show-run-open-user-profile = เปิดโปรไฟล์ผู้ใช้

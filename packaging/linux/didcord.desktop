@@ -2,8 +2,9 @@
 Type=Application
 Name=Didcord
 Comment=Experimental unofficial native Discord client
-Exec=didcord
+Exec=didcord %U
 Icon=didcord
 StartupWMClass=io.github.equalignorecase.didcord
 Terminal=false
 Categories=Network;InstantMessaging;
+MimeType=x-scheme-handler/discord;

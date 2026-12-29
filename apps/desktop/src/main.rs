@@ -401,10 +401,12 @@ fn main() -> eframe::Result {
 		std::process::exit(2);
 	}
 	// Fixture runs may overlap; real launches show the running client instead of duplicating it.
+	// A URL on the command line is forwarded to the running instance or queued for this one.
+	let deep_link = platform::deep_link::command_line_url();
 	let mut instance = if demo {
 		platform::single_instance::Instance::default()
 	} else {
-		match platform::single_instance::claim() {
+		match platform::single_instance::claim(deep_link) {
 			platform::single_instance::Launch::Primary(instance) => instance,
 			platform::single_instance::Launch::Forwarded => return Ok(()),
 		}
@@ -6163,6 +6165,26 @@ fn effects_transparent() -> bool {
 	let (enabled, transparency, _) = ui::design::window_effects();
 	enabled && transparency > 0
 }
+impl Desktop {
+	/// Drains links that arrived before the signed-in UI was ready. While the session is not
+	/// authenticated and connected, the head stays queued and later links wait behind it.
+	fn open_pending_deep_link(&mut self, ctx: &egui::Context, commands: &mut Vec<Command>) {
+		let ready = self.state.demo
+			|| (self.state.auth == AuthState::Authenticated && self.state.gateway_connected);
+		if !ready || self.state.link_resolution.awaiting().is_some() {
+			return;
+		}
+		let Some(url) = platform::deep_link::take() else {
+			return;
+		};
+		let before = commands.len();
+		commands.extend(self.messaging.open_deep_link(&url, &mut self.state));
+		if commands.len() == before {
+			ctx.request_repaint();
+		}
+	}
+}
+
 impl eframe::App for Desktop {
 	fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
 		if self.window_transparent && effects_transparent() {
@@ -7059,7 +7081,10 @@ impl eframe::App for Desktop {
 			if self.app_settings.state.failed {
 				self.messaging.notification_sound_status = "Could not save device notification settings. Changes apply only until restart.";
 			}
+			let mut deep_commands = Vec::new();
+			self.open_pending_deep_link(&ctx, &mut deep_commands);
 			let mut commands = self.messaging.show(ui, &mut self.state);
+			commands.extend(deep_commands);
 			// Soundboard: sync volume, stop on deafen/logout, fetch catalogs on open, and play queued audio.
 			self.soundboard_player
 				.set_volume(self.messaging.soundboard.volume_percent);
