@@ -913,6 +913,73 @@ pub fn palette(ui: &egui::Ui) -> Palette {
 pub fn palette_for(ctx: &egui::Context) -> Palette {
 	control_colors(ctx.theme() == egui::Theme::Dark, variant())
 }
+/// Stage text colours clear WCAG AA on every stage composite, including the
+/// lightest allowed one (75% black over a white backdrop).
+pub const STAGE_TEXT: Color32 = Color32::from_rgb(0xdb, 0xde, 0xe1);
+pub const STAGE_MUTED: Color32 = Color32::from_rgb(0xb0, 0xb1, 0xb7);
+
+/// Voice-stage fill: the applied theme's chat colour darkened just enough that
+/// the composite over the theme background stays readable, at 75% opacity.
+pub fn stage_fill_color(ui: &egui::Ui) -> Color32 {
+	let pal = palette(ui);
+	stage_fill_for(pal.chat.to_opaque(), stage_backdrop(ui, &pal))
+}
+/// Brightest likely backdrop behind the translucent stage.
+fn stage_backdrop(ui: &egui::Ui, pal: &Palette) -> Color32 {
+	let dark = ui.visuals().dark_mode;
+	let (enabled, transparency, _) = window_effects();
+	let may_show_through = (enabled && transparency > 0) || has_background_image(dark);
+	stage_backdrop_palette(pal, may_show_through)
+}
+fn has_background_image(dark: bool) -> bool {
+	BACKGROUND_IMAGE.with(|image| image.borrow().is_some())
+		&& EXTENSION_THEME.get().is_some_and(|palettes| {
+			palettes[usize::from(dark)]
+				.background
+				.is_some_and(|background| {
+					background.opacity > 0
+						&& background.target == extensions::BackgroundTarget::Window
+				})
+		})
+}
+fn stage_backdrop_palette(pal: &Palette, may_show_through: bool) -> Color32 {
+	if may_show_through {
+		// An image or the desktop can be brighter than any theme token.
+		return Color32::WHITE;
+	}
+	// The stage sits on the painted chat surface, which may be brighter than the
+	// gradient stops behind that surface.
+	let mut brightest = pal.chat.to_opaque();
+	if let Some([top, bottom]) = pal.backdrop {
+		for candidate in [top.to_opaque(), bottom.to_opaque()] {
+			if luminance(candidate) > luminance(brightest) {
+				brightest = candidate;
+			}
+		}
+	}
+	brightest
+}
+/// Darken `chat` until the composite over `backdrop` reads with stage text,
+/// stopping early so dark themes keep their hue, then take 75% opacity.
+fn stage_fill_for(chat: Color32, backdrop: Color32) -> Color32 {
+	let mut tone = chat;
+	for _ in 0..64 {
+		let composite = backdrop.blend(with_stage_alpha(tone));
+		if contrast(STAGE_TEXT, composite) >= 4.5 && contrast(STAGE_MUTED, composite) >= 4.5 {
+			break;
+		}
+		let darker = tone.lerp_to_gamma(Color32::BLACK, 0.18);
+		if darker == tone {
+			break;
+		}
+		tone = darker;
+	}
+	with_stage_alpha(tone)
+}
+fn with_stage_alpha(color: Color32) -> Color32 {
+	let [r, g, b, a] = color.to_srgba_unmultiplied();
+	Color32::from_rgba_unmultiplied(r, g, b, (u16::from(a) * 75 / 100) as u8)
+}
 /// Controls and popouts retain the theme's composited colors at every window opacity.
 /// Resolve them before desktop transparency: fully transparent premultiplied colors
 /// have already lost their RGB, so restoring their alpha would create black controls.
