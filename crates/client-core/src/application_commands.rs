@@ -1138,7 +1138,7 @@ mod tests {
 		else {
 			panic!("request");
 		};
-		state.apply_application_commands(channel, request, Ok(vec![cmd]));
+		state.apply_application_commands(channel, request, Ok((vec![cmd], None)));
 
 		// INTERACTION_FAILURE creates a failed ephemeral row carrying the subcommand path.
 		let path = vec!["now".into()];

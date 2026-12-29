@@ -1491,7 +1491,7 @@ mod tests {
 			let ctx = egui::Context::default();
 			ctx.enable_accesskit();
 			let preferences = ReadingPreferences {
-				compact_messages: compact,
+				message_density: if compact { 0 } else { 1 },
 				show_avatars_in_compact: avatars,
 				..Default::default()
 			};
@@ -1719,7 +1719,7 @@ mod tests {
 						&state,
 						&message,
 						ReadingPreferences {
-							compact_messages: compact,
+							message_density: if compact { 0 } else { 1 },
 							show_avatars_in_compact: avatars,
 							..Default::default()
 						},

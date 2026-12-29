@@ -637,17 +637,17 @@ mod tests {
 		] {
 			let mut activity = game("Valid");
 			activity.name = name;
-			assert_eq!(pending.update(&Some(activity)), Err(Failure::Protocol));
+			assert_eq!(pending.update(&[activity]), Err(Failure::Protocol));
 		}
-		pending.update(&Some(game(&"é".repeat(128)))).unwrap();
+		pending.update(&[game(&"é".repeat(128))]).unwrap();
 		assert!(pending.packet(now + Duration::from_secs(14)).is_none());
 		assert!(pending.packet(now + Duration::from_secs(15)).is_some());
 		assert!(pending.deadline().is_none());
 		let mut changed = game(&"é".repeat(128));
 		changed.details = Some("Next match".into());
-		pending.update(&Some(changed.clone())).unwrap();
+		pending.update(&[changed.clone()]).unwrap();
 		changed.state = Some("x".repeat(129));
-		assert_eq!(pending.update(&Some(changed)), Err(Failure::Protocol));
+		assert_eq!(pending.update(&[changed]), Err(Failure::Protocol));
 		assert_eq!(
 			packet(pending.packet(now + Duration::from_secs(20)).unwrap())["d"]["activities"][0]["details"],
 			"Next match"

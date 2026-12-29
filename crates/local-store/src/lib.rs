@@ -2851,12 +2851,14 @@ mod tests {
 		std::fs::create_dir_all(&root).unwrap();
 		let preferences = ReadingPreferences {
 			zoom_percent: 125,
+			picker_width: 424,
 			sidebar_width: 300,
 			rail_width: 64,
 			member_width: 240,
 			message_text_percent: 100,
 			show_members: false,
 			show_members_dms: false,
+			show_avatars_in_compact: false,
 			message_density: 1,
 			double_click_reaction_enabled: false,
 			double_click_reaction: 0,
@@ -3182,12 +3184,14 @@ mod tests {
 		);
 		let preferences = ReadingPreferences {
 			zoom_percent: 125,
+			picker_width: 424,
 			sidebar_width: 300,
 			rail_width: 64,
 			member_width: 240,
 			message_text_percent: 100,
 			show_members: false,
 			show_members_dms: false,
+			show_avatars_in_compact: false,
 			message_density: 1,
 			double_click_reaction_enabled: false,
 			double_click_reaction: 0,
@@ -3207,12 +3211,14 @@ mod tests {
 			ReadingPreferences::default(),
 			ReadingPreferences {
 				zoom_percent: 150,
+				picker_width: 424,
 				sidebar_width: 360,
 				rail_width: 64,
 				member_width: 240,
 				message_text_percent: 100,
 				show_members: true,
 				show_members_dms: true,
+				show_avatars_in_compact: false,
 				message_density: 1,
 				double_click_reaction_enabled: false,
 				double_click_reaction: 0,
@@ -3378,6 +3384,7 @@ mod tests {
 		let store = LocalStore::initialize(Connection::open_in_memory().unwrap()).unwrap();
 		let preferences = ReadingPreferences {
 			zoom_percent: 80,
+			picker_width: 424,
 			sidebar_width: 310,
 			rail_width: 64,
 			member_width: 240,
@@ -3388,6 +3395,7 @@ mod tests {
 			hide_media_links: false,
 			confirm_external_links: false,
 			smooth_scrolling: false,
+			show_avatars_in_compact: false,
 			message_density: 0,
 			double_click_reaction_enabled: false,
 			double_click_reaction: 0,
@@ -3453,8 +3461,10 @@ mod tests {
 		let store = LocalStore::initialize(Connection::open_in_memory().unwrap()).unwrap();
 		let preferences = ReadingPreferences {
 			rail_width: 80,
+			picker_width: 424,
 			sidebar_width: 310,
 			member_width: 320,
+			show_avatars_in_compact: false,
 			message_density: 2,
 			message_text_percent: 125,
 			..ReadingPreferences::default()
@@ -3482,12 +3492,14 @@ mod tests {
 			for show_members in [false, true] {
 				let preferences = ReadingPreferences {
 					zoom_percent,
+					picker_width: 424,
 					sidebar_width,
 					rail_width: 64,
 					member_width: 240,
 					message_text_percent: 100,
 					show_members,
 					show_members_dms: show_members,
+					show_avatars_in_compact: false,
 					message_density: 1,
 					double_click_reaction_enabled: false,
 					double_click_reaction: 0,
@@ -3514,12 +3526,14 @@ mod tests {
 			assert_eq!(
 				store.save_reading_preferences(ReadingPreferences {
 					zoom_percent,
+					picker_width: 424,
 					sidebar_width,
 					rail_width: 64,
 					member_width: 240,
 					message_text_percent: 100,
 					show_members: false,
 					show_members_dms: false,
+					show_avatars_in_compact: false,
 					message_density: 1,
 					double_click_reaction_enabled: false,
 					double_click_reaction: 0,
@@ -3537,12 +3551,14 @@ mod tests {
 		assert_eq!(
 			store.save_reading_preferences(ReadingPreferences {
 				zoom_percent: 90,
+				picker_width: 424,
 				sidebar_width: 200,
 				rail_width: 64,
 				member_width: 240,
 				message_text_percent: 100,
 				show_members: false,
 				show_members_dms: false,
+				show_avatars_in_compact: false,
 				message_density: 1,
 				double_click_reaction_enabled: false,
 				double_click_reaction: 0,

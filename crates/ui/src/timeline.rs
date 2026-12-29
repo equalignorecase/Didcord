@@ -6926,7 +6926,7 @@ mod tests {
 			state.timeline.insert(message, false, false).unwrap();
 			let ctx = egui::Context::default();
 			let mut view = TimelineView {
-				compact_messages: true,
+				message_density: 1,
 				show_avatars_in_compact: avatars,
 				..Default::default()
 			};
@@ -7490,11 +7490,11 @@ mod tests {
 						message_actions(
 							egui::Popup::menu(&menu),
 							(&message, None, &[], &mut None),
-							(own, true, true, can_delete, clear_available),
+							(own, true, true, can_delete, false),
 							(None, None, &mut reply),
 							(&mut editing, &mut edit_started),
 							&mut deleting,
-							(&mut clear_embeds, &mut clear_embeds_direct),
+							(&mut None, &mut None),
 							(false, false, &mut None),
 							(own, &mut thread_request),
 							(false, &mut None),
@@ -11336,6 +11336,7 @@ mod tests {
 					&mut crate::avatars::Avatars::default(),
 					&mut None,
 					&mut crate::attachments::DownloadUi::default(),
+					None,
 					&mut profile,
 					&State {
 						demo: true,

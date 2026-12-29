@@ -414,8 +414,6 @@ mod tests {
 			user: Some(message.author.clone()),
 			channels: vec![Channel {
 				user_limit: None,
-				bitrate: None,
-				topic: None,
 				slowmode: 0,
 				id: channel,
 				guild: None,
@@ -438,7 +436,6 @@ mod tests {
 		};
 		state.timeline.insert(message, false, false).unwrap();
 		let user = |id| User {
-			username: None,
 			primary_guild: None,
 			cosmetics: None,
 			id: Id(id),
@@ -535,8 +532,6 @@ mod tests {
 		assert!(state.request_poll_voters(id, 1).is_none());
 		state.channels = vec![Channel {
 			user_limit: None,
-			bitrate: None,
-			topic: None,
 			slowmode: 0,
 			id: channel,
 			guild: None,
@@ -621,7 +616,7 @@ mod tests {
 		poll.answers[0].votes = 1;
 		message.poll = Some(Box::new(poll));
 		type Leave = fn(&mut State, Id, Id);
-		let cases: [(&str, Leave); 6] = [
+		let cases: [(&str, Leave); 5] = [
 			("delete", |state, channel, id| {
 				apply(state, crate::Event::Delete { channel, id })
 			}),
@@ -630,7 +625,6 @@ mod tests {
 				apply(state, crate::Event::DeleteBulk { channel, ids })
 			}),
 			("home", |state, _, _| state.open_home()),
-			("leave", |state, _, _| state.leave_conversation()),
 			("arrived home", |state, _, _| state.arrived_home()),
 			("back to home", |state, channel, _| {
 				state.record(crate::trail::Place::Channel(channel));
@@ -642,8 +636,6 @@ mod tests {
 				selected: Some(channel),
 				channels: vec![Channel {
 					user_limit: None,
-					bitrate: None,
-					topic: None,
 					slowmode: 0,
 					id: channel,
 					guild: None,

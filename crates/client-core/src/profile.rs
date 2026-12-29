@@ -889,15 +889,6 @@ mod tests {
 			Some(0x222222),
 			"guild view still beats the own profile"
 		);
-		state.own_server_profile.data = Some(*server("own-server", 0x333333));
-		state.own_server_profile.guild = Some(guild);
-		assert_eq!(
-			state
-				.tile_profile(Id(2), Some(guild))
-				.and_then(|d| d.accent_color),
-			Some(0x333333),
-			"own server profile wins in its guild"
-		);
 		assert!(state.tile_profile(Id(9), Some(guild)).is_none());
 	}
 

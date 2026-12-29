@@ -490,11 +490,13 @@ mod tests {
 		let custom = ReadingPreferences {
 			zoom_percent: 125,
 			rail_width: 64,
+			picker_width: 424,
 			sidebar_width: 300,
 			member_width: 240,
 			message_text_percent: 100,
 			show_members: false,
 			show_members_dms: false,
+			show_avatars_in_compact: false,
 			message_density: 0,
 			double_click_reaction_enabled: false,
 			double_click_reaction: 0,

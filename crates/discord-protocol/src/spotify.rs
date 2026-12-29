@@ -380,7 +380,6 @@ mod tests {
 			name: "Spotify".into(),
 			details: Some("Song".into()),
 			state: None,
-			large_text: None,
 			image: None,
 			small_image: None,
 			started_at: Some(1_000),

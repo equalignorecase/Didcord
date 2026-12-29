@@ -2985,6 +2985,9 @@ mod tests {
 		apply(
 			&mut state,
 			Event::GuildChanged(model::GuildPatch {
+				premium_tier: model::Patch::Absent,
+				premium_subscription_count: model::Patch::Absent,
+				premium_progress_bar_enabled: model::Patch::Absent,
 				banner: model::Patch::Absent,
 				default_message_notifications: model::Patch::Absent,
 				id: guild,

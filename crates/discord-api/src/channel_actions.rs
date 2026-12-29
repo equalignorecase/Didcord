@@ -1068,7 +1068,6 @@ mod tests {
 				..Default::default()
 			})),
 			user_limit: None,
-			bitrate: None,
 			slowmode: 0,
 			id: Id(4),
 			guild: Some(Id(2)),

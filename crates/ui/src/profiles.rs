@@ -6283,11 +6283,11 @@ mod tests {
 			name: "YouTube Music".into(),
 			details: Some("Night Drive".into()),
 			state: Some("Artist".into()),
-			large_text: None,
 			image: None,
 			small_image: None,
 			started_at: None,
 			ends_at: None,
+			sync_id: None,
 		};
 		let user = state.user.clone().unwrap();
 		state.members = Some(model::MemberList {

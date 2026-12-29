@@ -2201,6 +2201,7 @@ mod tests {
 						(
 							&mut crate::channel_menu::ChannelMenu::default(),
 							crate::shortcuts::ShortcutView::new(&Default::default(), true),
+							false,
 						),
 					);
 				},
@@ -2274,6 +2275,7 @@ mod tests {
 					(
 						&mut crate::channel_menu::ChannelMenu::default(),
 						crate::shortcuts::ShortcutView::new(&Default::default(), true),
+						false,
 					),
 				)
 			});
@@ -2296,6 +2298,7 @@ mod tests {
 					(
 						&mut crate::channel_menu::ChannelMenu::default(),
 						crate::shortcuts::ShortcutView::new(&Default::default(), true),
+						false,
 					),
 				)
 			});
@@ -2316,6 +2319,7 @@ mod tests {
 					(
 						&mut crate::channel_menu::ChannelMenu::default(),
 						crate::shortcuts::ShortcutView::new(&Default::default(), true),
+						false,
 					),
 				)
 			});
@@ -2370,6 +2374,7 @@ mod tests {
 					(
 						&mut crate::channel_menu::ChannelMenu::default(),
 						crate::shortcuts::ShortcutView::new(&Default::default(), true),
+						false,
 					),
 				)
 			});
@@ -2409,6 +2414,7 @@ mod tests {
 					(
 						&mut crate::channel_menu::ChannelMenu::default(),
 						crate::shortcuts::ShortcutView::new(&Default::default(), true),
+						false,
 					),
 				)
 			});
@@ -2436,6 +2442,7 @@ mod tests {
 					(
 						&mut crate::channel_menu::ChannelMenu::default(),
 						crate::shortcuts::ShortcutView::new(&Default::default(), true),
+						false,
 					),
 				)
 			});
@@ -2480,6 +2487,7 @@ mod tests {
 					(
 						&mut crate::channel_menu::ChannelMenu::default(),
 						crate::shortcuts::ShortcutView::new(&Default::default(), true),
+						false,
 					),
 				)
 			});

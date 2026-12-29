@@ -1365,6 +1365,7 @@ mod tests {
 				&mut Avatars::default(),
 				&mut opening,
 				&mut DownloadUi::default(),
+				None,
 				&mut crate::profiles::ProfileSession::default(),
 				&client_core::State::default(),
 				crate::design::MessageCardSurface::Conversation,
@@ -1427,6 +1428,7 @@ mod tests {
 						&mut Avatars::default(),
 						&mut opening,
 						&mut DownloadUi::default(),
+						None,
 						&mut crate::profiles::ProfileSession::default(),
 						&client_core::State::default(),
 						crate::design::MessageCardSurface::Conversation,
@@ -1477,6 +1479,7 @@ mod tests {
 					&mut images,
 					&mut None,
 					&mut DownloadUi::default(),
+					None,
 					&mut crate::profiles::ProfileSession::default(),
 					&client_core::State::default(),
 					crate::design::MessageCardSurface::Conversation,
@@ -1627,6 +1630,7 @@ mod tests {
 								&mut images,
 								&mut opening,
 								&mut DownloadUi::default(),
+								None,
 								&mut crate::profiles::ProfileSession::default(),
 								&client_core::State::default(),
 								crate::design::MessageCardSurface::Conversation,
@@ -1718,6 +1722,7 @@ mod tests {
 									&mut images,
 									&mut opening,
 									&mut download,
+									None,
 									&mut profile,
 									&client_core::State::default(),
 									crate::design::MessageCardSurface::Conversation,
@@ -1827,10 +1832,10 @@ mod tests {
 	fn gallery_groups_only_related_images_and_preserves_independent_content() {
 		let mut embeds = gallery_embeds(3);
 		embeds[0].title = Some("Gallery title".into());
-		assert_eq!(gallery_len(&embeds), 3);
+		assert_eq!(gallery_len(&embeds, false), 3);
 		assert!(estimated_height(&embeds) < 3.0 * 300.0);
 		embeds[1].title = embeds[0].title.clone();
-		assert_eq!(gallery_len(&embeds), 3);
+		assert_eq!(gallery_len(&embeds, false), 3);
 		for variant in 0..7 {
 			let mut separate = embeds.clone();
 			match variant {
@@ -1844,11 +1849,11 @@ mod tests {
 				5 => separate[1].video = Some(Default::default()),
 				_ => separate[1].kind = "gifv".into(),
 			}
-			assert_eq!(gallery_len(&separate), 1, "variant {variant}");
+			assert_eq!(gallery_len(&separate, false), 1, "variant {variant}");
 		}
-		assert_eq!(gallery_len(&[]), 0);
+		assert_eq!(gallery_len(&[], false), 0);
 		assert_eq!(
-			gallery_len(&gallery_embeds(model::MAX_EMBEDS)),
+			gallery_len(&gallery_embeds(model::MAX_EMBEDS), false),
 			model::MAX_EMBEDS
 		);
 	}

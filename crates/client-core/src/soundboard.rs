@@ -417,6 +417,9 @@ mod tests {
 			default_message_notifications: Some(0),
 			emojis: Some(Vec::new()),
 			stickers: None,
+			premium_tier: None,
+			premium_subscription_count: None,
+			premium_progress_bar_enabled: None,
 		});
 		state.channels.push(Channel {
 			id: Id(20),
@@ -433,6 +436,7 @@ mod tests {
 			member_list_id: None,
 			message_count: None,
 			tags: None,
+			owner: None,
 		});
 		state.voice.active = Some(crate::voice::Call {
 			channel: Id(20),
