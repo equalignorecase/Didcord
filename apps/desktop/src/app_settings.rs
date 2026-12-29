@@ -96,6 +96,7 @@ impl Settings {
 			hide_ignored_messages: ui.hide_ignored_messages,
 			keep_edit_history: ui.keep_edit_history,
 			spoiler_media_style: ui.spoiler_media_style,
+			link_media: ui.link_media,
 			silent_typing: ui.silent_typing.clone(),
 			prefer_friend_nickname: ui.prefer_friend_nickname,
 			preload_on_hover: ui.preload_on_hover,
@@ -165,6 +166,7 @@ impl Settings {
 		ui.hide_ignored_messages = value.hide_ignored_messages;
 		ui.keep_edit_history = value.keep_edit_history;
 		ui.spoiler_media_style = value.spoiler_media_style;
+		ui.link_media = value.link_media;
 		ui.silent_typing = value.silent_typing.clone();
 		ui.silent_typing_locations = value.silent_typing.locations_text();
 		ui.silent_typing_locations_error = false;

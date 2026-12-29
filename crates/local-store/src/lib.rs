@@ -115,6 +115,8 @@ pub struct AppPreferences {
 	pub keep_edit_history: bool,
 	/// How concealed spoiler images and videos appear in chat; older preferences use blurred previews.
 	pub spoiler_media_style: model::SpoilerMediaStyle,
+	/// Link previews, linked media and uploaded media that draw by themselves.
+	pub link_media: model::LinkMediaPreferences,
 	/// Request a conversation's page while the pointer rests on it. Off unless the owner turns
 	/// it on: the official client makes no such requests. A saved value is kept as it is.
 	pub preload_on_hover: bool,
@@ -203,6 +205,7 @@ impl Default for AppPreferences {
 			hide_ignored_messages: false,
 			keep_edit_history: false,
 			spoiler_media_style: model::SpoilerMediaStyle::default(),
+			link_media: model::LinkMediaPreferences::default(),
 			preload_on_hover: false,
 			auto_idle: true,
 			hide_title_bar: false,
@@ -2624,6 +2627,11 @@ mod tests {
 			hide_blocked_messages: true,
 			hide_ignored_messages: true,
 			spoiler_media_style: model::SpoilerMediaStyle::Button,
+			link_media: model::LinkMediaPreferences {
+				link_previews: false,
+				linked_media: true,
+				attachment_media: false,
+			},
 			voice_noise_suppression: true,
 			voice_processing: Some(model::voice_settings::VoiceProcessing::from_legacy(true)),
 			voice_muted: true,

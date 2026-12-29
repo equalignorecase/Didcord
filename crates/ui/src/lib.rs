@@ -44,6 +44,7 @@ mod extension_admin_actions;
 mod extension_app;
 mod extension_server_actions;
 mod extensions_ui;
+mod folded_media;
 mod interface_tweaks;
 mod new_message;
 pub mod proxy_auth;
@@ -391,6 +392,8 @@ pub struct MessagingUi {
 	pub keep_edit_history: bool,
 	/// How concealed spoiler images and videos appear in chat before the reader reveals them.
 	pub spoiler_media_style: model::SpoilerMediaStyle,
+	/// Which link previews and media draw by themselves; hidden ones fold until opened.
+	pub link_media: model::LinkMediaPreferences,
 	/// Set by the Chat settings page's clear button; consumed against the live state.
 	pub clear_edit_history_requested: bool,
 	pub show_hidden_channels: bool,
@@ -1357,6 +1360,7 @@ impl MessagingUi {
 			hide_ignored_messages: self.hide_ignored_messages,
 			keep_edit_history: self.keep_edit_history,
 			spoiler_media_style: self.spoiler_media_style,
+			link_media: self.link_media,
 			startup_enabled: self.startup_enabled,
 			startup_minimized: self.startup_minimized,
 			startup_available: self.startup_available,
@@ -5057,6 +5061,7 @@ impl MessagingUi {
 		}
 		self.inbox.sync_scope(state);
 		interface_tweaks::publish(ui.ctx(), &self.interface_tweaks);
+		folded_media::publish(ui.ctx(), self.link_media);
 		rtl::scope(
 			ui.ctx(),
 			state.generation,
@@ -5213,6 +5218,8 @@ impl MessagingUi {
 		self.extensions.begin_theme_editor_frame();
 		if self.settings.open {
 			self.show_settings(&ctx, state, &mut commands);
+			// Messages drawn after settings this frame must not load what a switch just hid.
+			folded_media::publish(&ctx, self.link_media);
 			if self.extensions.previewing_theme() {
 				self.settings.open = false;
 			}
@@ -5988,6 +5995,7 @@ impl MessagingUi {
 						self.timeline.hide_blocked_messages = self.hide_blocked_messages;
 						self.timeline.hide_ignored_messages = self.hide_ignored_messages;
 						self.timeline.spoiler_media_style = self.spoiler_media_style;
+						self.timeline.link_media = self.link_media;
 						self.timeline.message_density =
 							match self.reading_preferences.message_density {
 								0 => 1,

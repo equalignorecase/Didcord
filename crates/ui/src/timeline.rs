@@ -65,6 +65,8 @@ pub struct TimelineView {
 	pub(super) show_avatars_in_compact: bool,
 	pub(super) spoiler_media_style: model::SpoilerMediaStyle,
 	applied_spoiler_media_style: model::SpoilerMediaStyle,
+	pub(super) link_media: model::LinkMediaPreferences,
+	applied_link_media: model::LinkMediaPreferences,
 	pub(super) gif_favorite: Option<model::Gif>,
 	pub(super) invite_requests: Vec<String>,
 	pub(super) invite_action: Option<crate::invites::Action>,
@@ -2834,6 +2836,8 @@ impl TimelineView {
 				hide_ignored_messages: self.hide_ignored_messages,
 				spoiler_media_style: self.spoiler_media_style,
 				applied_spoiler_media_style: self.spoiler_media_style,
+				link_media: self.link_media,
+				applied_link_media: self.link_media,
 				instant_scrolling: self.instant_scrolling,
 				suppressed_deleted_highlight: std::mem::take(
 					&mut self.suppressed_deleted_highlight,
@@ -2944,13 +2948,15 @@ impl TimelineView {
 			|| self.hide_blocked_messages != self.applied_hide_blocked_messages
 			|| self.hide_ignored_messages != self.applied_hide_ignored_messages
 			|| self.message_density != self.applied_message_density
-			|| self.spoiler_media_style != self.applied_spoiler_media_style;
+			|| self.spoiler_media_style != self.applied_spoiler_media_style
+			|| self.link_media != self.applied_link_media;
 		let dimensions_changed = width_changed || content_dimensions_changed;
 		self.applied_hide_media_links = self.hide_media_links;
 		self.applied_hide_blocked_messages = self.hide_blocked_messages;
 		self.applied_hide_ignored_messages = self.hide_ignored_messages;
 		self.applied_message_density = self.message_density;
 		self.applied_spoiler_media_style = self.spoiler_media_style;
+		self.applied_link_media = self.link_media;
 		// The extension tweak and the device preference are alternatives for the same filter; a
 		// plugin can only turn blocked rows off, and only the preference widens it to ignored
 		// authors.
@@ -4297,6 +4303,10 @@ impl TimelineView {
 											if !content_shown
 												&& !(self.hide_media_links
 													&& crate::embeds::standalone_media_links(
+														message,
+													)
+													&& !crate::embeds::linked_media_folded(
+														ui.ctx(),
 														message,
 													)) {
 												let jumbo = formatted.jumbo();
@@ -6099,12 +6109,13 @@ impl TimelineView {
 					}
 				});
 			self.viewing = message.and_then(|m| {
-				// Paging an unrevealed message never steps onto a spoilered attachment.
+				// Paging never steps onto, or loads, an unrevealed spoiler or a folded upload.
 				let gallery: Vec<model::Attachment> = m
 					.attachments
 					.iter()
 					.filter(|a| {
-						!crate::embeds::attachment_spoiler(a) || attachment_revealed(m, a.id)
+						(!crate::embeds::attachment_spoiler(a) || attachment_revealed(m, a.id))
+							&& !crate::attachments::folded(ui.ctx(), m.id, a)
 					})
 					.cloned()
 					.collect();
@@ -11438,6 +11449,28 @@ mod tests {
 				.all(|key| !key.starts_with("media:")),
 			"Hidden attachments must not request media in button mode; the visible author avatar is independent"
 		);
+		// Folded uploads still keep an unrevealed spoiler's name and download hidden, also in
+		// blur mode, where each spoiler is concealed on its own.
+		view.spoiler_media_style = model::SpoilerMediaStyle::Blur;
+		crate::folded_media::publish(
+			&ctx,
+			model::LinkMediaPreferences {
+				attachment_media: false,
+				..Default::default()
+			},
+		);
+		render(&mut view, &mut state, &mut images);
+		let folded = render(&mut view, &mut state, &mut images);
+		assert!(!folded.contains("SPOILER_hidden.png") && !folded.contains("Download"));
+		assert!(folded.contains("Show preview"), "{folded}");
+		assert!(
+			images
+				.take_requests()
+				.iter()
+				.all(|key| !key.starts_with("media:"))
+		);
+		crate::folded_media::publish(&ctx, model::LinkMediaPreferences::default());
+		view.spoiler_media_style = model::SpoilerMediaStyle::Button;
 		// Switching channels in Button mode must keep Button mode on the very first frame.
 		let previous_channel = state.selected;
 		state.selected = Some(Id(999));

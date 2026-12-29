@@ -36,7 +36,7 @@ pub fn attachment_spoiler(a: &model::Attachment) -> bool {
 		|| a.filename.starts_with("SPOILER_")
 		|| a.description.as_deref().is_some_and(|s| s.contains("||"))
 }
-fn link(
+pub(crate) fn link(
 	ui: &mut egui::Ui,
 	label: &str,
 	url: Option<&str>,
@@ -232,7 +232,8 @@ fn clip_media(embed: &Embed) -> Option<&model::EmbedMedia> {
 
 // Discord link previews carry additional images as same-URL embed entries.
 // Only consume continuations without independent content (or with repeated metadata).
-fn gallery_len(embeds: &[Embed]) -> usize {
+// `split_kinds` keeps cards and linked images apart, see [`split_kinds`].
+fn gallery_len(embeds: &[Embed], split_kinds: bool) -> usize {
 	let Some(first) = embeds.first() else {
 		return 0;
 	};
@@ -248,6 +249,7 @@ fn gallery_len(embeds: &[Embed]) -> usize {
 		.iter()
 		.take_while(|e| {
 			eligible(e)
+				&& (!split_kinds || fold_kind(e) == fold_kind(first))
 				&& e.url == first.url
 				&& (e.title.is_none() || e.title == first.title)
 				&& (e.description.is_none() || e.description == first.description)
@@ -259,6 +261,118 @@ fn gallery_len(embeds: &[Embed]) -> usize {
 				&& (e.fields.is_empty() || e.fields == first.fields)
 		})
 		.count()
+}
+
+/// Whether the reader hides only one of page cards and linked media. A gallery mixing both then
+/// splits so each member follows its own switch; otherwise it stays whole.
+fn split_kinds(ctx: &egui::Context) -> bool {
+	use crate::folded_media::{Kind, hidden};
+	hidden(ctx, Kind::LinkPreview) != hidden(ctx, Kind::LinkedMedia)
+}
+
+/// Each drawn embed group, with its position: one card or one gallery.
+fn groups(embeds: &[Embed], split_kinds: bool) -> impl Iterator<Item = (usize, &[Embed])> + '_ {
+	let mut index = 0;
+	std::iter::from_fn(move || {
+		(index < embeds.len()).then(|| {
+			let start = index;
+			index += gallery_len(&embeds[start..], split_kinds);
+			(start, &embeds[start..index])
+		})
+	})
+}
+
+/// Media posted as a link: the image, GIF, video or audio the card draws is the content itself,
+/// including a SoundCloud track Didcord streams. Other embeds, including hosted players such as
+/// YouTube that draw a thumbnail, preview a linked page.
+fn linked_media(embed: &Embed) -> bool {
+	inline_image(embed).is_some()
+		|| clip_media(embed).is_some()
+		|| video_attachment(embed).is_some()
+}
+
+fn fold_kind(embed: &Embed) -> crate::folded_media::Kind {
+	if linked_media(embed) {
+		crate::folded_media::Kind::LinkedMedia
+	} else {
+		crate::folded_media::Kind::LinkPreview
+	}
+}
+
+/// Whether linked media of `message` is folded, so the links naming it stay in its text.
+pub(crate) fn linked_media_folded(ctx: &egui::Context, message: &Message) -> bool {
+	!message.embeds_suppressed
+		&& groups(&message.embeds, split_kinds(ctx)).any(|(index, group)| {
+			// A whole gallery folds as its first member, which may be a page card.
+			group.iter().any(linked_media)
+				&& crate::folded_media::folded(ctx, fold_kind(&group[0]), message.id, || {
+					crate::folded_media::Item::embeds(index, group)
+				})
+		})
+}
+
+/// Where a folded embed leads: its page, or else the media file itself.
+fn folded_target(embed: &Embed) -> Option<&str> {
+	embed
+		.url
+		.as_deref()
+		.or_else(|| inline_image(embed)?.url.as_deref())
+		.or_else(|| embed.video.as_ref()?.url.as_deref())
+}
+
+/// A folded embed: what it names and where it leads, with the button that draws it. The link
+/// opens through the same confirmation as any other; nothing of the embed is downloaded.
+fn folded_row(
+	ui: &mut egui::Ui,
+	message: &Message,
+	(index, group): (usize, &[Embed]),
+	opening: &mut Option<String>,
+) {
+	let embed = &group[0];
+	let target = folded_target(embed);
+	let host = target.and_then(crate::folded_media::host);
+	let host = host.as_deref();
+	let named = |name: &str| !name.trim().is_empty();
+	// The last path segment, never part of the host: `https://example.org` names no file.
+	let file = target
+		.and_then(|url| url.split_once("://"))
+		.and_then(|(_, rest)| rest.split(['?', '#']).next())
+		.and_then(|rest| rest.split_once('/'))
+		.and_then(|(_, path)| path.rsplit('/').next())
+		.filter(|name| named(name));
+	let label = embed
+		.title
+		.as_deref()
+		.filter(|title| named(title))
+		.or_else(|| {
+			[&embed.provider, &embed.author]
+				.into_iter()
+				.flatten()
+				.map(|author| author.name.as_str())
+				.find(|name| named(name))
+		})
+		.or(file.filter(|_| linked_media(embed)))
+		.or(host)
+		.map_or_else(
+			|| crate::i18n::translate("folded-media-link-preview"),
+			|label| label.chars().take(256).collect(),
+		);
+	ui.horizontal_wrapped(|ui| {
+		link(ui, &label, target, opening, false);
+		if let Some(host) = host.filter(|host| *host != label) {
+			ui.label(
+				RichText::new(host)
+					.small()
+					.color(crate::design::palette(ui).muted),
+			);
+		}
+		crate::folded_media::open_button(
+			ui,
+			message.id,
+			crate::folded_media::Item::embeds(index, group),
+		);
+	});
+	ui.add_space(6.0);
 }
 
 fn gallery_rect(count: usize, index: usize, width: f32) -> egui::Rect {
@@ -628,11 +742,21 @@ pub fn show(
 	let mut favorite_action = None;
 	let mut first_card_rect: Option<egui::Rect> = None;
 	let mut index = 0;
+	let split_kinds = split_kinds(ui.ctx());
 	while index < message.embeds.len() {
-		let count = gallery_len(&message.embeds[index..]);
+		let count = gallery_len(&message.embeds[index..], split_kinds);
 		let group = &message.embeds[index..index + count];
 		let embed = &group[0];
 		if is_poll_result(embed) {
+			index += count;
+			continue;
+		}
+		if crate::folded_media::folded(ui.ctx(), fold_kind(embed), message.id, || {
+			crate::folded_media::Item::embeds(index, group)
+		}) {
+			ui.push_id(("embed", index), |ui| {
+				folded_row(ui, message, (index, group), opening);
+			});
 			index += count;
 			continue;
 		}
@@ -1102,7 +1226,7 @@ pub fn estimated_height(embeds: &[Embed]) -> f32 {
 	let mut height = 0.0;
 	let mut index = 0;
 	while index < embeds.len() {
-		let count = gallery_len(&embeds[index..]);
+		let count = gallery_len(&embeds[index..], false);
 		let e = &embeds[index];
 		let video = video_attachment(e).filter(|_| count == 1);
 		let image_height = if count > 1 {

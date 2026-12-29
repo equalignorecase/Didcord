@@ -3001,3 +3001,13 @@ attachments-spoiler-label = สปอยล์
 attachments-reveal-spoiler-hint = คลิกเพื่อแสดงสปอยล์
 reading-chat-reading-settings-blur-spoiler-media = เบลอสื่อสปอยล์
 reading-chat-reading-settings-blur-spoiler-media-description = แสดงรูปภาพและวิดีโอสปอยล์เป็นตัวอย่างเบลอแทนปุ่มเปิดดู
+
+# Folded Media & Link Previews
+reading-chat-reading-settings-show-link-previews = แสดงตัวอย่างลิงก์
+reading-chat-reading-settings-show-link-previews-description = แสดงการ์ดสำหรับหน้าที่ลิงก์ เมื่อปิด ลิงก์ที่มีตัวอย่างจะพับเป็นแถวและโหลดเฉพาะเมื่อคุณเปิดดู
+reading-chat-reading-settings-show-linked-media = แสดงสื่อที่โพสต์เป็นลิงก์
+reading-chat-reading-settings-show-linked-media-description = แสดงรูปภาพ GIF วิดีโอ และเสียงที่โพสต์เป็นลิงก์ เมื่อปิดจะไม่ดาวน์โหลดจนกว่าคุณจะเปิดดู
+reading-chat-reading-settings-show-attachment-media = แสดงรูปภาพและวิดีโอที่อัปโหลด
+reading-chat-reading-settings-show-attachment-media-description = แสดงรูปภาพและวิดีโอที่อัปโหลดไปยัง Discord เมื่อปิดจะแสดงเป็นการ์ดไฟล์และไม่ดาวน์โหลดจนกว่าจะเปิดดู
+folded-media-show-preview = แสดงตัวอย่าง
+folded-media-link-preview = ตัวอย่างลิงก์

@@ -33,7 +33,7 @@ pub mod server_invites;
 pub mod server_roles;
 pub mod server_settings;
 pub mod soundboard;
-pub use reading_preferences::{ReadingPreferences, SpoilerMediaStyle};
+pub use reading_preferences::{LinkMediaPreferences, ReadingPreferences, SpoilerMediaStyle};
 mod cache_preferences;
 /// Device-local suppression of this account's outbound typing indicators. `locations` holds
 /// channel or guild IDs whose behaviour differs from `default_hidden`; the list is capped and

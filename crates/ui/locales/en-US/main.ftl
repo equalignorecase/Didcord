@@ -5398,3 +5398,13 @@ attachments-spoiler-label = Spoiler
 attachments-reveal-spoiler-hint = Click to reveal spoiler
 reading-chat-reading-settings-blur-spoiler-media = Blur spoiler media
 reading-chat-reading-settings-blur-spoiler-media-description = Show spoilered images and videos as blurred previews instead of a reveal button.
+
+# Folded Media & Link Previews
+reading-chat-reading-settings-show-link-previews = Show link previews
+reading-chat-reading-settings-show-link-previews-description = Show cards for linked pages. When off, each link with a preview gets a row that loads the preview only when you open it.
+reading-chat-reading-settings-show-linked-media = Show media posted as links
+reading-chat-reading-settings-show-linked-media-description = Show images, GIFs, videos and audio posted as links. When off, nothing is downloaded until you open it.
+reading-chat-reading-settings-show-attachment-media = Show uploaded images and videos
+reading-chat-reading-settings-show-attachment-media-description = Show images and videos uploaded to Discord. When off, they appear as file cards and nothing is downloaded until you open them.
+folded-media-show-preview = Show preview
+folded-media-link-preview = Link preview
