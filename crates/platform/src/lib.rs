@@ -5,6 +5,7 @@ pub mod audio;
 pub mod badge;
 pub mod captcha;
 pub mod compositor;
+pub mod deep_link;
 pub mod game_activity;
 pub mod gsync;
 pub mod heic;
@@ -21,6 +22,8 @@ pub mod save;
 pub mod single_instance;
 pub mod startup;
 pub mod system_theme;
+#[cfg(target_os = "macos")]
+pub mod translocation;
 pub mod tray;
 pub mod video;
 #[cfg(target_os = "macos")]

@@ -1570,9 +1570,16 @@ impl SearchUi {
 	) {
 		if let Some((message, attachment)) = self.viewing {
 			self.viewing = self.previews.get(&message).and_then(|preview| {
+				// Paging never steps onto, or loads, an upload that is still folded.
+				let gallery: Vec<model::Attachment> = preview
+					.attachments
+					.iter()
+					.filter(|a| !crate::attachments::folded(ui.ctx(), message, a))
+					.cloned()
+					.collect();
 				crate::attachments::viewer(
 					ui,
-					&preview.attachments,
+					&gallery,
 					attachment,
 					crate::attachments::Floor::Fit,
 					avatars,
@@ -1912,11 +1919,14 @@ impl SearchUi {
 										avatars,
 										&mut self.opening,
 										media.download,
+										None,
 										profile,
 										state,
 										crate::design::MessageCardSurface::Opaque,
 										false,
-									) {
+									)
+									.0
+								{
 									media.download.gif_favorite_request = Some(gif);
 								}
 							}
@@ -2494,6 +2504,7 @@ mod tests {
 					message_count: None,
 					icon: None,
 					last_message: None,
+					owner: None,
 				}],
 				..State::default()
 			};
@@ -2801,6 +2812,7 @@ mod tests {
 				message_count: None,
 				icon: None,
 				last_message: None,
+				owner: None,
 			});
 			let ctx = egui::Context::default();
 			let mut view = SearchUi {
@@ -2874,6 +2886,7 @@ mod tests {
 			message_count: None,
 			icon: None,
 			last_message: None,
+			owner: None,
 		};
 		let user = model::User {
 			kind: model::AccountKind::Human,

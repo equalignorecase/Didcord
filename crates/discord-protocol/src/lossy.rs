@@ -17,7 +17,7 @@ pub(crate) fn null_default<'de, D: Deserializer<'de>, T: Default + Deserialize<'
 /// Permission bit strings; some payloads send the same value as a JSON number.
 pub(crate) fn text_or_number<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
 	struct Text;
-	impl Visitor<'_> for Text {
+	impl serde::de::Visitor<'_> for Text {
 		type Value = String;
 		fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
 			f.write_str("a string or unsigned integer")
@@ -34,6 +34,71 @@ pub(crate) fn text_or_number<'de, D: Deserializer<'de>>(d: D) -> Result<String, 
 
 pub(crate) fn recipients<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<crate::UserDto>, D::Error> {
 	Lossy::<crate::UserDto, 64, true>::deserialize(d).map(|rows| rows.items)
+}
+
+fn raw_value<'de, D: Deserializer<'de>>(d: D) -> Result<Box<RawValue>, D::Error> {
+	Box::<RawValue>::deserialize(d)
+}
+
+pub(crate) fn bounded_u8_flat<'de, D: Deserializer<'de>>(
+	d: D,
+) -> Result<model::Patch<u8>, D::Error> {
+	bounded_uint_flat(d)
+}
+pub(crate) fn bounded_u32_flat<'de, D: Deserializer<'de>>(
+	d: D,
+) -> Result<model::Patch<u32>, D::Error> {
+	bounded_uint_flat(d)
+}
+fn bounded_uint_flat<'de, D: Deserializer<'de>, T: BoundedUint>(
+	d: D,
+) -> Result<model::Patch<T>, D::Error> {
+	let raw = raw_value(d)?;
+	if raw.get() == "null" {
+		return Ok(model::Patch::Null);
+	}
+	Ok(serde_json::from_str::<T>(raw.get()).map_or(model::Patch::Absent, model::Patch::Value))
+}
+trait BoundedUint: Sized + serde::de::DeserializeOwned {}
+impl BoundedUint for u8 {}
+impl BoundedUint for u32 {}
+
+pub(crate) fn lenient_bool_flat<'de, D: Deserializer<'de>>(
+	d: D,
+) -> Result<model::Patch<bool>, D::Error> {
+	let raw = raw_value(d)?;
+	if raw.get() == "null" {
+		return Ok(model::Patch::Null);
+	}
+	Ok(serde_json::from_str::<bool>(raw.get()).map_or(model::Patch::Absent, model::Patch::Value))
+}
+
+pub(crate) fn bounded_u8_patch<'de, D: Deserializer<'de>>(
+	d: D,
+) -> Result<model::Patch<u8>, D::Error> {
+	bounded_uint_patch(d)
+}
+pub(crate) fn bounded_u32_patch<'de, D: Deserializer<'de>>(
+	d: D,
+) -> Result<model::Patch<u32>, D::Error> {
+	bounded_uint_patch(d)
+}
+fn bounded_uint_patch<'de, D: Deserializer<'de>, T: BoundedUint>(
+	d: D,
+) -> Result<model::Patch<T>, D::Error> {
+	Ok(serde_json::from_str::<Option<T>>(raw_value(d)?.get())
+		.ok()
+		.flatten()
+		.map_or(model::Patch::Null, model::Patch::Value))
+}
+
+pub(crate) fn lenient_bool_patch<'de, D: Deserializer<'de>>(
+	d: D,
+) -> Result<model::Patch<bool>, D::Error> {
+	Ok(serde_json::from_str::<Option<bool>>(raw_value(d)?.get())
+		.ok()
+		.flatten()
+		.map_or(model::Patch::Null, model::Patch::Value))
 }
 
 trait BoundedList<'de, T>: Default {
@@ -200,6 +265,64 @@ mod tests {
 		assert!(
 			serde_json::from_slice::<Rows>(br#"{"rows":[{"id":1},{"id":2},{"id":3},{"id":4}]}"#)
 				.is_err()
+		);
+	}
+
+	#[derive(Deserialize)]
+	struct BoostRow {
+		#[serde(default, deserialize_with = "bounded_u8_flat")]
+		tier: model::Patch<u8>,
+		#[serde(default, deserialize_with = "bounded_u32_flat")]
+		count: model::Patch<u32>,
+		#[serde(default, deserialize_with = "lenient_bool_flat")]
+		bar: model::Patch<bool>,
+		#[serde(default, deserialize_with = "bounded_u8_patch")]
+		tier_patch: model::Patch<u8>,
+		#[serde(default, deserialize_with = "lenient_bool_patch")]
+		bar_patch: model::Patch<bool>,
+	}
+
+	#[test]
+	fn boost_decoders_tolerate_malformed_and_overflowing_values() {
+		// `1e400` overflows f64 during deserialize_any; RawValue capture must
+		// keep it from rejecting the enclosing row.
+		let row: BoostRow = serde_json::from_slice(
+			br#"{"tier":1e400,"count":4294967296,"bar":-1,"tier_patch":256,"bar_patch":1e400}"#,
+		)
+		.unwrap();
+		assert_eq!(row.tier, model::Patch::Absent);
+		assert_eq!(row.count, model::Patch::Absent);
+		assert_eq!(row.bar, model::Patch::Absent);
+		assert_eq!(row.tier_patch, model::Patch::Null);
+		assert_eq!(row.bar_patch, model::Patch::Null);
+		let row: BoostRow = serde_json::from_slice(
+			br#"{"tier":3,"count":18,"bar":true,"tier_patch":null,"bar_patch":false}"#,
+		)
+		.unwrap();
+		assert_eq!(row.tier, model::Patch::Value(3));
+		assert_eq!(row.count, model::Patch::Value(18));
+		assert_eq!(row.bar, model::Patch::Value(true));
+		assert_eq!(row.tier_patch, model::Patch::Null);
+		assert_eq!(row.bar_patch, model::Patch::Value(false));
+		let row: BoostRow = serde_json::from_slice(br#"{}"#).unwrap();
+		assert_eq!(row.tier, model::Patch::Absent);
+		assert_eq!(row.tier_patch, model::Patch::Absent);
+		assert_eq!(row.bar_patch, model::Patch::Absent);
+		let row: BoostRow = serde_json::from_slice(br#"{"tier":"3","count":3.5,"bar":1}"#).unwrap();
+		assert_eq!(
+			(row.tier, row.count, row.bar),
+			(
+				model::Patch::Absent,
+				model::Patch::Absent,
+				model::Patch::Absent
+			)
+		);
+		// Explicit flat null is retained as Null (clear), distinct from absent/malformed.
+		let row: BoostRow =
+			serde_json::from_slice(br#"{"tier":null,"count":null,"bar":null}"#).unwrap();
+		assert_eq!(
+			(row.tier, row.count, row.bar),
+			(model::Patch::Null, model::Patch::Null, model::Patch::Null)
 		);
 	}
 }

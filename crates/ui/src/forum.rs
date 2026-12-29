@@ -103,9 +103,10 @@ impl ForumUi {
 			&mut Staged<'_>,
 			&mut crate::avatars::Avatars,
 		),
-		(menu, view): (
+		(menu, view, inbox_open): (
 			&mut crate::channel_menu::ChannelMenu,
 			crate::shortcuts::ShortcutView<'_>,
+			bool,
 		),
 	) {
 		if self.forum != Some(forum) {
@@ -127,6 +128,7 @@ impl ForumUi {
 			self.draft = None;
 		}
 		if self.draft.is_some()
+			&& !inbox_open
 			&& ui
 				.ctx()
 				.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
@@ -849,7 +851,7 @@ fn media_box(
 ) {
 	let colors = design::palette(ui);
 	let hint = if files_allowed {
-		crate::i18n::translate("forum-composer-add-images-or-files-up-to-10-files-and-500")
+		crate::i18n::translate("forum-composer-add-images-or-files-up-to-10-files-and-1-gb")
 	} else {
 		crate::i18n::translate("forum-composer-attaching-files-is-unavailable-in-this-forum")
 	};
@@ -2199,6 +2201,7 @@ mod tests {
 						(
 							&mut crate::channel_menu::ChannelMenu::default(),
 							crate::shortcuts::ShortcutView::new(&Default::default(), true),
+							false,
 						),
 					);
 				},
@@ -2272,6 +2275,7 @@ mod tests {
 					(
 						&mut crate::channel_menu::ChannelMenu::default(),
 						crate::shortcuts::ShortcutView::new(&Default::default(), true),
+						false,
 					),
 				)
 			});
@@ -2294,6 +2298,7 @@ mod tests {
 					(
 						&mut crate::channel_menu::ChannelMenu::default(),
 						crate::shortcuts::ShortcutView::new(&Default::default(), true),
+						false,
 					),
 				)
 			});
@@ -2314,6 +2319,7 @@ mod tests {
 					(
 						&mut crate::channel_menu::ChannelMenu::default(),
 						crate::shortcuts::ShortcutView::new(&Default::default(), true),
+						false,
 					),
 				)
 			});
@@ -2350,6 +2356,7 @@ mod tests {
 					tags: None,
 					message_count: Some(0),
 					icon: None,
+					owner: None,
 				}),
 			);
 			assert_eq!(state.posting.created, Some(Id(1_548_000_000_000_000_000)));
@@ -2367,6 +2374,7 @@ mod tests {
 					(
 						&mut crate::channel_menu::ChannelMenu::default(),
 						crate::shortcuts::ShortcutView::new(&Default::default(), true),
+						false,
 					),
 				)
 			});
@@ -2406,6 +2414,7 @@ mod tests {
 					(
 						&mut crate::channel_menu::ChannelMenu::default(),
 						crate::shortcuts::ShortcutView::new(&Default::default(), true),
+						false,
 					),
 				)
 			});
@@ -2433,6 +2442,7 @@ mod tests {
 					(
 						&mut crate::channel_menu::ChannelMenu::default(),
 						crate::shortcuts::ShortcutView::new(&Default::default(), true),
+						false,
 					),
 				)
 			});
@@ -2456,6 +2466,7 @@ mod tests {
 						tags: None,
 						message_count: Some(2),
 						icon: None,
+						owner: None,
 					}],
 					more: false,
 					previews: Vec::new(),
@@ -2476,6 +2487,7 @@ mod tests {
 					(
 						&mut crate::channel_menu::ChannelMenu::default(),
 						crate::shortcuts::ShortcutView::new(&Default::default(), true),
+						false,
 					),
 				)
 			});

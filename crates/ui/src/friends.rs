@@ -459,6 +459,11 @@ impl MessagingUi {
 							self.friends.query.clear();
 						}
 					}
+					if !self.shows_title_bar() {
+						ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+							self.inbox.button(ui, state)
+						});
+					}
 				});
 			});
 		ui.separator();
@@ -1182,6 +1187,7 @@ mod tests {
 							small_image: None,
 							ends_at: None,
 							started_at: None,
+							sync_id: None,
 						}]),
 						clients: Patch::Absent,
 					}]),

@@ -9,7 +9,7 @@ mod forwarding;
 mod role_names;
 pub use audio::{AudioCommand, AudioState, AudioUi};
 mod video;
-pub use video::{VideoCommand, VideoState, VideoUi};
+pub use video::{VideoCommand, VideoOrigin, VideoState, VideoUi};
 mod attachments;
 pub mod external_upload;
 pub use attachments::DownloadUi;
@@ -18,7 +18,7 @@ mod resample;
 #[cfg(feature = "demo")]
 pub use avatars::media::debug_heic_layout_check;
 pub use avatars::media::{Lane, MAX_FRAMES, Motion, Rendition, Size, fit_edge, is_motion_video};
-pub use avatars::{EFFECT_EDGE, EMBED_EDGE, FRAME_EDGE, GifFrames};
+pub use avatars::{EFFECT_EDGE, EMBED_EDGE, FRAME_EDGE, GifFrames, sharp_avatar_parts};
 mod categories;
 #[cfg(feature = "demo")]
 pub use categories::debug_thread_navigation_check;
@@ -44,6 +44,7 @@ mod extension_admin_actions;
 mod extension_app;
 mod extension_server_actions;
 mod extensions_ui;
+mod folded_media;
 mod interface_tweaks;
 mod new_message;
 pub mod proxy_auth;
@@ -70,9 +71,11 @@ mod group_menu;
 mod guild_folders;
 mod highlight;
 pub mod icons;
+mod inbox;
 mod invites;
 pub mod local_time;
 mod markdown;
+mod member_platforms;
 mod member_search;
 mod mentions;
 mod messaging_permissions;
@@ -131,6 +134,7 @@ mod text_menu;
 mod thumbhash;
 #[cfg(feature = "demo")]
 pub use polls::debug_poll_check;
+mod member_nickname;
 mod moderation;
 pub mod soundboard;
 mod timeline;
@@ -279,14 +283,54 @@ struct ProfileImage {
 
 pub const DEFAULT_IDLE_TIMEOUT_SECS: u32 = 10 * 60;
 
+/// A Spotify playback action picked on a profile card, handed to the host task which
+/// owns the bearer and the device calls. The host drains one per frame.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SpotifyRequest {
+	ListenAlong {
+		user: Id,
+		sync_id: String,
+		started_at: Option<u64>,
+		ends_at: Option<u64>,
+	},
+	StopListenAlong,
+	Play,
+	Pause,
+	Next,
+	Previous,
+}
+
 #[derive(Default)]
 pub struct MessagingUi {
+	inbox: inbox::InboxUi,
 	/// Interface tweaks switched on by enabled plugins.
 	interface_tweaks: std::sync::Arc<std::collections::BTreeSet<extensions::InterfaceTweak>>,
 	poll_creator: polls::Creator,
 	pub language: i18n::Language,
 	forwarding: forwarding::ForwardDialog,
 	pub convert_emoticons: bool,
+	/// Opt-in Spotify Listen Along and playback controls; persisted device-locally.
+	pub spotify_listen_along: bool,
+	/// One Spotify action picked on a card, taken by the host each frame.
+	spotify_request: Option<SpotifyRequest>,
+	/// The friend whose Spotify track is being followed, once the host confirms it.
+	pub spotify_listening_user: Option<Id>,
+	/// The signed-in account's own playback snapshot for its transport row.
+	pub spotify_own_playing: Option<bool>,
+	pub spotify_own_title: Option<String>,
+	pub spotify_own_artist: Option<String>,
+	/// A Spotify control request is in flight; the card disables its buttons.
+	pub spotify_busy: bool,
+	/// Last Spotify notice sequence already shown as a toast.
+	pub spotify_notice_seen: u64,
+	/// Device preference: suppress this account's outbound typing indicators where configured.
+	pub silent_typing: model::SilentTyping,
+	/// Editable comma-separated channel/guild IDs backing `silent_typing`.
+	pub silent_typing_locations: String,
+	/// The last edit was rejected, so the field no longer matches the active exception list.
+	pub silent_typing_locations_error: bool,
+	/// Device preference: a confirmed friend's private nickname wins over a server nickname.
+	pub prefer_friend_nickname: bool,
 	/// Device preference: request a conversation's page while the pointer rests on it.
 	pub preload_on_hover: bool,
 	preload: preload::Preload,
@@ -360,9 +404,13 @@ pub struct MessagingUi {
 	user_action: Option<user_menu::Action>,
 	/// A context menu role change is in flight; its failure becomes a toast.
 	menu_role_change: bool,
+	/// A context menu group member removal in flight, by group and request; its failure
+	/// becomes a toast.
+	menu_group_removal: Option<(Id, u64)>,
 	pending_mention: Option<Id>,
 	contact_editor: contact_editor::ContactEditor,
 	moderation: moderation::Moderation,
+	member_nickname: member_nickname::MemberNickname,
 	profile_link: Option<String>,
 	/// The docked DM card's link awaiting confirmation, apart from the popout's.
 	dm_profile_link: Option<String>,
@@ -371,6 +419,14 @@ pub struct MessagingUi {
 	/// Local render filters only; neither changes relationships nor service-side read state.
 	pub hide_blocked_messages: bool,
 	pub hide_ignored_messages: bool,
+	/// Keep prior versions of edited messages in session RAM only (device preference).
+	pub keep_edit_history: bool,
+	/// How concealed spoiler images and videos appear in chat before the reader reveals them.
+	pub spoiler_media_style: model::SpoilerMediaStyle,
+	/// Which link previews and media draw by themselves; hidden ones fold until opened.
+	pub link_media: model::LinkMediaPreferences,
+	/// Set by the Chat settings page's clear button; consumed against the live state.
+	pub clear_edit_history_requested: bool,
 	pub show_hidden_channels: bool,
 	/// Folds the home list's message requests away; the device preference restores it.
 	pub message_requests_collapsed: bool,
@@ -392,6 +448,9 @@ pub struct MessagingUi {
 	pub hide_title_bar: bool,
 	pub hide_window_decorations: bool,
 	pub custom_title_bar: bool,
+	/// Hides the server icon column left of the channel list. Stored inverted on disk as
+	/// `show_server_list`, so a default `MessagingUi` shows the rail.
+	pub hide_server_list: bool,
 	pub custom_font: fonts::Settings,
 	/// Which GPU renders the window; the running adapter only changes on restart.
 	pub gpu_preference: model::GpuPreference,
@@ -521,6 +580,8 @@ pub struct MessagingUi {
 	/// Latest picture of the screen share this device chose to watch; desktop-owned texture.
 	pub voice_stream_view: Option<egui::load::SizedTexture>,
 	pub voice_stream_status: &'static str,
+	/// Discord's latest viewers of the watched share; desktop-owned.
+	pub voice_stream_viewers: Option<client_core::screen::Viewers>,
 	/// Session-only stream playback level; unset is 100%. Mute preserves the level.
 	voice_stream_volume: Option<u16>,
 	voice_stream_muted: bool,
@@ -538,6 +599,11 @@ pub struct MessagingUi {
 	pub voice_chat_open: bool,
 	/// Tile click to start (`Some(user)`) or stop (`None`) watching, applied by the stage.
 	watch_request: Option<Option<Id>>,
+	/// Profiles visible boxed tiles asked to preload this frame.
+	tile_profile_requests: Vec<Id>,
+	/// Last participant the tile preload sweep attempted, so the next wait expires
+	/// into the next participant rather than restarting at the first.
+	tile_profile_last: Option<Id>,
 	ring_request: Option<(Id, u64, Id, bool)>,
 	voice_moderation: Option<(Id, Id, Id, model::server_admin::VoiceChange)>,
 	stream_preview_open: Option<((Id, Id, Id), u64)>,
@@ -561,6 +627,8 @@ pub struct MessagingUi {
 	/// Device-local voice intent, retained between calls and restarts.
 	pub voice_muted: bool,
 	pub voice_deafened: bool,
+	/// Inverse of the saved anti-earrape setting, so a default-constructed view keeps it on.
+	pub voice_anti_earrape_disabled: bool,
 	pub voice_processing: model::voice_settings::VoiceProcessing,
 	pub soundboard: soundboard::SoundboardUi,
 	pub voice_preview_requested: bool,
@@ -619,6 +687,7 @@ pub struct MessagingUi {
 	composer_edit: Option<(Id, Id)>,
 	edit_sent: Option<SubmittedEdit>,
 	deleting: Option<(Id, Id)>,
+	clearing_embeds: Option<(Id, Id)>,
 	ime_active: bool,
 	/// A composer picker pick returns focus to the draft next frame, once its click is over.
 	refocus_composer: bool,
@@ -743,8 +812,8 @@ impl MessagingUi {
 	}
 
 	/// True while a drive needs the cursor position, including outside the window.
-	pub fn tracking_pointer(&self) -> bool {
-		self.scroll.tracking()
+	pub fn tracking_pointer(&self, ctx: &egui::Context) -> bool {
+		self.scroll.tracking() || self.emoji_picker.resizing(ctx)
 	}
 
 	/// Returns whether the configured push-to-talk chord is held in the focused window.
@@ -846,6 +915,30 @@ impl MessagingUi {
 	pub fn take_group_icon_request(&mut self) -> Option<(u64, Id, u64)> {
 		self.group_menu.icon_request.take()
 	}
+
+	pub fn take_spotify_request(&mut self) -> Option<SpotifyRequest> {
+		self.spotify_request.take()
+	}
+
+	/// Drops a Spotify click that was never handed to the host (e.g. made during
+	/// an outage), so it cannot replay as a playback action after a reconnect.
+	pub fn clear_spotify_request(&mut self) {
+		self.spotify_request = None;
+	}
+
+	pub(crate) fn spotify_controls(&self) -> profiles::SpotifyControls {
+		profiles::SpotifyControls {
+			// Effective availability, matching the worker: the saved opt-in and a
+			// visible (not Invisible) own presence. The saved opt-in is unchanged.
+			enabled: self.spotify_listen_along
+				&& self.own_presence.status != model::PresenceStatus::Invisible,
+			busy: self.spotify_busy,
+			listening: self.spotify_listening_user,
+			own_playing: self.spotify_own_playing,
+			own_title: self.spotify_own_title.clone(),
+			own_artist: self.spotify_own_artist.clone(),
+		}
+	}
 	pub fn accept_group_icon(
 		&mut self,
 		ctx: &egui::Context,
@@ -907,6 +1000,11 @@ impl MessagingUi {
 	#[cfg(any(test, feature = "demo"))]
 	pub fn preview_threads(&mut self, parent: Id) {
 		self.archive_parent = Some(parent);
+	}
+	/// Fixture-only: open the edit-history window for `message`, as the menu would.
+	#[cfg(any(test, feature = "demo"))]
+	pub fn preview_edit_history(&mut self, message: Id) {
+		self.timeline.view_edit_history = Some(message);
 	}
 	/// Fixture-only entry point: opens People and the profile card for `user` as if clicked.
 	#[cfg(any(test, feature = "demo"))]
@@ -1315,6 +1413,9 @@ impl MessagingUi {
 			// Device-level chat filters belong to the device, not to the account being cleared.
 			hide_blocked_messages: self.hide_blocked_messages,
 			hide_ignored_messages: self.hide_ignored_messages,
+			keep_edit_history: self.keep_edit_history,
+			spoiler_media_style: self.spoiler_media_style,
+			link_media: self.link_media,
 			startup_enabled: self.startup_enabled,
 			startup_minimized: self.startup_minimized,
 			startup_available: self.startup_available,
@@ -1549,6 +1650,7 @@ impl MessagingUi {
 							design::window_controls(ui);
 						}
 						ui.spacing_mut().item_spacing.x = 10.0;
+						self.inbox.button(ui, state);
 						if self.updates.available || self.updates.ready {
 							let (label, icon) = if self.updates.ready {
 								(
@@ -1871,30 +1973,40 @@ impl MessagingUi {
 							let voice_label = in_voice.then(|| language.text("member-in-voice"));
 							let online =
 								status.is_some_and(|s| matches!(s, "online" | "idle" | "dnd"));
+							let owner = account_badge::owner_badge(state, channel, member.user.id);
+							let owner_label = owner.map(account_badge::OwnerBadge::label);
+							let platforms = member_platforms::active(
+								clients,
+								online
+									&& member.user.kind == model::AccountKind::Human
+									&& (state.demo || state.gateway_connected),
+							);
 							let (rect, response) = ui.allocate_exact_size(
 								egui::vec2(ui.available_width(), MEMBER_ROW),
 								egui::Sense::click(),
 							);
 							response.widget_info(|| {
-								egui::WidgetInfo::labeled(
-									egui::Role::Button,
-									true,
-									format!(
-										"{name}, {}{}{}",
-										status.map_or_else(
-											|| crate::i18n::translate(
-												"friends-presence-unavailable"
-											),
-											profiles::presence_label,
-										),
-										subtitle
-											.as_ref()
-											.map_or_else(String::new, |text| format!(", {text}")),
-										voice_label
-											.as_ref()
-											.map_or_else(String::new, |text| format!(", {text}"))
+								let mut label = format!(
+									"{name}, {}{}{}{}",
+									status.map_or_else(
+										|| crate::i18n::translate("friends-presence-unavailable"),
+										profiles::presence_label,
 									),
-								)
+									subtitle
+										.as_ref()
+										.map_or_else(String::new, |text| format!(", {text}")),
+									voice_label
+										.as_ref()
+										.map_or_else(String::new, |text| format!(", {text}")),
+									owner_label
+										.as_ref()
+										.map_or_else(String::new, |text| format!(", {text}"))
+								);
+								for platform in platforms.clone() {
+									label.push_str(", ");
+									label.push_str(&language.text(platform.label()));
+								}
+								egui::WidgetInfo::labeled(egui::Role::Button, true, label)
 							});
 							let row = rect.shrink2(egui::vec2(0.0, 1.0));
 							// The avatar is its own widget on top; hovering it still highlights the row.
@@ -1948,7 +2060,7 @@ impl MessagingUi {
 										ui,
 										avatar.rect,
 										status,
-										clients,
+										model::ClientPlatforms::default(),
 										colors.sidebar,
 									);
 								}
@@ -1976,11 +2088,14 @@ impl MessagingUi {
 												.filter(|_| !self.cosmetics.hide_clan_tags);
 											let trailing =
 												profiles::server_tag_width(ui, server_tag)
-													+ if server_tag.is_some() { 5.0 } else { 0.0 };
+													+ if server_tag.is_some() { 5.0 } else { 0.0 }
+													+ platforms.clone().count() as f32
+														* (member_platforms::SIZE
+															+ ui.spacing().item_spacing.x);
 											crate::name_styles::in_row(
 												response.contains_pointer() || response.has_focus(),
 												|| {
-													account_badge::name(
+													account_badge::name_with_owner(
 														ui,
 														&member.user,
 														name,
@@ -1998,6 +2113,7 @@ impl MessagingUi {
 														),
 														egui::Sense::hover(),
 														trailing,
+														owner,
 													)
 												},
 											);
@@ -2008,6 +2124,14 @@ impl MessagingUi {
 													&mut self.avatars,
 													state.demo,
 												);
+											}
+											let platform_color = match status {
+												Some("idle") => colors.warning,
+												Some("dnd") => colors.danger,
+												_ => colors.positive,
+											};
+											for platform in platforms.clone() {
+												platform.show(ui, language, platform_color);
 											}
 										},
 									);
@@ -2202,6 +2326,9 @@ impl MessagingUi {
 				));
 				ui.horizontal_centered(|ui| {
 					if let Some(guild) = self.guild {
+						if self.server_list_hidden() {
+							self.home_button(ui, state, commands, on_banner);
+						}
 						self.server_menu.header(ui, state, guild, title, on_banner);
 						return;
 					}
@@ -2300,6 +2427,121 @@ impl MessagingUi {
 							self.guild = None;
 							self.search.open = false;
 						}
+					});
+					ui.add_space(8.0);
+				}
+				if let Some(guild) = self.guild
+					&& state
+						.guild(guild)
+						.is_some_and(|g| g.premium_progress_bar_enabled == Some(true))
+				{
+					let boosts = state
+						.guild(guild)
+						.and_then(|g| g.premium_subscription_count)
+						.unwrap_or(0);
+					let goal = model::Guild::BOOST_GOAL;
+					let done = boosts >= goal;
+					let count = crate::i18n::translate_args(
+						"boost-goal-count",
+						&[("boosts", &boosts.to_string()), ("goal", &goal.to_string())],
+					);
+					// Display only until the Server Boosts screen lands (#1556):
+					// Sense::hover so it never promises navigation it cannot do.
+					let (rect, response) = ui.allocate_exact_size(
+						egui::vec2(ui.available_width(), 26.0),
+						egui::Sense::hover(),
+					);
+					let painter = ui.painter();
+					let radius = 13.0;
+					painter.rect_filled(rect, radius, colors.hover);
+					if boosts > 0 {
+						let frac = (boosts as f32 / goal.max(1) as f32).clamp(0.0, 1.0);
+						let inner = rect.shrink(2.0);
+						let fill = egui::Rect::from_min_size(
+							inner.min,
+							egui::vec2(
+								(inner.width() * frac)
+									.max(inner.height())
+									.min(inner.width()),
+								inner.height(),
+							),
+						);
+						let pink = egui::Color32::from_rgb(0xff, 0x4c, 0xd2);
+						painter.rect_filled(fill, radius - 2.0, pink.gamma_multiply(0.35));
+					}
+					let label = if done {
+						crate::i18n::translate("boost-goal-complete")
+					} else {
+						crate::i18n::translate("boost-goal")
+					};
+					let font = egui::FontId::proportional(12.0);
+					let count_galley =
+						painter.layout_no_wrap(count.clone(), font.clone(), colors.text);
+					let chevron_w = 18.0;
+					let count_left = rect.right() - chevron_w - count_galley.size().x - 4.0;
+					let label_max = (count_left - rect.left() - 16.0).max(0.0);
+					let label_galley =
+						painter.layout_no_wrap(label.clone(), font.clone(), colors.text);
+					let shown_label = if label_galley.size().x > label_max {
+						// Reserve/measure: clip the label to the space left beside the
+						// count instead of painting over it at narrow widths. The
+						// ellipsis counts against the budget, and if even it alone
+						// does not fit, paint nothing.
+						let ellipsis_w = painter
+							.layout_no_wrap("…".to_owned(), font.clone(), colors.text)
+							.size()
+							.x;
+						if ellipsis_w > label_max {
+							String::new()
+						} else {
+							let mut shown = String::new();
+							for ch in label.chars() {
+								let candidate = format!("{shown}{ch}");
+								let w = painter
+									.layout_no_wrap(candidate.clone(), font.clone(), colors.text)
+									.size()
+									.x;
+								if w + ellipsis_w > label_max {
+									break;
+								}
+								shown = candidate;
+							}
+							format!("{shown}…")
+						}
+					} else {
+						label.clone()
+					};
+					let label_galley =
+						painter.layout_no_wrap(shown_label, font.clone(), colors.text);
+					painter.galley(
+						egui::pos2(
+							rect.left() + 8.0,
+							rect.center().y - label_galley.size().y / 2.0,
+						),
+						label_galley,
+						colors.text,
+					);
+					painter.galley(
+						egui::pos2(count_left, rect.center().y - count_galley.size().y / 2.0),
+						count_galley,
+						colors.text,
+					);
+					icons::paint(
+						painter,
+						icons::Icon::ChevronRight,
+						egui::Rect::from_min_size(
+							egui::pos2(rect.right() - 16.0, rect.center().y - 5.0),
+							egui::vec2(10.0, 10.0),
+						),
+						colors.text,
+					);
+					let accessible = format!("{label}, {count}");
+					response.widget_info(|| {
+						egui::WidgetInfo::labeled(
+							egui::Role::Label,
+							ui.is_enabled(),
+							accessible.clone(),
+						)
 					});
 					ui.add_space(8.0);
 				}
@@ -2555,6 +2797,25 @@ impl MessagingUi {
 										egui::Layout::left_to_right(egui::Align::Center),
 										|ui| {
 											let identity_right = ui.max_rect().right();
+											let account_text =
+												if !self.own_presence.custom_status.is_empty() {
+													self.own_presence.custom_status.clone()
+												} else if let Some(text) = profiles::subtitle(
+													None,
+													profiles::account_activities(state),
+												) {
+													text
+												} else if state.demo {
+													language.text("offline-preview")
+												} else if state.gateway_connected {
+													language.text(
+														account_menu::presence_status_key(
+															self.shown_presence_status(),
+														),
+													)
+												} else {
+													language.text("reconnecting")
+												};
 											let identity = ui
 												.vertical(|ui| {
 													ui.spacing_mut().item_spacing.y = 0.0;
@@ -2581,32 +2842,9 @@ impl MessagingUi {
 													);
 													ui.add(
 														egui::Label::new(
-															RichText::new(
-																if !self
-																	.own_presence
-																	.custom_status
-																	.is_empty()
-																{
-																	self.own_presence
-																		.custom_status
-																		.clone()
-																} else if let Some(game) = self
-																	.own_game
-																	.as_deref()
-																	.filter(|_| {
-																		self.share_game_activity
-																	}) {
-																	game.to_owned()
-																} else if state.demo {
-																	language.text("offline-preview")
-																} else if state.gateway_connected {
-																	language.text(account_menu::presence_status_key(self.shown_presence_status()))
-																} else {
-																	language.text("reconnecting")
-																},
-															)
-															.size(12.0)
-															.color(colors.muted),
+															RichText::new(&account_text)
+																.size(12.0)
+																.color(colors.muted),
 														)
 														.truncate()
 														.selectable(false),
@@ -2619,7 +2857,11 @@ impl MessagingUi {
 													ui.scope_id().with("account-identity"),
 													egui::Sense::click(),
 												)
-												.on_hover_text(language.text("profile-and-status"));
+												.on_hover_text(format!(
+													"{}\n{}",
+													language.text("profile-and-status"),
+													account_text
+												));
 											identity.widget_info(|| {
 												egui::WidgetInfo::labeled(
 													egui::Role::Button,
@@ -2850,6 +3092,9 @@ impl MessagingUi {
 			}
 			ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
 				ui.spacing_mut().item_spacing.x = 4.0;
+				if !self.shows_title_bar() {
+					self.inbox.button(ui, state);
+				}
 				if selected_voice
 					&& icons::toggle(
 						ui,
@@ -2862,6 +3107,39 @@ impl MessagingUi {
 				{
 					self.voice_chat_open = !self.voice_chat_open;
 					self.focus_switched_composer = self.voice_chat_open;
+				}
+				// An enlarged share lists its viewers at the header's right, as Discord does.
+				if let Some(call) = state.voice.active.as_ref().filter(|call| {
+					Some(call.channel) == state.selected
+						&& call.phase != client_core::voice::Phase::Failed
+				}) && let Some(viewers) = self.voice_focus.and_then(|focus| {
+					voice::enlarged_viewers(
+						focus,
+						call,
+						self.voice_stream_viewers.as_ref(),
+						self.screen.viewers.as_ref(),
+					)
+				}) {
+					// Faces are cut out of the surface behind them: the black DM call stage or
+					// the conversation coat.
+					let ring = if self.dm_call_stage(state).is_some() {
+						egui::Color32::BLACK
+					} else {
+						design::window_palette(ui).chat
+					};
+					ui.add_space(8.0);
+					voice::viewer_row(
+						ui,
+						&mut self.avatars,
+						state,
+						call.channel,
+						viewers,
+						24.0,
+						ring,
+						colors.text,
+					)
+					.on_hover_text(voice::viewer_names(state, call.channel, viewers));
+					ui.add_space(4.0);
 				}
 				if let Some(c) = channel
 					.as_ref()
@@ -2989,6 +3267,26 @@ impl MessagingUi {
 							.inner;
 						if archive.clicked() {
 							self.archive_parent = Some(c.id);
+						}
+					}
+					if channel
+						.as_ref()
+						.is_some_and(|c| state.is_thread_channel(c.id))
+					{
+						let jump = ui
+							.add_enabled_ui(state.can_jump_start(), |ui| {
+								icons::button(
+									ui,
+									icons::Icon::ArrowUp,
+									32.0,
+									&language.text("jump-to-first-message"),
+								)
+							})
+							.inner;
+						if jump.clicked()
+							&& let Some(command) = self.timeline.jump_to_start(state)
+						{
+							commands.push(command);
 						}
 					}
 					let can_reload = state.selected.is_some_and(|id| {
@@ -3503,7 +3801,7 @@ impl MessagingUi {
 					ui.add_space(6.0);
 					ui.label(
 						egui::RichText::new(crate::i18n::translate_if_key(if available {
-							"lib-ime-updates-text-up-to-10-files-500-mb-max-account-limit-applies"
+							"lib-ime-updates-text-up-to-10-files-1-gb-max-account-limit-applies"
 						} else {
 							"lib-ime-updates-text-return-to-an-available-conversation-after-the-current-operation-finishes"
 						}))
@@ -3763,8 +4061,9 @@ impl MessagingUi {
 		emoji_picker::set_content_limit(max_content);
 		let new_content_valid =
 			model::message_options::valid(composer_content, max_content, self.attachment.is_some());
-		// Discord refuses any file over the account's limit, so such a message is never sent.
-		let upload_limit = state.upload_limit();
+		// Discord refuses any file over the effective (account or server boost band)
+		// limit, so such a message is never sent.
+		let upload_limit = state.upload_limit_in(channel);
 		let oversized = !editing_here
 			&& self
 				.selected_files()
@@ -3959,7 +4258,17 @@ impl MessagingUi {
                         self.extensions.composer_menu(ui, state);
                     }
                     if let Some(attach) = attach {
-                        egui::Popup::menu(&attach)
+                        let double_upload = can_attach && attach.double_clicked();
+                        if double_upload {
+                            self.attach_requested = true;
+                        }
+                        let menu = if double_upload {
+                            egui::Popup::menu(&attach)
+                                .open_memory(Some(egui::SetOpenCommand::Bool(false)))
+                        } else {
+                            egui::Popup::menu(&attach)
+                        };
+                        menu
                             .id(attach.id.with(("composer-add", state.generation, channel)))
                             .show(|ui| {
                                 ui.set_min_width(200.0);
@@ -4006,6 +4315,7 @@ impl MessagingUi {
                                     .color(if count_before >= max_content { colors.danger } else { colors.muted }),
                             );
                         }
+                        self.emoji_picker.width = self.reading_preferences.picker_width;
                         let pick = ui
                             .add_enabled_ui(!application_command && !self.ime_active && !ime_this_frame, |ui| {
                                 self.emoji_picker.hide_nitro_emojis = self.hide_nitro_emojis;
@@ -4014,6 +4324,7 @@ impl MessagingUi {
                                     .show(ui, state, channel, &mut self.avatars, commands)
                             })
                             .inner;
+                        self.reading_preferences.picker_width = self.emoji_picker.width;
                         let picked = pick.is_some() && !self.emoji_picker.is_open();
                         // A chosen GIF is its own message; the typed draft stays untouched.
                         if self.emoji_picker.is_open() {
@@ -4071,6 +4382,7 @@ impl MessagingUi {
                             }).response;
                         }
                         let composer_escape = keyboard_enabled
+                            && !self.inbox.is_open()
                             && !self.ime_active
                             && !ime_this_frame
                             && ctx.memory(|m| {
@@ -4352,8 +4664,11 @@ impl MessagingUi {
                                 self.draft_changes.push(channel);
                                 // Tell the conversation, as the official client does.
                                 if edit.changed()
-                                    && let Some(command) =
-                                        state.prepare_typing(channel, std::time::Instant::now())
+                                    && let Some(command) = state.prepare_typing(
+                                        channel,
+                                        std::time::Instant::now(),
+                                        &self.silent_typing,
+                                    )
                                 {
                                     commands.push(command);
                                 }
@@ -4658,6 +4973,7 @@ impl MessagingUi {
 					.inner_margin(egui::Margin::same(8)),
 			)
 			.show(ui, |ui| {
+				self.dm_profile.spotify = self.spotify_controls();
 				action = profiles::show_docked(
 					ui,
 					recipient,
@@ -4682,10 +4998,13 @@ impl MessagingUi {
 		// After the card's action, so a popout it opened keeps the single profile slot.
 		if self.profile.open_user().is_none() {
 			self.sync_profile(state, commands, recipient, None);
-		} else if let Some(command) =
-			state.preload_docked_profile(recipient.id, std::time::Instant::now())
-		{
-			commands.push(command);
+		} else {
+			let now = std::time::Instant::now();
+			if let Some(command) = state.preload_docked_profile(recipient.id, now) {
+				commands.push(command);
+			} else if let Some(wait) = state.docked_profile_wake(recipient.id, now) {
+				ctx.request_repaint_after(wait);
+			}
 		}
 		if let Some(command) = profile_note(state, &mut self.dm_profile, recipient) {
 			commands.push(command);
@@ -4817,6 +5136,11 @@ impl MessagingUi {
 			profiles::Action::OpenDirect(user) => {
 				self.open_user_direct(state, user, user_direct::Intent::Message, commands);
 			}
+			other => {
+				if let Some(request) = other.spotify_request() {
+					self.spotify_request = Some(request);
+				}
+			}
 		}
 	}
 
@@ -4890,16 +5214,44 @@ impl MessagingUi {
 			self.interface_tweaks = std::sync::Arc::new(tweaks);
 		}
 	}
+	/// Open a channel or message link delivered by the OS or a launcher. The caller applies
+	/// the returned commands. A link that is not a Discord chat route is reported in the UI;
+	/// access errors use the same status as in-message links.
+	pub fn open_deep_link(&mut self, url: &str, state: &mut State) -> Vec<Command> {
+		let Some(link) = markdown::discord_chat_link(url) else {
+			self.toasts.push(
+				design::Level::Error,
+				crate::i18n::translate("deep-link-not-a-chat"),
+			);
+			return Vec::new();
+		};
+		match state.open_chat_link(link.guild, link.channel, link.message) {
+			Ok(Some(command)) => vec![command],
+			Ok(None) => Vec::new(),
+			Err(message) => {
+				state.status = message;
+				Vec::new()
+			}
+		}
+	}
 	/// Draws one frame of the signed-in client and returns the commands it produced for the
 	/// service layer.
 	pub fn show(&mut self, ui: &mut egui::Ui, state: &mut State) -> Vec<Command> {
+		state.set_keep_edit_history(self.keep_edit_history);
+		if self.clear_edit_history_requested {
+			self.clear_edit_history_requested = false;
+			state.clear_edit_history();
+		}
+		self.inbox.sync_scope(state);
 		interface_tweaks::publish(ui.ctx(), &self.interface_tweaks);
+		folded_media::publish(ui.ctx(), self.link_media);
 		rtl::scope(
 			ui.ctx(),
 			state.generation,
 			state.user.as_ref().map(|user| user.id),
 			state.selected,
 		);
+		state.set_prefer_friend_nickname(self.prefer_friend_nickname);
 		self.avatars.cosmetics = self.cosmetics;
 		name_styles::set_enabled(self.cosmetics.name_styles);
 		role_names::set_gradients(!self.cosmetics.solid_names);
@@ -5010,8 +5362,6 @@ impl MessagingUi {
 		}
 		// Fullscreen media owns the whole client surface, including during native resizing.
 		if self.show_fullscreen_voice(ui.ctx(), state) {
-			ui.painter()
-				.rect_filled(ui.max_rect(), 0, egui::Color32::BLACK);
 			return commands;
 		}
 		if self.timeline.show_fullscreen_video(ui.ctx(), state) {
@@ -5042,12 +5392,17 @@ impl MessagingUi {
 			self.extensions.report_error(error);
 		}
 		self.keybinds_shortcut(&ctx);
+		self.settings_shortcuts(&ctx);
 		self.theme_preview_navigation(ui);
-		let settings_open =
-			self.settings.open || self.server_settings.is_open() || self.channel_menu.is_open();
+		let settings_open = self.settings.open
+			|| self.server_settings.is_open()
+			|| self.channel_menu.is_open()
+			|| self.inbox.is_open();
 		self.extensions.begin_theme_editor_frame();
 		if self.settings.open {
 			self.show_settings(&ctx, state, &mut commands);
+			// Messages drawn after settings this frame must not load what a switch just hid.
+			folded_media::publish(&ctx, self.link_media);
 			if self.extensions.previewing_theme() {
 				self.settings.open = false;
 			}
@@ -5139,6 +5494,23 @@ impl MessagingUi {
 				.any(|chord| crate::keybinds::pressed(input, chord))
 		}) {
 			self.switcher.open(&ctx);
+		}
+		if !settings_open
+			&& !self.switcher.is_open()
+			&& !self.ime_active
+			&& self.keybind_capture.is_none()
+			&& ctx.input(|input| {
+				input.focused
+					&& !input
+						.events
+						.iter()
+						.any(|event| matches!(event, egui::Event::Ime(_)))
+			}) && ctx.input_mut(|input| {
+			self.keybinds
+				.chords(model::KeybindAction::ToggleServerList)
+				.any(|chord| crate::keybinds::pressed(input, chord))
+		}) {
+			self.set_server_list_hidden(!self.hide_server_list);
 		}
 		if !settings_open
 			&& !self.switcher.is_open()
@@ -5237,6 +5609,7 @@ impl MessagingUi {
 		}
 		// Server rail and channel list share one resizable column so the account card can
 		// span both, like Discord's bottom-left user pill.
+		let hidden = self.server_list_hidden();
 		let rail = f32::from(self.reading_preferences.rail_width);
 		let sidebar_max = self.prepare_reading_sidebar(ui, "navigation", rail);
 		// See-through chrome paints each section once; a shared column coat would stack under
@@ -5286,16 +5659,20 @@ impl MessagingUi {
 							}),
 					)
 					.show(ui, |ui| self.account_card(ui, state, &mut commands));
-				self.notification_rail(
-					ui,
-					state,
-					&mut commands,
-					f32::from(self.reading_preferences.rail_width),
-				);
+				if hidden {
+					self.request_guild_folders(state, &mut commands);
+				} else {
+					self.notification_rail(
+						ui,
+						state,
+						&mut commands,
+						f32::from(self.reading_preferences.rail_width),
+					);
+				}
 				// The lists sit on their own rounded surface beside the rail, above the card.
 				let lists = ui.available_rect_before_wrap();
 				// A window image continues the lists into the card strip, so only it stays square.
-				let rounded = !design::has_window_background(ui);
+				let rounded = !hidden && !design::has_window_background(ui);
 				ui.painter().rect_filled(
 					lists,
 					if rounded {
@@ -5715,7 +6092,7 @@ impl MessagingUi {
 						channel,
 						&mut commands,
 						(&mut self.scroll, &mut staged, &mut self.avatars),
-						(&mut self.channel_menu, view),
+						(&mut self.channel_menu, view, self.inbox.is_open()),
 					);
 					return;
 				}
@@ -5800,12 +6177,16 @@ impl MessagingUi {
 						self.timeline.hide_media_links = self.reading_preferences.hide_media_links;
 						self.timeline.hide_blocked_messages = self.hide_blocked_messages;
 						self.timeline.hide_ignored_messages = self.hide_ignored_messages;
+						self.timeline.spoiler_media_style = self.spoiler_media_style;
+						self.timeline.link_media = self.link_media;
 						self.timeline.message_density =
 							match self.reading_preferences.message_density {
 								0 => 1,
 								2 => 2,
 								_ => 0,
 							};
+						self.timeline.show_avatars_in_compact =
+							self.reading_preferences.show_avatars_in_compact;
 						let font_scale =
 							f32::from(self.reading_preferences.message_text_percent) / 100.0;
 						let mut style = (**ui.style()).clone();
@@ -5822,6 +6203,7 @@ impl MessagingUi {
 						self.timeline.extension_actions = self.extensions.message_actions();
 						self.timeline.quick_reactions =
 							Some(self.reaction_picker.quick_reactions(state));
+						self.timeline.reaction_picker_open = self.reaction_picker.reaction_target();
 						let mut seen = std::collections::BTreeSet::new();
 						let author_lookup: Vec<_> = state
 							.timeline
@@ -5898,8 +6280,29 @@ impl MessagingUi {
 						) {
 							self.profile.open_full(user);
 						}
+						if let Some((message, answer)) = self.timeline.polls.voters.take()
+							&& let Some(command) = state.request_poll_voters(message, answer)
+						{
+							commands.push(command);
+						}
+						if let Some(user) = crate::polls::show_voters(
+							ui.ctx(),
+							state,
+							&mut self.avatars,
+							&mut commands,
+						) {
+							self.profile.open_full(user);
+						}
 						if let Some((channel, message)) = self.timeline.quick_delete.take()
 							&& let Some(command) = state.prepare_delete(channel, message)
+						{
+							commands.push(command);
+						}
+						if let Some(pair) = self.timeline.clear_embeds.take() {
+							self.clearing_embeds = Some(pair);
+						}
+						if let Some((channel, message)) = self.timeline.clear_embeds_direct.take()
+							&& let Some(command) = state.prepare_clear_embeds(channel, message)
 						{
 							commands.push(command);
 						}
@@ -6269,6 +6672,14 @@ impl MessagingUi {
 				state.close_server_admin();
 			}
 		}
+		if let Some((channel, request)) = self.menu_group_removal
+			&& let Some(success) = state.group_action_completed(channel, request)
+		{
+			self.menu_group_removal = None;
+			if !success && let Some(status) = state.group_action_status(channel) {
+				self.toasts.push(design::Level::Error, status);
+			}
+		}
 		if let Some(action) = self.user_action.take().or(self.timeline.user_action.take()) {
 			let role_change = matches!(action, user_menu::Action::SetRole { .. });
 			let command = match action {
@@ -6287,6 +6698,11 @@ impl MessagingUi {
 				user_menu::Action::Nickname(user) => {
 					self.profile.hide();
 					self.contact_editor.open(user, true, state)
+				}
+				user_menu::Action::ChangeNickname { guild, user } => {
+					self.profile.hide();
+					self.member_nickname.open(guild, user, state);
+					None
 				}
 				user_menu::Action::Moderate { guild, user, kind } => {
 					self.profile.hide();
@@ -6308,11 +6724,20 @@ impl MessagingUi {
 			};
 			if let Some(command) = command {
 				self.menu_role_change |= role_change;
+				if let Command::GroupAction {
+					action: client_core::group_actions::Action::RemoveRecipient { channel, .. },
+					request,
+				} = &command
+				{
+					self.menu_group_removal = Some((*channel, *request));
+				}
 				commands.push(command);
 			}
 		}
 		self.contact_editor.show(&ctx, state, &mut commands);
 		self.moderation
+			.show(&ctx, state, &mut commands, self.server_settings.is_open());
+		self.member_nickname
 			.show(&ctx, state, &mut commands, self.server_settings.is_open());
 		self.drain_profile(state, &mut commands);
 		// While the card's DM waits on a captcha, step aside for the dialog but keep its draft.
@@ -6335,6 +6760,7 @@ impl MessagingUi {
 			let anchor = self.profile.anchor_or_place(&ctx, user.id);
 			self.profile.ingest_opener_rect(&ctx);
 			self.profile.calls_blocked = self.calls_unavailable(state);
+			self.profile.spotify = self.spotify_controls();
 			let action = profiles::show_with_session(
 				ui,
 				&user,
@@ -6422,6 +6848,43 @@ impl MessagingUi {
 				None => {}
 			}
 		}
+		if self.clearing_embeds.is_some_and(|(channel, message)| {
+			state.selected != Some(channel) || state.timeline.get(message).is_none()
+		}) {
+			self.clearing_embeds = None;
+		}
+		if let Some((channel, message)) = self.clearing_embeds {
+			let allowed = state.can_clear_embeds(channel, message);
+			let confirm = dialog::Confirm::new(
+				"remove-all-embeds",
+				"timeline-message-actions-remove-embeds-title",
+				"timeline-message-actions-remove-embeds-body",
+			)
+			.danger()
+			.confirm_label("timeline-message-actions-remove-all-embeds")
+			.enabled(allowed);
+			let confirm = if allowed {
+				confirm.note(
+					dialog::Level::Info,
+					"timeline-message-actions-remove-embeds-shift-note",
+				)
+			} else {
+				confirm.note(
+					dialog::Level::Warning,
+					"timeline-message-actions-remove-embeds-unavailable",
+				)
+			};
+			match confirm.show(&ctx) {
+				Some(dialog::Choice::Confirmed) => {
+					if let Some(command) = state.prepare_clear_embeds(channel, message) {
+						commands.push(command);
+					}
+					self.clearing_embeds = None;
+				}
+				Some(dialog::Choice::Cancelled) => self.clearing_embeds = None,
+				None => {}
+			}
+		}
 		select::show_menu(&ctx);
 		self.show_call_switch(&ctx, state, &mut commands);
 		self.apply_ring_request(state, &mut commands);
@@ -6478,6 +6941,15 @@ impl MessagingUi {
 			profile_guild,
 			&mut commands,
 		);
+		if let Some(channel) = self
+			.inbox
+			.show(&ctx, state, &mut commands, self.reading_preferences)
+			&& state
+				.channel(channel)
+				.is_some_and(|channel| channel.guild.is_some() && channel.kind == 2)
+		{
+			self.voice_chat_open = true;
+		}
 		if !commands.is_empty() {
 			ctx.request_repaint();
 		}
@@ -7274,6 +7746,7 @@ mod composer_tests {
 				tags: None,
 				message_count: None,
 				icon: None,
+				owner: None,
 			}],
 			user: Some(user.clone()),
 			demo: true,
@@ -7599,6 +8072,9 @@ mod composer_tests {
 			name: "Synthetic invited server".into(),
 			icon: None,
 			emojis: None,
+			premium_tier: None,
+			premium_subscription_count: None,
+			premium_progress_bar_enabled: None,
 		});
 		let mut channel = state.channels[0].clone();
 		channel.id = Id(12);
@@ -7751,6 +8227,9 @@ mod composer_tests {
 				name: "Linked server".into(),
 				icon: None,
 				emojis: None,
+				premium_tier: None,
+				premium_subscription_count: None,
+				premium_progress_bar_enabled: None,
 			});
 			state
 				.permissions
@@ -7883,6 +8362,9 @@ mod composer_tests {
 					emojis: None,
 					stickers: None,
 					default_message_notifications: None,
+					premium_tier: None,
+					premium_subscription_count: None,
+					premium_progress_bar_enabled: None,
 				});
 				state
 					.permissions
@@ -9227,6 +9709,7 @@ mod composer_tests {
 				tags: None,
 				message_count: None,
 				icon: None,
+				owner: None,
 			});
 			edit_frame(&ctx, &mut view, &mut state, vec![]);
 			view.deleting = Some((Id(10), Id(20)));
@@ -9302,6 +9785,7 @@ mod composer_tests {
 				tags: None,
 				message_count: None,
 				icon: None,
+				owner: None,
 			}],
 			members: Some(model::MemberList {
 				channel: Id(1),
@@ -9497,6 +9981,7 @@ mod composer_tests {
 				tags: None,
 				message_count: None,
 				icon: None,
+				owner: None,
 			}],
 			members: Some(model::MemberList {
 				channel: Id(1),
@@ -9664,6 +10149,173 @@ mod composer_tests {
 				.iter()
 				.any(|label| label.starts_with("Members —"))
 		);
+	}
+
+	#[test]
+	fn owner_crowns_mark_guild_and_group_dm_owners_in_member_lists_only() {
+		let ctx = egui::Context::default();
+		ctx.enable_accesskit();
+		let labels = |output: &egui::FullOutput| -> Vec<String> {
+			output
+				.platform_output
+				.accesskit_update
+				.as_ref()
+				.into_iter()
+				.flat_map(|update| update.nodes.iter())
+				.filter_map(|(_, node)| node.label().map(str::to_owned))
+				.collect()
+		};
+		fn crown_parts(shape: &egui::Shape, color: egui::Color32) -> usize {
+			match shape {
+				egui::Shape::Path(path) if path.fill == color && path.points.len() >= 3 => 1,
+				egui::Shape::Rect(rect) if rect.fill == color => 1,
+				egui::Shape::Circle(circle) if circle.fill == color => 1,
+				egui::Shape::Vec(shapes) => {
+					shapes.iter().map(|shape| crown_parts(shape, color)).sum()
+				}
+				_ => 0,
+			}
+		}
+		let render =
+			|view: &mut MessagingUi, state: &mut State, members: bool| -> (Vec<String>, usize) {
+				let mut found = Vec::new();
+				let mut crowns = 0;
+				for frame in 0..3 {
+					let output = ctx.run_ui(
+						egui::RawInput {
+							screen_rect: Some(egui::Rect::from_min_size(
+								egui::Pos2::ZERO,
+								egui::vec2(420.0, 700.0),
+							)),
+							..Default::default()
+						},
+						|ui| {
+							if members {
+								view.member_rows(ui, state, &mut vec![]);
+							} else {
+								let _ = view.show(ui, state);
+							}
+						},
+					);
+					found.extend(labels(&output));
+					if frame == 2 {
+						crowns = output
+							.shapes
+							.iter()
+							.map(|shape| {
+								crown_parts(&shape.shape, crate::account_badge::OWNER_CROWN_COLOR)
+							})
+							.sum();
+					}
+					output.drop_without_applying_deltas();
+				}
+				(found, crowns)
+			};
+		let member = |id: u64, name: &str| {
+			Some(model::MemberSlot::Person(model::Member {
+				user: model::User {
+					id: Id(id),
+					name: name.into(),
+					avatar: None,
+					webhook: false,
+					kind: Default::default(),
+					discriminator: 0,
+					primary_guild: None,
+					cosmetics: None,
+				},
+				nick: None,
+				roles: vec![],
+				status: Some("online".into()),
+				custom_status: None,
+				activities: vec![],
+				clients: model::ClientPlatforms::default(),
+			}))
+		};
+		let mut view = MessagingUi {
+			language: i18n::Language::English,
+			reading_preferences: model::ReadingPreferences {
+				show_members: false,
+				show_members_dms: false,
+				..Default::default()
+			},
+			..Default::default()
+		};
+
+		let mut state = test_support::demo_state();
+		state.permissions.guilds.get_mut(&Id(10)).unwrap().owner = Some(Id(2));
+		state.members = Some(model::MemberList {
+			channel: Id(20),
+			guild: Some(Id(10)),
+			request: 1,
+			total: 2,
+			start: 0,
+			lazy: false,
+			groups: vec![],
+			ranges: vec![],
+			freshness: Freshness::Fresh,
+			slots: vec![
+				member(2, "Alpha (synthetic)"),
+				member(3, "Beta (synthetic)"),
+			],
+		});
+		let (found, crowns) = render(&mut view, &mut state, true);
+		assert!(crowns > 0, "server owner row paints the crown");
+		assert!(
+			found
+				.iter()
+				.any(|label| label.contains("Alpha (synthetic)") && label.contains("Server Owner"))
+		);
+		assert!(
+			!found
+				.iter()
+				.any(|label| label.contains("Beta (synthetic)") && label.contains("Server Owner"))
+		);
+		state.apply(client_core::Envelope {
+			generation: state.generation,
+			event: client_core::Event::Message(test_support::message(999, Id(20))),
+		});
+		let (_, crowns) = render(&mut view, &mut state, false);
+		assert_eq!(
+			crowns, 0,
+			"message authors do not carry the server owner crown"
+		);
+
+		let mut state = test_support::demo_state();
+		if let Some(client_core::Command::History { before, after, .. }) = state.select(Id(29)) {
+			test_support::load_page_with_cursors(&mut state, before, after);
+		}
+		let _ = state.request_members();
+		let (found, crowns) = render(&mut view, &mut state, true);
+		assert!(crowns > 0, "group DM owner row paints the crown");
+		assert!(
+			found.iter().any(
+				|label| label.contains("Robin (synthetic)") && label.contains("Group DM Owner")
+			)
+		);
+		assert!(!found.iter().any(|label| {
+			label.contains("Casey (synthetic)") && label.contains("Group DM Owner")
+		}));
+		state.apply(client_core::Envelope {
+			generation: state.generation,
+			event: client_core::Event::Message(test_support::message(999, Id(29))),
+		});
+		let (_, crowns) = render(&mut view, &mut state, false);
+		assert_eq!(
+			crowns, 0,
+			"message authors do not carry the group DM owner crown"
+		);
+		state
+			.channels
+			.iter_mut()
+			.find(|c| c.id == Id(29))
+			.unwrap()
+			.owner = Some(Id(1));
+		let _ = state.request_members();
+		let (found, crowns) = render(&mut view, &mut state, true);
+		assert!(crowns > 0);
+		assert!(!found.iter().any(|label| {
+			label.contains("Robin (synthetic)") && label.contains("Group DM Owner")
+		}));
 	}
 
 	#[test]
@@ -9902,6 +10554,7 @@ mod composer_tests {
 					tags: None,
 					message_count: None,
 					icon: None,
+					owner: None,
 				}],
 				..Default::default()
 			};
@@ -10394,6 +11047,7 @@ mod composer_tests {
 				tags: None,
 				message_count: None,
 				icon: None,
+				owner: None,
 			}],
 			..Default::default()
 		};
@@ -11065,7 +11719,7 @@ pub fn debug_image_sharing(state: &mut State) -> (Vec<model::ImageShare>, String
 		pending::show(
 			ui,
 			state.pending.last().unwrap(),
-			(false, 10, false),
+			(false, 10, false, false),
 			state,
 			(
 				&mut view.avatars,
@@ -11076,6 +11730,7 @@ pub fn debug_image_sharing(state: &mut State) -> (Vec<model::ImageShare>, String
 			),
 			view.pending_upload.as_ref(),
 			(&mut None, &mut None, &mut false),
+			&mut None,
 		);
 	});
 	assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == "Restore to composer")), "sending artwork has no restore button");

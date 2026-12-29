@@ -79,7 +79,7 @@ pub fn preview() -> State {
 		event: Event::ApplicationCommands {
 			channel,
 			request,
-			result: Ok(catalog(guild)),
+			result: Ok((catalog(guild), None)),
 		},
 	});
 	state.drafts.insert(channel, "/".into());

@@ -129,19 +129,22 @@ pub(super) fn row_activity(state: &State, channel: &model::Channel, visible: boo
 pub(super) fn badge(ui: &egui::Ui, center: egui::Pos2, count: u32, ring: Color32) {
 	badge_scaled(ui, center, count, ring, 1.0);
 }
+pub(super) fn count_badge_width(count: u32) -> f32 {
+	if count > 99 {
+		29.0
+	} else if count > 9 {
+		23.0
+	} else {
+		18.0
+	}
+}
 fn badge_scaled(ui: &egui::Ui, center: egui::Pos2, count: u32, ring: Color32, scale: f32) {
 	let label = if count > 99 {
 		"99+".into()
 	} else {
 		count.to_string()
 	};
-	let width = if count > 99 {
-		29.0
-	} else if count > 9 {
-		23.0
-	} else {
-		18.0
-	};
+	let width = count_badge_width(count);
 	let rect = egui::Rect::from_center_size(center, egui::vec2(width, 18.0) * scale);
 	let colors = design::palette(ui);
 	ui.painter()
@@ -273,6 +276,59 @@ impl MessagingUi {
 	}
 	/// Draws the server rail: the Home button with its request badge, direct conversations with
 	/// unread messages, and servers and folders with their badges.
+	/// Leaves the open server for direct messages, as the rail's home tile does.
+	pub(super) fn open_home(&mut self, state: &mut State, commands: &mut Vec<Command>) {
+		self.guild = None;
+		if let Some(command) = state.open_messages() {
+			commands.push(command);
+		}
+		self.search.open = false;
+	}
+
+	/// The home tile beside the server name while the rail is hidden. Its right-click menu
+	/// marks everything read, like the tile's.
+	pub(super) fn home_button(
+		&mut self,
+		ui: &mut egui::Ui,
+		state: &mut State,
+		commands: &mut Vec<Command>,
+		on_banner: bool,
+	) {
+		let colors = design::palette(ui);
+		let (rect, response) =
+			ui.allocate_exact_size(egui::Vec2::splat(28.0), egui::Sense::click());
+		let lit = response.hovered() || response.has_focus();
+		if lit {
+			let fill = if on_banner {
+				egui::Color32::from_black_alpha(96)
+			} else {
+				colors.hover
+			};
+			ui.painter().rect_filled(rect, 6.0, fill);
+		}
+		let color = match (on_banner, lit) {
+			(true, _) => egui::Color32::WHITE,
+			(false, true) => colors.text_strong,
+			(false, false) => colors.muted,
+		};
+		crate::icons::paint(
+			ui.painter(),
+			crate::icons::Icon::Didcord,
+			egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(18.0)),
+			color,
+		);
+		let label = crate::i18n::translate("direct-messages");
+		response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label.clone()));
+		let response = response.on_hover_text(&label);
+		response.context_menu(|ui| {
+			ui.set_width(232.0);
+			self.server_menu.all_read_item(ui, state);
+		});
+		if response.clicked() {
+			self.open_home(state, commands);
+		}
+	}
+
 	pub(super) fn notification_rail(
 		&mut self,
 		ui: &mut egui::Ui,
@@ -355,11 +411,7 @@ impl MessagingUi {
 					self.server_menu.all_read_item(ui, state);
 				});
 				if response.clicked() {
-					self.guild = None;
-					if let Some(command) = state.open_messages() {
-						commands.push(command);
-					}
-					self.search.open = false;
+					self.open_home(state, commands);
 				}
 				self.scroll
 					.attach(
@@ -724,6 +776,7 @@ mod tests {
 				member_list_id: None,
 				tags: None,
 				message_count: None,
+				owner: None,
 			}),
 		);
 		apply(
@@ -754,6 +807,7 @@ mod tests {
 				member_list_id: None,
 				tags: None,
 				message_count: None,
+				owner: None,
 			}),
 		);
 		apply(

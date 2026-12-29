@@ -29,6 +29,10 @@ impl Settings {
 		if !self.state.dirty || self.state.saving {
 			return false;
 		}
+		if !self.current.is_valid() {
+			// Window geometry changes without `observe`; the remembered folder gives way to it too.
+			self.current.save_folder = None;
+		}
 		let accepted = cache.is_some_and(|cache| {
 			cache.queue(
 				generation,
@@ -42,10 +46,44 @@ impl Settings {
 		self.state.failed = !accepted;
 		accepted
 	}
+	/// Keeps the folder of the last saved attachment, unless the preferences could not be
+	/// stored with it.
+	pub fn remember_save_folder(&mut self, folder: String) {
+		if self.current.save_folder.as_ref() == Some(&folder) {
+			return;
+		}
+		let previous = self.current.save_folder.replace(folder);
+		if self.current.is_valid() {
+			self.state.dirty = true;
+		} else {
+			self.current.save_folder = previous;
+		}
+	}
+	/// Stores a pending preference row synchronously when no later frame will
+	/// queue it, as at exit. Skips a write already in flight so an older
+	/// snapshot cannot land after the newer one.
+	pub fn flush_on_exit(&mut self) {
+		if !self.loaded || self.state.saving || !self.state.dirty {
+			return;
+		}
+		if !self.current.is_valid() {
+			self.current.save_folder = None;
+		}
+		match local_store::LocalStore::open_default()
+			.and_then(|store| store.save_app_preferences(&self.current))
+		{
+			Ok(()) => {
+				self.state.dirty = false;
+				self.state.failed = false;
+			}
+			Err(_) => self.state.failed = true,
+		}
+	}
 	/// Marks changed, valid device preferences for asynchronous persistence.
 	pub fn observe(&mut self, ui: &ui::MessagingUi) {
-		let value = AppPreferences {
+		let mut value = AppPreferences {
 			window_geometry: self.current.window_geometry,
+			save_folder: self.current.save_folder.clone(),
 			language: ui.language.preference().map(str::to_owned),
 			notifications_enabled: ui.notifications_enabled,
 			auto_update: ui.updates.auto_update,
@@ -56,12 +94,19 @@ impl Settings {
 			convert_emoticons: ui.convert_emoticons,
 			hide_blocked_messages: ui.hide_blocked_messages,
 			hide_ignored_messages: ui.hide_ignored_messages,
+			keep_edit_history: ui.keep_edit_history,
+			spoiler_media_style: ui.spoiler_media_style,
+			link_media: ui.link_media,
+			spotify_listen_along: ui.spotify_listen_along,
+			silent_typing: ui.silent_typing.clone(),
+			prefer_friend_nickname: ui.prefer_friend_nickname,
 			preload_on_hover: ui.preload_on_hover,
 			auto_idle: ui.auto_idle,
 			hide_title_bar: ui.hide_title_bar,
 			message_requests_collapsed: ui.message_requests_collapsed,
 			hide_window_decorations: ui.hide_window_decorations,
 			custom_title_bar: ui.custom_title_bar,
+			show_server_list: !ui.hide_server_list,
 			gpu_preference: ui.gpu_preference,
 			graphics_api: ui.graphics_api,
 			steady_refresh_rate: ui.steady_refresh_rate,
@@ -76,6 +121,7 @@ impl Settings {
 			voice_push_to_talk: ui.voice_push_to_talk,
 			voice_muted: ui.voice_muted,
 			voice_deafened: ui.voice_deafened,
+			voice_anti_earrape: !ui.voice_anti_earrape_disabled,
 			voice_input: ui.voice_input.clone(),
 			voice_output: ui.voice_output.clone(),
 			input_percent: ui.voice_gain.input_percent,
@@ -94,6 +140,10 @@ impl Settings {
 		};
 		if value != self.current {
 			self.state.touched = true;
+			if !value.is_valid() {
+				// The remembered folder gives way to an edit that needs its space in the row.
+				value.save_folder = None;
+			}
 			self.state.failed = !value.is_valid();
 			if value.is_valid() {
 				self.current = value;
@@ -115,12 +165,21 @@ impl Settings {
 		ui.convert_emoticons = value.convert_emoticons;
 		ui.hide_blocked_messages = value.hide_blocked_messages;
 		ui.hide_ignored_messages = value.hide_ignored_messages;
+		ui.keep_edit_history = value.keep_edit_history;
+		ui.spoiler_media_style = value.spoiler_media_style;
+		ui.link_media = value.link_media;
+		ui.spotify_listen_along = value.spotify_listen_along;
+		ui.silent_typing = value.silent_typing.clone();
+		ui.silent_typing_locations = value.silent_typing.locations_text();
+		ui.silent_typing_locations_error = false;
+		ui.prefer_friend_nickname = value.prefer_friend_nickname;
 		ui.preload_on_hover = value.preload_on_hover;
 		ui.auto_idle = value.auto_idle;
 		ui.hide_title_bar = value.hide_title_bar;
 		ui.message_requests_collapsed = value.message_requests_collapsed;
 		ui.hide_window_decorations = value.hide_window_decorations;
 		ui.custom_title_bar = value.custom_title_bar;
+		ui.hide_server_list = !value.show_server_list;
 		ui.gpu_preference = value.gpu_preference;
 		ui.graphics_api = value.graphics_api;
 		ui.steady_refresh_rate = value.steady_refresh_rate;
@@ -136,6 +195,7 @@ impl Settings {
 		ui.voice_push_to_talk = value.voice_push_to_talk;
 		ui.voice_muted = value.voice_muted;
 		ui.voice_deafened = value.voice_deafened;
+		ui.voice_anti_earrape_disabled = !value.voice_anti_earrape;
 		ui.voice_input.clone_from(&value.voice_input);
 		ui.voice_output.clone_from(&value.voice_output);
 		ui.voice_gain.input_percent = value.input_percent;
@@ -145,6 +205,7 @@ impl Settings {
 			.favorites
 			.clone_from(&value.soundboard_favorites);
 		ui.keybinds = value.keybinds.clone();
+		ui.keybinds.settle_new_actions();
 		ui.expanded_folders.clone_from(&value.expanded_folders);
 		ui.set_voice_user_volume_overrides(&value.user_volumes);
 		ui.set_voice_user_mutes(&value.muted_users);
@@ -563,6 +624,28 @@ mod tests {
 	}
 
 	#[test]
+	fn hidden_server_list_restores_and_tracks_user_changes() {
+		let mut settings = Settings {
+			loaded: true,
+			..Default::default()
+		};
+		// The UI keeps the inverse, so a default `MessagingUi` shows the rail.
+		let mut ui = ui::MessagingUi::default();
+		settings.apply(&mut ui);
+		assert!(!ui.hide_server_list);
+		settings.current.show_server_list = false;
+		settings.apply(&mut ui);
+		assert!(ui.hide_server_list);
+		settings.observe(&ui);
+		assert!(!settings.state.dirty);
+
+		ui.hide_server_list = false;
+		settings.observe(&ui);
+		assert!(settings.current.show_server_list);
+		assert!(settings.state.dirty);
+	}
+
+	#[test]
 	fn blocked_and_ignored_filter_restores_and_tracks_user_changes() {
 		let mut settings = Settings {
 			loaded: true,
@@ -580,6 +663,34 @@ mod tests {
 		settings.observe(&ui);
 		assert!(settings.current.hide_blocked_messages);
 		assert!(!settings.current.hide_ignored_messages);
+		assert!(settings.state.dirty);
+	}
+
+	#[test]
+	fn silent_typing_and_friend_nickname_restore_and_track_user_changes() {
+		let mut settings = Settings {
+			loaded: true,
+			..Default::default()
+		};
+		settings.current.silent_typing = model::SilentTyping {
+			enabled: true,
+			default_hidden: true,
+			locations: vec![model::Id(20), model::Id(10)],
+		};
+		settings.current.prefer_friend_nickname = true;
+		let mut ui = ui::MessagingUi::default();
+		settings.apply(&mut ui);
+		assert_eq!(ui.silent_typing, settings.current.silent_typing);
+		assert_eq!(ui.silent_typing_locations, "20,10");
+		assert!(ui.prefer_friend_nickname);
+		settings.observe(&ui);
+		assert!(!settings.state.dirty);
+
+		ui.silent_typing.enabled = false;
+		ui.prefer_friend_nickname = false;
+		settings.observe(&ui);
+		assert!(!settings.current.silent_typing.enabled);
+		assert!(!settings.current.prefer_friend_nickname);
 		assert!(settings.state.dirty);
 	}
 

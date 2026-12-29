@@ -53,6 +53,7 @@ pub const MAX_CUSTOM_BINDINGS: usize = 32;
 #[serde(rename_all = "snake_case")]
 pub enum KeybindAction {
 	ShowShortcuts,
+	OpenSettings,
 	SwitchConversation,
 	SearchConversation,
 	CloseOverlay,
@@ -71,14 +72,17 @@ pub enum KeybindAction {
 	ToggleMute,
 	ToggleDeafen,
 	ToggleSoundboard,
+	ToggleServerList,
 	CopyIssueDiagnostics,
 }
 
 impl KeybindAction {
-	pub const ALL: [Self; 20] = [
+	pub const ALL: [Self; 22] = [
 		Self::ShowShortcuts,
+		Self::OpenSettings,
 		Self::SwitchConversation,
 		Self::SearchConversation,
+		Self::ToggleServerList,
 		Self::CloseOverlay,
 		Self::SendMessage,
 		Self::InsertNewLine,
@@ -101,8 +105,10 @@ impl KeybindAction {
 	pub const fn label(self) -> &'static str {
 		match self {
 			Self::ShowShortcuts => "Show Keyboard Shortcuts List",
+			Self::OpenSettings => "Open Settings",
 			Self::SwitchConversation => "Switch Conversation",
 			Self::SearchConversation => "Search Current Conversation",
+			Self::ToggleServerList => "Toggle Server List",
 			Self::CloseOverlay => "Close Settings or Dialog",
 			Self::SendMessage => "Send Message",
 			Self::InsertNewLine => "Insert New Line",
@@ -125,7 +131,13 @@ impl KeybindAction {
 
 	/// Actions that may stay unassigned, stored as an empty key.
 	pub const fn is_optional(self) -> bool {
-		matches!(self, Self::PushToMute | Self::CopyIssueDiagnostics)
+		matches!(
+			self,
+			Self::PushToMute
+				| Self::OpenSettings
+				| Self::CopyIssueDiagnostics
+				| Self::ToggleServerList
+		)
 	}
 
 	pub const fn is_global(self) -> bool {
@@ -136,13 +148,22 @@ impl KeybindAction {
 	}
 }
 
+fn unset_chord() -> KeyChord {
+	KeyChord::new("\0", 0)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Keybinds {
 	pub global_enabled: bool,
 	pub show_shortcuts: KeyChord,
+	/// Missing from profiles saved before the action existed; see [`Keybinds::settle_new_actions`].
+	#[serde(default = "unset_chord")]
+	pub open_settings: KeyChord,
 	pub switch_conversation: KeyChord,
 	pub search_conversation: KeyChord,
+	#[serde(default = "unset_chord")]
+	pub toggle_server_list: KeyChord,
 	pub close_overlay: KeyChord,
 	pub send_message: KeyChord,
 	pub insert_new_line: KeyChord,
@@ -217,8 +238,17 @@ impl Default for Keybinds {
 		Self {
 			global_enabled: true,
 			show_shortcuts: KeyChord::new("Slash", PRIMARY),
+			open_settings: KeyChord::new("Comma", PRIMARY),
 			switch_conversation: KeyChord::new("K", PRIMARY),
 			search_conversation: KeyChord::new("F", PRIMARY),
+			toggle_server_list: KeyChord::new(
+				"S",
+				if cfg!(target_os = "macos") {
+					PRIMARY | ALT
+				} else {
+					PRIMARY | SHIFT
+				},
+			),
 			close_overlay: KeyChord::new("Escape", 0),
 			send_message: KeyChord::new("Enter", 0),
 			insert_new_line: KeyChord::new("Enter", SHIFT),
@@ -242,11 +272,32 @@ impl Default for Keybinds {
 }
 
 impl Keybinds {
+	/// Assign defaults for actions added after a saved profile was written, without stealing
+	/// chords the user already bound to another action.
+	pub fn settle_new_actions(&mut self) {
+		if self.open_settings == unset_chord() {
+			let chord = Self::default().open_settings;
+			let taken = self
+				.conflict(&chord, Some(KeybindAction::OpenSettings), None)
+				.is_some();
+			self.open_settings = if taken { KeyChord::new("", 0) } else { chord };
+		}
+		if self.toggle_server_list == unset_chord() {
+			let chord = Self::default().toggle_server_list;
+			let taken = self
+				.conflict(&chord, Some(KeybindAction::ToggleServerList), None)
+				.is_some();
+			self.toggle_server_list = if taken { KeyChord::new("", 0) } else { chord };
+		}
+	}
+
 	pub fn chord(&self, action: KeybindAction) -> &KeyChord {
 		match action {
 			KeybindAction::ShowShortcuts => &self.show_shortcuts,
+			KeybindAction::OpenSettings => &self.open_settings,
 			KeybindAction::SwitchConversation => &self.switch_conversation,
 			KeybindAction::SearchConversation => &self.search_conversation,
+			KeybindAction::ToggleServerList => &self.toggle_server_list,
 			KeybindAction::CloseOverlay => &self.close_overlay,
 			KeybindAction::SendMessage => &self.send_message,
 			KeybindAction::InsertNewLine => &self.insert_new_line,
@@ -270,8 +321,10 @@ impl Keybinds {
 	pub fn chord_mut(&mut self, action: KeybindAction) -> &mut KeyChord {
 		match action {
 			KeybindAction::ShowShortcuts => &mut self.show_shortcuts,
+			KeybindAction::OpenSettings => &mut self.open_settings,
 			KeybindAction::SwitchConversation => &mut self.switch_conversation,
 			KeybindAction::SearchConversation => &mut self.search_conversation,
+			KeybindAction::ToggleServerList => &mut self.toggle_server_list,
 			KeybindAction::CloseOverlay => &mut self.close_overlay,
 			KeybindAction::SendMessage => &mut self.send_message,
 			KeybindAction::InsertNewLine => &mut self.insert_new_line,

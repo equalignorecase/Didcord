@@ -29,6 +29,10 @@ pub struct Activity {
 	pub timestamps: Option<Timestamps>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub assets: Option<Assets>,
+	/// Which text the member list shows after "Listening to": 0 the name, 1 `state`,
+	/// 2 `details` (Discord's `status_display_type`; documented for SET_ACTIVITY).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub status_display_type: Option<u8>,
 }
 
 /// Additional user-authored fields; local game IPC retains its existing restricted surface.
@@ -79,6 +83,22 @@ pub struct ActivityFields {
 	pub timestamps: Option<Timestamps>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub assets: Option<Assets>,
+	/// Accepted as Discord's own client does; an unknown value is dropped, not refused.
+	#[serde(
+		default,
+		deserialize_with = "status_display_type",
+		skip_serializing_if = "Option::is_none"
+	)]
+	pub status_display_type: Option<u8>,
+}
+
+/// Keeps 0-2 and drops anything else (negative, out of `u8` range, a string) instead of
+/// failing the whole SET_ACTIVITY.
+fn status_display_type<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u8>, D::Error> {
+	Ok(Value::deserialize(d)?
+		.as_u64()
+		.filter(|kind| *kind <= 2)
+		.map(|kind| kind as u8))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -105,8 +125,10 @@ pub struct Assets {
 	pub small_text: Option<String>,
 }
 
+/// Discord's limits are in characters (a 128-character Thai/CJK title is 384 bytes). The frame
+/// and activity byte bounds still cap what a client can make Didcord hold.
 fn text_valid(value: &str, limit: usize) -> bool {
-	value.len() <= limit && !value.chars().any(char::is_control)
+	value.chars().count() <= limit && !value.chars().any(char::is_control)
 }
 
 fn unverified(id: &Id) -> bool {
@@ -211,6 +233,7 @@ impl ActivityFields {
 			state: self.state,
 			timestamps: self.timestamps,
 			assets: self.assets,
+			status_display_type: self.status_display_type,
 		};
 		// Legacy RPC sends seconds; modern SDKs send milliseconds (Gateway's unit).
 		if let Some(timestamps) = &mut activity.timestamps {
@@ -464,6 +487,37 @@ mod tests {
 	}
 
 	#[test]
+	fn status_display_type_reaches_the_gateway_and_odd_values_are_dropped() {
+		for (sent, published) in [
+			(json!(2), json!(2)),
+			(json!(7), Value::Null),
+			(json!(-1), Value::Null),
+			(json!(256), Value::Null),
+			(json!("2"), Value::Null),
+			(Value::Null, Value::Null),
+		] {
+			let bytes = command(
+				json!({"type":2,"details":"Song","state":"by Artist","status_display_type":sent,
+				"details_url":"https://example.com/track"}),
+			);
+			let activity = decode_command(&bytes).unwrap().activity.unwrap();
+			let wire =
+				serde_json::to_value(activity.into_activity(Id(42), "Player".into()).unwrap())
+					.unwrap();
+			assert_eq!(
+				wire.get("status_display_type")
+					.cloned()
+					.unwrap_or(Value::Null),
+				published
+			);
+			assert!(
+				wire.get("details_url").is_none(),
+				"game-provided URLs stay omitted"
+			);
+		}
+	}
+
+	#[test]
 	fn rich_activity_survives_without_secrets_or_actions() {
 		{
 			let bytes = command(json!({"details":"Ranked match","state":"Round 2", "type":0,
@@ -578,7 +632,7 @@ mod tests {
 				json!({"type":1}),
 				json!({"type":4}),
 				json!({"details":"x".repeat(129)}),
-				json!({"state":"é".repeat(65)}),
+				json!({"state":"é".repeat(129)}),
 				json!({"details":"bad\ntext"}),
 				json!({"timestamps":[]}),
 				json!({"assets":[]}),

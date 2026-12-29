@@ -354,6 +354,23 @@ impl MessagingUi {
 			});
 	}
 
+	pub(super) fn folder_editor_open(&self) -> bool {
+		self.folder_ui.editor.is_some()
+	}
+
+	/// Loads the account's server folders when they are missing or Discord reported a change.
+	/// Runs with the rail hidden too, because Previous/Next Server follow the folder order.
+	pub(super) fn request_guild_folders(&self, state: &mut State, commands: &mut Vec<Command>) {
+		// A change reported by Discord also retries after an earlier failure.
+		if (state.folders_stale || (state.guild_folders.is_none() && state.folders_error.is_none()))
+			&& !state.folders_pending
+			&& (state.gateway_connected || state.demo)
+			&& let Some(command) = state.load_guild_folders()
+		{
+			commands.push(command);
+		}
+	}
+
 	/// Draws the server rail with its folders, drag-and-drop ordering and each server's context
 	/// menu, including plugin server actions.
 	pub(super) fn server_folders(
@@ -370,14 +387,7 @@ impl MessagingUi {
 				..Default::default()
 			};
 		}
-		// A change reported by Discord also retries after an earlier failure.
-		if (state.folders_stale || (state.guild_folders.is_none() && state.folders_error.is_none()))
-			&& !state.folders_pending
-			&& (state.gateway_connected || state.demo)
-			&& let Some(command) = state.load_guild_folders()
-		{
-			commands.push(command);
-		}
+		self.request_guild_folders(state, commands);
 		// Quicker than the rail hover easing so opening a folder never feels sluggish.
 		let motion = rail_motion(ui) * 0.6;
 		let closing = self.folder_ui.closing.len();
@@ -1005,6 +1015,7 @@ mod tests {
 			member_list_id: None,
 			message_count: None,
 			tags: None,
+			owner: None,
 		});
 		state.permissions.guilds.insert(
 			Id(11),
@@ -1295,6 +1306,9 @@ mod tests {
 						name: "Synthetic server".into(),
 						icon: None,
 						emojis: None,
+						premium_tier: None,
+						premium_subscription_count: None,
+						premium_progress_bar_enabled: None,
 					})
 					.collect(),
 				guild_folders: Some(settings),

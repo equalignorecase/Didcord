@@ -83,6 +83,13 @@ impl ProfileCache {
 			.find(|entry| entry.user == user && entry.guild.is_none() && entry.fresh(now))
 			.map(|entry| &entry.data)
 	}
+	/// A cached, unexpired profile for `(user, guild)`, without refreshing or evicting.
+	fn peek_guild(&self, user: Id, guild: Option<Id>, now: Instant) -> Option<&UserProfile> {
+		self.entries
+			.iter()
+			.find(|entry| entry.user == user && entry.guild == guild && entry.fresh(now))
+			.map(|entry| &entry.data)
+	}
 	/// Updates every cached view of `user` in place.
 	pub(crate) fn update(&mut self, user: Id, change: impl Fn(&mut UserProfile)) {
 		for entry in self.entries.iter_mut().filter(|entry| entry.user == user) {
@@ -172,6 +179,34 @@ impl State {
 			.filter(|view| view.user == user && view.guild.is_none())
 			.and_then(|view| view.data.as_ref())
 			.or_else(|| self.profile_cache.peek(user, Instant::now()))
+	}
+	/// The best already loaded profile for a voice tile: the per-server view when the
+	/// tile is in that server, else the own profiles, else the global cache. Never
+	/// fetches; a tile without one keeps its plain fill.
+	pub fn tile_profile(&self, user: Id, guild: Option<Id>) -> Option<&UserProfile> {
+		let now = Instant::now();
+		if guild.is_some() {
+			if let Some(data) = self.profile_cache.peek_guild(user, guild, now) {
+				return Some(data);
+			}
+			if let Some(view) = self
+				.profile
+				.as_ref()
+				.filter(|view| view.user == user && view.guild == guild)
+				&& let Some(data) = view.data.as_ref()
+			{
+				return Some(data);
+			}
+		}
+		if self
+			.own_profile
+			.data
+			.as_ref()
+			.is_some_and(|data| data.user.id == user)
+		{
+			return self.own_profile.data.as_ref();
+		}
+		self.known_profile(user)
 	}
 	/// Saves the account's badge order and hidden set. Demo sessions confirm locally.
 	pub fn save_badge_settings(
@@ -269,7 +304,7 @@ impl State {
 			&& !self.own_profile.reload_required
 			&& self.own_profile.generation == self.generation
 			&& self.own_profile.data.as_ref().is_some_and(|data| {
-				!data.limited
+				!data.edit_incomplete
 					&& self
 						.user
 						.as_ref()
@@ -406,9 +441,9 @@ impl State {
 					self.clear_profile();
 				}
 				self.own_profile.error = data
-					.limited
+					.edit_incomplete
 					.then_some("Full profile unavailable; editing is disabled");
-				self.own_profile.reload_required = data.limited;
+				self.own_profile.reload_required = data.edit_incomplete;
 				self.own_profile.data = Some(*data);
 			}
 			result => {
@@ -615,6 +650,65 @@ impl State {
 			self.preload.profile_retry = Some(command);
 		}
 	}
+	pub(crate) fn refresh_own_server_member(&mut self, user: Id, guild: Id, nick: Option<&str>) {
+		self.server_admin.reconcile_nickname(guild, user);
+		if let Some(list) = &mut self.members
+			&& list.guild == Some(guild)
+		{
+			for slot in list.slots.iter_mut().flatten() {
+				if let model::MemberSlot::Person(member) = slot
+					&& member.user.id == user
+				{
+					member.nick = nick.map(str::to_owned);
+				}
+			}
+			for chunk in self.member_chunks.chunks.values_mut() {
+				for slot in chunk.iter_mut().flatten() {
+					if let model::MemberSlot::Person(member) = slot
+						&& member.user.id == user
+					{
+						member.nick = nick.map(str::to_owned);
+					}
+				}
+			}
+		}
+		for view in &mut self.member_search {
+			if view
+				.request
+				.as_ref()
+				.is_some_and(|request| request.guild == guild)
+			{
+				for member in view.rows.iter_mut().filter(|member| member.user.id == user) {
+					member.nick = nick.map(str::to_owned);
+				}
+				if view.request.is_some() && !view.finished {
+					view.request = None;
+				}
+			}
+		}
+		let in_guild = self
+			.selected
+			.and_then(|id| self.channel(id))
+			.is_some_and(|channel| channel.guild == Some(guild));
+		if in_guild {
+			self.timeline.replace_author_nick(user, nick);
+		}
+	}
+	/// Drops a member's cached server profile, and closes it if shown, so it reloads with the
+	/// nickname that was just confirmed.
+	pub(crate) fn invalidate_server_profile(&mut self, user: Id, guild: Id) {
+		self.profile_cache
+			.entries
+			.retain(|entry| !(entry.user == user && entry.guild == Some(guild)));
+		self.preload.profiles.touch(None);
+		if self
+			.profile
+			.as_ref()
+			.is_some_and(|view| view.user == user && view.guild == Some(guild))
+		{
+			self.clear_profile();
+		}
+	}
 	pub fn clear_profile(&mut self) -> Command {
 		self.cancel_user_note_read();
 		self.profile_request = self.profile_request.wrapping_add(1);
@@ -636,7 +730,11 @@ impl State {
 			return;
 		}
 		if preload::is_preload(request) {
-			match self.preload.profiles.arrived(request, result.is_ok()) {
+			match self
+				.preload
+				.profiles
+				.arrived(request, result.is_ok(), Instant::now())
+			{
 				preload::Arrival::Adopted(own, fresh)
 					if self
 						.profile
@@ -736,7 +834,62 @@ mod tests {
 			badge_catalog: None,
 			private: false,
 			limited: false,
+			edit_incomplete: false,
 		})
+	}
+
+	/// A voice tile prefers the per-server view, then the own profiles, then the
+	/// global cache, and never another guild's cached view.
+	#[test]
+	fn tile_profile_prefers_guild_then_own_then_global() {
+		let now = Instant::now();
+		let mut state = own_state();
+		let guild = Id(10);
+		let server = |name: &str, accent: u32| {
+			let mut data = own_data(name);
+			data.user.id = Id(2);
+			data.accent_color = Some(accent);
+			data.guild = Some(model::GuildProfile {
+				guild,
+				roles: vec![],
+				nick: None,
+				avatar: None,
+				banner: None,
+				bio: String::new(),
+				pronouns: String::new(),
+				joined_at: None,
+			});
+			data
+		};
+		let mut global = own_data("global");
+		global.user.id = Id(2);
+		global.accent_color = Some(0x111111);
+		state
+			.profile_cache
+			.insert(Id(2), Some(guild), *server("server", 0x222222), now);
+		state
+			.profile_cache
+			.insert(Id(2), None, *global.clone(), now);
+		assert_eq!(
+			state
+				.tile_profile(Id(2), Some(guild))
+				.and_then(|d| d.accent_color),
+			Some(0x222222)
+		);
+		assert_eq!(
+			state.tile_profile(Id(2), None).and_then(|d| d.accent_color),
+			Some(0x111111),
+			"a DM tile never takes another guild's view"
+		);
+		state.own_profile.data = Some(*global);
+		assert_eq!(
+			state
+				.tile_profile(Id(2), Some(guild))
+				.and_then(|d| d.accent_color),
+			Some(0x222222),
+			"guild view still beats the own profile"
+		);
+		assert!(state.tile_profile(Id(9), Some(guild)).is_none());
 	}
 
 	#[test]
@@ -1119,6 +1272,24 @@ mod tests {
 			assert!(state.own_profile.loading);
 			complete_own(&mut state, Ok(own_data("Before")));
 			assert!(state.can_save_own_profile());
+			// A warning-only profile still edits; missing editable fields do not.
+			let mut display_only = own_data("DisplayOnly");
+			display_only.limited = true;
+			state.load_own_profile();
+			complete_own(&mut state, Ok(display_only));
+			assert!(state.can_save_own_profile());
+			let mut incomplete = own_data("Incomplete");
+			incomplete.edit_incomplete = true;
+			state.load_own_profile();
+			complete_own(&mut state, Ok(incomplete));
+			assert!(
+				!state.can_save_own_profile()
+					&& state.own_profile.reload_required
+					&& state.own_profile.error.is_some()
+			);
+			state.load_own_profile();
+			complete_own(&mut state, Ok(own_data("Before")));
+			assert!(state.can_save_own_profile());
 			assert!(
 				state
 					.save_own_profile(model::ProfileEdit {
@@ -1395,6 +1566,7 @@ mod tests {
 					badge_catalog: None,
 					private: false,
 					limited: false,
+					edit_incomplete: false,
 				})
 			}
 			let mut state = State {
@@ -1408,6 +1580,9 @@ mod tests {
 					id: Id(9),
 					name: "Synthetic".into(),
 					icon: None,
+					premium_tier: None,
+					premium_subscription_count: None,
+					premium_progress_bar_enabled: None,
 				}],
 				..State::default()
 			};
@@ -1605,6 +1780,7 @@ mod tests {
 					badge_catalog: None,
 					private: false,
 					limited: false,
+					edit_incomplete: false,
 				})
 			};
 			let channel = |id| model::Channel {
@@ -1622,6 +1798,7 @@ mod tests {
 				member_list_id: None,
 				tags: None,
 				message_count: None,
+				owner: None,
 			};
 			let mut state = State {
 				auth: AuthState::Authenticated,
@@ -1634,6 +1811,9 @@ mod tests {
 					id: Id(9),
 					name: "Synthetic".into(),
 					icon: None,
+					premium_tier: None,
+					premium_subscription_count: None,
+					premium_progress_bar_enabled: None,
 				}],
 				channels: vec![channel(2), channel(3)],
 				selected: Some(Id(2)),

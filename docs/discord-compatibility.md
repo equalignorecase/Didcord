@@ -1575,7 +1575,10 @@ mirror. Service permission failures remain authoritative; normal-user live behav
 
 The session now mirrors the current account's guild owner, roles, self-member role IDs and
 timeout, and channel role/self overwrites. Unknown metadata is distinct from a known zero-bit
-result and cannot enable guild actions. Owner/administrator bypass, everyone then combined
+result and cannot enable guild actions, except that an unknown guild owner alone does not
+block role-derived permissions (owner identity is often absent for large guilds; Discord
+remains authoritative for the actual owner bypass, and ownership-dependent actions such as
+leaving or deleting a server still require known ownership). Owner/administrator bypass, everyone then combined
 role then self overwrites, and timeout restrictions follow the documented
 [permission calculation](https://docs.discord.com/developers/topics/permissions).
 Threads use their loaded text/announcement/forum/media parent's overwrites and
@@ -1925,7 +1928,9 @@ from an already-running Discord instance. Enable sharing before launching the ga
 Discord client may win the game's connection. Games without IPC integration remain unsupported.
 
 Supported: v1 handshake/READY, SET_ACTIVITY, null or omitted clear, PING/PONG, disconnect cleanup,
-name/application ID, activity type, details/state, timestamps and registered large/small artwork.
+name/application ID, activity type, status display type (which of name/state/details the member
+list shows; values other than 0-2 are dropped), details/state, timestamps and registered
+large/small artwork.
 The newest active game's update wins, with fallback to another connected game when it clears.
 Other RPC commands return correlated errors without disconnecting games that subscribe to join
 events. Join/spectate actions, secrets, buttons, party actions and game-provided URLs are omitted.

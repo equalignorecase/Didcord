@@ -214,6 +214,9 @@ mod tests {
 				name: "Synthetic".into(),
 				icon: None,
 				emojis: None,
+				premium_tier: None,
+				premium_subscription_count: None,
+				premium_progress_bar_enabled: None,
 			}],
 			channels: vec![model::Channel {
 				user_limit: None,
@@ -230,6 +233,7 @@ mod tests {
 				member_list_id: None,
 				tags: None,
 				message_count: None,
+				owner: None,
 			}],
 			..Default::default()
 		};

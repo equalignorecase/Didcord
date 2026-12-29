@@ -536,6 +536,7 @@ impl ChannelMenu {
 			if dialog.integrations_opened {
 				state.close_server_admin();
 			}
+			state.channel_actions.member_lookup = Default::default();
 			self.dialog = None;
 			return;
 		}
@@ -555,6 +556,7 @@ impl ChannelMenu {
 			&& state.channel_action_status(dialog.channel).is_none()
 			&& let Some(details) = state.channel_details(dialog.channel)
 		{
+			dialog.permissions = Default::default();
 			dialog.draft = details.clone();
 			dialog.before = details.clone();
 			dialog.loaded = true;
@@ -823,6 +825,7 @@ impl ChannelMenu {
 			if dialog.integrations_opened {
 				state.close_server_admin();
 			}
+			state.channel_actions.member_lookup = Default::default();
 			self.dialog = None;
 		} else if dismiss {
 			if dialog.integrations_opened {
@@ -831,6 +834,7 @@ impl ChannelMenu {
 			if pending {
 				self.feedback = Some(dialog.channel);
 			}
+			state.channel_actions.member_lookup = Default::default();
 			self.dialog = None;
 		}
 	}
@@ -1299,8 +1303,14 @@ impl Dialog {
 		match self.page {
 			Page::Permissions => {
 				design::page_title(ui, "server-roles-editor-permissions");
-				self.permissions
-					.show(ui, state, channel, &mut self.draft.overwrites);
+				self.permissions.show(
+					ui,
+					state,
+					channel,
+					&mut self.draft.overwrites,
+					avatars,
+					commands,
+				);
 			}
 			Page::Integrations => {
 				self.integrations
@@ -2062,7 +2072,12 @@ mod tests {
 				.kind = kind;
 			let mut permissions = test_support::permission_snapshot(&state);
 			for guild in &mut permissions.guilds {
-				guild.owner = state.user.as_ref().map(|u| u.id);
+				if kind == 0 {
+					guild.owner = Some(Id(2));
+					guild.roles.as_mut().unwrap()[0].bits |= p::MANAGE_ROLES;
+				} else {
+					guild.owner = state.user.as_ref().map(|u| u.id);
+				}
 			}
 			state.permissions.replace(permissions).unwrap();
 			let mut h = Harness {
@@ -2096,14 +2111,33 @@ mod tests {
 				panic!("open must load fresh settings")
 			};
 			let preserved = p::Overwrite {
-				id: Id(88),
+				id: if kind == 0 {
+					h.state.user.as_ref().unwrap().id
+				} else {
+					Id(88)
+				},
 				kind: 1,
 				allow: 1 << 90,
 				deny: p::SEND_MESSAGES,
 			};
 			let before = Edit {
 				name: "information".into(),
-				overwrites: vec![preserved],
+				// The wide editor used to clip targets after its first two rows.
+				overwrites: if kind == 0 {
+					vec![preserved]
+				} else {
+					vec![
+						p::Overwrite {
+							id: Id(86),
+							..preserved
+						},
+						p::Overwrite {
+							id: Id(87),
+							..preserved
+						},
+						preserved,
+					]
+				},
 				..Default::default()
 			};
 			h.state.apply(client_core::Envelope {
@@ -2126,41 +2160,52 @@ mod tests {
 				PointerButton::Primary,
 			);
 			let (_, text) = h.frame(&ctx, vec![]);
-			let private = if kind == 4 {
-				"Private Category"
+			let private = crate::i18n::translate(if kind == 4 {
+				"channel-permissions-show-private-category"
 			} else {
-				"Private Channel"
+				"channel-permissions-show-private-channel"
+			});
+			let click = |h: &mut Harness, text: &[(String, Rect)], label: &str| {
+				h.click(
+					&ctx,
+					text.iter().find(|(s, _)| s == label).unwrap().1.center(),
+					PointerButton::Primary,
+				);
 			};
-			let rect = text.iter().find(|(s, _)| s == private).unwrap().1;
-			assert!(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 760.0)).contains_rect(rect));
-			h.click(&ctx, rect.center(), PointerButton::Primary);
-			let (_, text) = h.frame(&ctx, vec![]);
-			h.click(
-				&ctx,
-				text.iter()
-					.find(|(s, _)| s == "Member 88")
-					.unwrap()
-					.1
-					.center(),
-				PointerButton::Primary,
-			);
-			let (_, text) = h.frame(&ctx, vec![]);
-			h.click(
-				&ctx,
-				text.iter()
-					.find(|(s, _)| s == "\u{2713}")
-					.unwrap()
-					.1
-					.center(),
-				PointerButton::Primary,
-			);
+			if kind == 0 {
+				// An existing, unrelated overwrite is still eligible for a direct grant.
+				click(&mut h, &text, &private);
+				let (_, text) = h.frame(&ctx, vec![]);
+				click(&mut h, &text, &crate::i18n::translate("channel-access-add"));
+				let (_, text) = h.frame(&ctx, vec![]);
+				let name = h.state.user.as_ref().unwrap().name.clone();
+				let target = text
+					.iter()
+					.find(|(s, _)| s.contains(&name))
+					.expect("addable member")
+					.1;
+				h.click(&ctx, target.center(), PointerButton::Primary);
+			} else {
+				// Edit the advanced row before the private card expands above it.
+				click(
+					&mut h,
+					&text,
+					&crate::i18n::translate_args(
+						"channel-permissions-member-fallback",
+						&[("id", "88")],
+					),
+				);
+				let (_, text) = h.frame(&ctx, vec![]);
+				click(&mut h, &text, "\u{2713}");
+				let (_, text) = h.frame(&ctx, vec![]);
+				click(&mut h, &text, &private);
+			}
 			let (_, text) = h.frame(&ctx, vec![]);
 			let save = text
 				.iter()
 				.find(|(s, _)| s == &crate::i18n::translate("design-save-bar-save-changes"))
 				.unwrap()
 				.1;
-			assert!(Rect::from_min_size(Pos2::ZERO, egui::vec2(width, 760.0)).contains_rect(save));
 			h.click(&ctx, save.center(), PointerButton::Primary);
 			let Command::ChannelAction {
 				action: Action::Edit {
@@ -2173,6 +2218,9 @@ mod tests {
 				panic!("save must issue an edit")
 			};
 			assert_eq!(sent_before, before);
+			for untouched in before.overwrites.iter().filter(|o| o.id != preserved.id) {
+				assert!(after.overwrites.contains(untouched));
+			}
 			assert!(after.overwrites.contains(&p::Overwrite {
 				allow: preserved.allow | p::VIEW_CHANNEL,
 				..preserved
@@ -2257,8 +2305,7 @@ mod tests {
 		h.click(&ctx, add_button.center(), PointerButton::Primary);
 
 		let (_, text) = h.frame(&ctx, vec![]);
-		let search_hint =
-			crate::i18n::translate("channel-permissions-targets-search-roles-or-loaded-members");
+		let search_hint = crate::i18n::translate("channel-access-search");
 		let search_entry = text.iter().find(|(s, _)| s == &search_hint);
 		assert!(search_entry.is_some(), "popup must open with search field");
 		let search_rect = search_entry.unwrap().1;

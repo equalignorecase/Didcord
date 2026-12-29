@@ -291,7 +291,7 @@ archives-thread-card-started-by = Started by
 # Context: download_button
 attachments-download-button-a-download-is-already-active = A download is already active
 # Context: download_button
-attachments-download-button-choose-where-to-save-this-file-up-to-100-mib = Choose where to save this file · up to 100 MiB
+attachments-download-button-choose-where-to-save-this-file-up-to-1-gib = Choose where to save this file · up to 1 GiB
 # Context: download_button
 attachments-download-button-download = Download
 # Context: download_button
@@ -705,7 +705,13 @@ channel-permissions-targets-role = Role
 # Context: targets
 channel-permissions-targets-roles-members = ROLES/MEMBERS
 # Context: targets
-channel-permissions-targets-search-roles-or-loaded-members = Search roles or loaded members
+channel-access-title = Who can access this channel?
+channel-access-category = Who can access this category?
+channel-access-add = Add members or roles
+channel-access-remove = Remove direct access
+channel-access-inherited = Removing direct access may leave access through roles. Only loaded members are shown.
+channel-access-unavailable = Couldn’t look up members. You can still use a member ID.
+channel-access-search = Search roles or members
 
 ## crates/ui/src/components.rs
 # Context: dialogs
@@ -890,6 +896,7 @@ emoji-picker-popup-back-to-gif-categories = Back to GIF categories
 emoji-picker-popup-cannot-add-this-reaction-right-now = Cannot add this reaction right now
 # Context: popup
 emoji-picker-popup-click-a-gif-to-send-it-right-away = Click a GIF to send it right away
+emoji-picker-popup-drag-to-resize = Drag to resize
 # Context: popup
 emoji-picker-popup-emoji = Emoji
 # Context: popup
@@ -1129,7 +1136,7 @@ forum-archive-footer-older-archived-posts = Older archived posts
 # Context: archive_footer
 forum-archive-footer-retry = Retry
 # Context: composer
-forum-composer-add-images-or-files-up-to-10-files-and-500 = Add images or files. Up to 10 files and 500 MB total; account limits may be lower.
+forum-composer-add-images-or-files-up-to-10-files-and-1-gb = Add images or files. Up to 10 files and 1 GB total; account limits may be lower.
 # Context: composer
 forum-composer-add-images-to-this-post = Add images to this post
 # Context: composer
@@ -1658,7 +1665,7 @@ lib-ime-updates-text-cancel-edit = Cancel edit
 # Context: ime_updates_text
 lib-ime-updates-text-cancel-reply = Cancel reply
 # Context: ime_updates_text
-lib-ime-updates-text-choose-drop-or-paste-files-ctrl-cmd-option-v-up = Choose, drop, or paste files (Ctrl/Cmd/Option+V). Up to 10 files and 500 MB total; account limits may be lower. Send starts the upload.
+lib-ime-updates-text-choose-drop-or-paste-files-ctrl-cmd-option-v-up = Choose, drop, or paste files (Ctrl/Cmd/Option+V). Up to 10 files and 1 GB total; account limits may be lower. Send starts the upload.
 # Context: ime_updates_text
 lib-ime-updates-text-clear-this-draft = Clear this draft
 # Context: ime_updates_text
@@ -1692,7 +1699,7 @@ lib-ime-updates-text-sending-messages-is-unavailable-in-this-conversation-your-d
 # Context: ime_updates_text
 lib-ime-updates-text-the-original-message-was-deleted = The original message was deleted
 # Context: ime_updates_text
-lib-ime-updates-text-up-to-10-files-500-mb-max-account-limit-applies = Up to 10 files · 500 MB max · Account limit applies
+lib-ime-updates-text-up-to-10-files-1-gb-max-account-limit-applies = Up to 10 files · 1 GB max · Account limit applies
 # Context: ime_updates_text
 lib-ime-updates-text-view-original = View original
 # Context: ime_updates_text
@@ -1781,6 +1788,7 @@ markdown-confirm-external-link-this-destination-opens-in-your-default-browser = 
 markdown-show-emoji-copy-emoji = Copy emoji
 # Context: show_run
 markdown-show-run-channel-unavailable-or-unsupported-in-this-session = Channel unavailable or unsupported in this session
+deep-link-not-a-chat = That link is not a Discord channel or message.
 # Context: show_run
 markdown-show-run-load-channel = Load channel
 # Context: show_run
@@ -1958,6 +1966,12 @@ polls-card-end-confirm = End this poll for everyone?
 polls-card-end-now = End now
 # Context: card
 polls-card-end-poll = End Poll
+# Context: voters
+polls-voters-view = View voters
+# Context: voters
+polls-voters-loading = Loading voters…
+# Context: voters
+polls-voters-none = Nobody has voted for this answer.
 # Context: creator
 polls-creator-title = Create a Poll
 # Context: creator
@@ -2279,7 +2293,7 @@ reactions-show-users-reactions = Reactions
 # Context: show_users
 reactions-show-users-retry = Retry
 # Context: show_users
-reactions-show-users-showing-the-first-1-000-reactions = Showing the first 1,000 reactions.
+reactions-show-users-too-long = This list is too long to show everyone.
 
 ## crates/ui/src/reading.rs
 # Context: chat_reading_settings
@@ -2303,6 +2317,12 @@ reading-chat-reading-settings-hide-ignored-messages = Also hide ignored users' m
 # Context: chat_reading_settings
 reading-chat-reading-settings-hide-ignored-messages-description = Include ignored authors in the local filter. Unknown relationship state never hides a message.
 # Context: chat_reading_settings
+reading-chat-reading-settings-keep-edit-history = Keep edit history
+# Context: chat_reading_settings
+reading-chat-reading-settings-keep-edit-history-description = Remember earlier versions of messages edited while Didcord is running. This session only; nothing is saved to disk.
+# Context: chat_reading_settings
+reading-chat-reading-settings-clear-edit-history = Clear edit history
+# Context: chat_reading_settings
 reading-chat-reading-settings-links = Links
 # Context: chat_reading_settings
 reading-chat-reading-settings-messages-and-media = Messages and media
@@ -2319,6 +2339,10 @@ reading-chat-reading-settings-smooth-scrolling = Smooth scrolling
 # Context: chat_reading_settings
 reading-chat-reading-settings-compact-message-spacing = Compact messages
 # Context: chat_reading_settings
+reading-chat-reading-settings-show-avatars-in-compact-mode = Show avatars in compact mode
+# Context: chat_reading_settings
+reading-chat-reading-settings-show-avatars-in-compact-mode-description = Small author avatars beside usernames while Compact messages is on.
+# Context: chat_reading_settings
 reading-chat-reading-settings-tighter-gaps-between-message-groups = Show names beside messages without avatars, with tighter message and divider spacing.
 # Context: chat_reading_settings
 reading-chat-reading-settings-visible-chat-gifs-play-automatically = Visible chat GIFs play automatically.
@@ -2332,6 +2356,10 @@ reading-layout-settings-keep-the-member-list-open-in-direct-messages = Keep the 
 reading-layout-settings-layout = Layout
 # Context: layout_settings
 reading-layout-settings-reset-layout = Reset layout
+# Context: layout_settings
+reading-layout-settings-server-icons-left-of-the-channel-list = The column of server icons left of the channel list. The Toggle Server List shortcut also switches it.
+# Context: layout_settings
+reading-layout-settings-show-server-list = Show server list
 # Context: layout_settings
 reading-layout-settings-show-people-in-servers = Show People in servers
 # Context: layout_settings
@@ -3974,6 +4002,16 @@ timeline-message-actions-create-thread = Create Thread…
 # Context: message_actions
 timeline-message-actions-delete-message = Delete message…
 # Context: message_actions
+timeline-message-actions-remove-all-embeds = Remove all embeds
+# Context: message_actions
+timeline-message-actions-remove-embeds-title = Are you sure?
+# Context: message_actions
+timeline-message-actions-remove-embeds-body = This will remove all embeds on this message for everyone.
+# Context: message_actions
+timeline-message-actions-remove-embeds-shift-note = Hold Shift when clearing embeds to skip this confirmation.
+# Context: message_actions
+timeline-message-actions-remove-embeds-unavailable = Removing embeds is unavailable.
+# Context: message_actions
 timeline-message-actions-edit-message = Edit message
 # Context: message_actions
 timeline-message-actions-extensions = Extensions
@@ -4022,6 +4060,8 @@ timeline-show-with-scroll-dismiss-message = Dismiss message
 timeline-show-with-scroll-display-limited-copy-message-for-the-full-text = Display limited · Copy message for the full text
 # Context: show_with_scroll
 timeline-show-with-scroll-edited = (edited)
+# Context: show_with_scroll
+timeline-edit-history-view = View edit history
 # Context: show_with_scroll
 timeline-show-with-scroll-forwarded = ↪ Forwarded
 # Context: show_with_scroll
@@ -4087,6 +4127,8 @@ updates-update-settings-copy-command = Copy command
 updates-update-settings-copy-system-and-client-environment-details-formatted-for-github-issue = Copy system and client environment details formatted for GitHub issue reports.
 # Context: update_settings
 updates-update-settings-could-not-load-or-save-update-preferences-changes-may-not = Could not load or save update preferences. Changes may not survive restart.
+# Context: update_settings
+updates-update-settings-macos-translocated-copy = macOS is running a temporary copy of Didcord, not the copy in your Applications folder. Quit Didcord, then in Finder move the original Didcord.app into Applications and open Didcord from Applications. Moving the app while Didcord is running, or with Terminal commands, does not clear App Translocation.
 # Context: update_settings
 updates-update-settings-download-update = Download update
 # Context: update_settings
@@ -4167,6 +4209,7 @@ user-menu-contents-add-note = Add Note
 user-menu-contents-block = Block
 # Context: contents
 user-menu-contents-close-dm = Close DM
+user-menu-contents-remove-from-group = Remove From Group
 # Context: contents
 user-menu-contents-edit-friend-nickname = Edit Friend Nickname
 # Context: contents
@@ -4502,6 +4545,8 @@ timeline-open-thread = Open thread “{ $thread }”
 timeline-threads = threads
 timeline-command-used = used
 timeline-command-a-command = a command
+timeline-command-thinking = { $name } is thinking…
+timeline-command-did-not-respond = The application did not respond
 timeline-deleted-message-actions-for = Deleted message actions for { $user }
 timeline-message-actions-for = Message actions for { $user }
 emoji-picker-popup-gifs = GIFs
@@ -4808,9 +4853,24 @@ screen-macos-system-picker = Choose with the macOS system picker
 screen-macos-system-picker-kind = System content picker
 
 member-in-voice = In voice
+member-platform-desktop = Desktop
+member-platform-mobile = Mobile
+member-platform-web = Web browser
+member-platform-vr = VR headset
 settings-chat-box = Chat Box
 settings-convert-emoticons = Automatically convert emoticons in your messages to emoji
 settings-convert-emoticons-description = Convert standalone emoticons such as :) to 🙂 when sending or editing messages. Code and links stay unchanged.
+settings-silent-typing = Silent typing
+settings-silent-typing-enabled = Suppress my typing indicators
+settings-silent-typing-enabled-description = This device stops sending typing indicators where configured below. Incoming indicators from other people are unchanged and no message content or account setting is sent.
+settings-silent-typing-default-hidden = Hide unless a location is listed
+settings-silent-typing-default-hidden-description = On: typing is hidden everywhere except the listed channels and servers. Off: typing is shown except in the listed channels and servers.
+settings-silent-typing-locations-description = Comma-separated channel or server IDs, at most 64 distinct IDs. Invalid, duplicate or oversized edits keep the previous list.
+settings-silent-typing-locations-hint = 123456789012345678, 987654321098765432
+settings-silent-typing-locations-rejected = That edit was rejected. The previous location list is still active; fix the IDs and try again.
+settings-name-display = Name display
+settings-prefer-friend-nickname = Prefer friend nicknames
+settings-prefer-friend-nickname-description = Where you have set a private nickname for a confirmed friend, show it instead of their server nickname. Other name surfaces stay native.
 settings-preload-on-hover = Preload on hover
 settings-preload-on-hover-description = Load a conversation, a profile or the GIF picker while the pointer rests on it, so it opens instantly. Uses the same requests as opening it, at most 12 per minute for each kind.
 settings-auto-idle = Go idle when away
@@ -5293,3 +5353,89 @@ native-login-more-web = Web login
 native-login-web-detail = Opens Discord's login page in a temporary window. Needed for security keys and passkeys.
 # Context: native_login
 native-login-web-open = Open Discord's login page
+
+jump-to-first-message = Jump to first message
+post-menu-context-edit-tags = Edit Tags
+account-menu-presence-dnd-ended = Do Not Disturb ended
+account-menu-presence-duration-1-hour = For 1 Hour
+account-menu-presence-duration-15-minutes = For 15 Minutes
+account-menu-presence-duration-24-hours = For 24 Hours
+account-menu-presence-duration-3-days = For 3 Days
+account-menu-presence-duration-8-hours = For 8 Hours
+account-menu-presence-duration-forever = Forever
+account-menu-presence-until = Until { $time }
+account-menu-presence-until-tomorrow = Until tomorrow at { $time }
+account-menu-presence-until-date = Until { $date } at { $time }
+
+voice-viewer-names-watching = Watching: { $names }
+voice-viewer-names-watching-more = Watching: { $names } and { $count } more
+voice-viewer-names-count =
+    { $count ->
+        [one] { $count } viewer
+       *[other] { $count } viewers
+    }
+voice-viewer-names-unknown-viewer = Unknown viewer
+
+# Native Inbox
+inbox-title = Inbox
+inbox-empty = Nothing to show.
+inbox-open-mention = Open observed mention
+inbox-open-conversation = Open conversation
+inbox-preview-unavailable = No message preview available
+inbox-unavailable = Inbox item no longer available.
+inbox-read-failed = Could not confirm the read action. Unread markers may be out of date.
+inbox-mentions = Mentions
+inbox-mention-count =
+    { $count ->
+        [one] { $count } mention
+       *[other] { $count } mentions
+    }
+inbox-unreads = Unreads
+inbox-mark-visible-read = Mark visible as read
+
+# Spoiler Media Blur
+attachments-spoiler-label = Spoiler
+attachments-reveal-spoiler-hint = Click to reveal spoiler
+reading-chat-reading-settings-blur-spoiler-media = Blur spoiler media
+reading-chat-reading-settings-blur-spoiler-media-description = Show spoilered images and videos as blurred previews instead of a reveal button.
+
+# Folded Media & Link Previews
+reading-chat-reading-settings-show-link-previews = Show link previews
+reading-chat-reading-settings-show-link-previews-description = Show cards for linked pages. When off, each link with a preview gets a row that loads the preview only when you open it.
+reading-chat-reading-settings-show-linked-media = Show media posted as links
+reading-chat-reading-settings-show-linked-media-description = Show images, GIFs, videos and audio posted as links. When off, nothing is downloaded until you open it.
+reading-chat-reading-settings-show-attachment-media = Show uploaded images and videos
+reading-chat-reading-settings-show-attachment-media-description = Show images and videos uploaded to Discord. When off, they appear as file cards and nothing is downloaded until you open them.
+folded-media-show-preview = Show preview
+folded-media-link-preview = Link preview
+
+# Spotify Listen Along & Playback Controls
+settings-activity-spotify-group = Spotify playback
+settings-activity-spotify-listen-along = Listen Along and playback controls
+settings-activity-spotify-listen-along-description = When on, a friend's Spotify card offers Listen Along, which starts the same track at the same position on your Spotify device and follows their track changes, and your own Spotify card gains play, pause, next and previous controls. Playback control needs Spotify Premium and an active device. Didcord keeps the Spotify access token only in memory for this session and never saves or sends it anywhere except api.spotify.com.
+spotify-listen-along = Listen Along
+spotify-stop-listening-along = Stop listening along
+spotify-play = Play
+spotify-pause = Pause
+spotify-next-track = Next track
+spotify-previous-track = Previous track
+spotify-notice-started = You're listening along. Playback follows your friend's track changes.
+spotify-notice-stopped = Stopped listening along.
+spotify-notice-premium-required = Spotify Premium and playback permission are required. Check the Spotify account linked in your Discord settings.
+spotify-notice-no-active-device = No active Spotify device found. Open Spotify on a phone, computer or speaker, then try again.
+spotify-notice-expired = Your Spotify access expired. Try again in a moment.
+spotify-notice-rate-limited = Spotify is rate limiting these requests. Wait a moment, then try again.
+spotify-notice-unavailable = No linked Spotify account is available for playback control.
+spotify-notice-failed = Spotify playback could not start or continue.
+
+# Server Boost Goal
+boost-goal = Boost Goal
+boost-goal-count = { $boosts }/{ $goal } Boosts
+boost-goal-complete = Boost Goal 🎉
+
+# Owner Crown Badges
+owner-badge-server = Server Owner
+owner-badge-group-dm = Group DM Owner
+
+channel-permissions-role-fallback = Role { $id }
+channel-permissions-member-fallback = Member { $id }

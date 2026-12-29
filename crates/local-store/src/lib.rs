@@ -92,6 +92,10 @@ pub struct LocalStore(Connection);
 #[serde(default)]
 pub struct AppPreferences {
 	pub window_geometry: Option<WindowGeometry>,
+	/// Folder of the last saved attachment, where the next save dialog opens. Linux only:
+	/// desktop portals start in the home folder unless the application names one.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub save_folder: Option<String>,
 	/// `None` follows the operating-system locale; otherwise this is a bounded BCP 47 tag.
 	pub language: Option<String>,
 	pub notifications_enabled: bool,
@@ -107,6 +111,14 @@ pub struct AppPreferences {
 	pub hide_blocked_messages: bool,
 	/// When the blocked-message filter is on, also hide rows authored by ignored users.
 	pub hide_ignored_messages: bool,
+	/// Keep prior versions of edited messages in session RAM only.
+	pub keep_edit_history: bool,
+	/// How concealed spoiler images and videos appear in chat; older preferences use blurred previews.
+	pub spoiler_media_style: model::SpoilerMediaStyle,
+	/// Link previews, linked media and uploaded media that draw by themselves.
+	pub link_media: model::LinkMediaPreferences,
+	/// Device-local opt-in to Spotify Listen Along and playback controls.
+	pub spotify_listen_along: bool,
 	/// Request a conversation's page while the pointer rests on it. Off unless the owner turns
 	/// it on: the official client makes no such requests. A saved value is kept as it is.
 	pub preload_on_hover: bool,
@@ -120,6 +132,9 @@ pub struct AppPreferences {
 	/// Linux: replace the system title bar with Didcord's own GTK 4 style header bar.
 	/// On by default, including for saved preferences from before the setting existed.
 	pub custom_title_bar: bool,
+	/// Show the server icon column. On by default, including for saved preferences from
+	/// before the setting existed.
+	pub show_server_list: bool,
 	pub primary_color: Option<[u8; 3]>,
 	pub transparency_blur: bool,
 	pub transparency: u8,
@@ -132,6 +147,8 @@ pub struct AppPreferences {
 	pub voice_push_to_talk: bool,
 	pub voice_muted: bool,
 	pub voice_deafened: bool,
+	/// Stricter output peak/RMS limiter with slower recovery, enabled by default.
+	pub voice_anti_earrape: bool,
 	pub voice_input: Option<String>,
 	pub voice_output: Option<String>,
 	pub input_percent: u16,
@@ -168,11 +185,16 @@ pub struct AppPreferences {
 	/// First-run setup finished or skipped; absent in older preferences, so existing installs
 	/// see it once too.
 	pub setup_done: bool,
+	/// This account's outbound typing indicators; local only, never sent to Discord.
+	pub silent_typing: model::SilentTyping,
+	/// Show a confirmed friend's private nickname before a server nickname where both exist.
+	pub prefer_friend_nickname: bool,
 }
 impl Default for AppPreferences {
 	fn default() -> Self {
 		Self {
 			window_geometry: None,
+			save_folder: None,
 			language: None,
 			notifications_enabled: true,
 			auto_update: false,
@@ -183,12 +205,17 @@ impl Default for AppPreferences {
 			convert_emoticons: false,
 			hide_blocked_messages: false,
 			hide_ignored_messages: false,
+			keep_edit_history: false,
+			spoiler_media_style: model::SpoilerMediaStyle::default(),
+			link_media: model::LinkMediaPreferences::default(),
+			spotify_listen_along: false,
 			preload_on_hover: false,
 			auto_idle: true,
 			hide_title_bar: false,
 			message_requests_collapsed: false,
 			hide_window_decorations: false,
 			custom_title_bar: true,
+			show_server_list: true,
 			primary_color: None,
 			transparency_blur: false,
 			transparency: 15,
@@ -198,6 +225,7 @@ impl Default for AppPreferences {
 			voice_push_to_talk: false,
 			voice_muted: false,
 			voice_deafened: false,
+			voice_anti_earrape: true,
 			voice_input: None,
 			voice_output: None,
 			input_percent: 100,
@@ -217,6 +245,8 @@ impl Default for AppPreferences {
 			time_format: Default::default(),
 			diagnostics_log: diagnostics::Level::Off,
 			setup_done: false,
+			silent_typing: Default::default(),
+			prefer_friend_nickname: false,
 		}
 	}
 }
@@ -245,7 +275,8 @@ impl AppPreferences {
 			&& self.muted_users.len() <= 64
 			&& self.keybinds.is_valid()
 			&& self.image_cache.is_valid()
-			&& [&self.voice_input, &self.voice_output]
+			&& self.silent_typing.is_valid()
+			&& [&self.save_folder, &self.voice_input, &self.voice_output]
 				.into_iter()
 				.all(|value| value.as_ref().is_none_or(|value| value.len() <= 1024))
 	}
@@ -664,6 +695,8 @@ impl LocalStore {
 			has_member_width,
 			has_message_density,
 			has_message_text_percent,
+			has_picker_width,
+			has_show_avatars_in_compact,
 		] = existing_columns(
 			&transaction,
 			"reading_preferences",
@@ -672,6 +705,8 @@ impl LocalStore {
 				"member_width",
 				"message_density",
 				"message_text_percent",
+				"picker_width",
+				"show_avatars_in_compact",
 			],
 		)?;
 		if !has_rail_width {
@@ -685,6 +720,12 @@ impl LocalStore {
 		}
 		if !has_message_text_percent {
 			transaction.execute_batch("ALTER TABLE reading_preferences ADD COLUMN message_text_percent INTEGER NOT NULL DEFAULT 100 CHECK(typeof(message_text_percent)='integer' AND message_text_percent BETWEEN 80 AND 140);")?;
+		}
+		if !has_picker_width {
+			transaction.execute_batch("ALTER TABLE reading_preferences ADD COLUMN picker_width INTEGER NOT NULL DEFAULT 424 CHECK(typeof(picker_width)='integer' AND picker_width BETWEEN 424 AND 65535);")?;
+		}
+		if !has_show_avatars_in_compact {
+			transaction.execute_batch("ALTER TABLE reading_preferences ADD COLUMN show_avatars_in_compact INTEGER NOT NULL DEFAULT 0 CHECK(typeof(show_avatars_in_compact)='integer' AND show_avatars_in_compact IN (0,1));")?;
 		}
 		let [has_author_roles, has_author_nick] =
 			existing_columns(&transaction, "messages", ["author_roles", "author_nick"])?;
@@ -840,9 +881,10 @@ impl LocalStore {
 		let stored = self
 			.0
 			.query_row(
-				"SELECT zoom_percent,sidebar_width,show_members,animate_gifs,hide_media_links,confirm_external_links,smooth_scrolling,scroll_speed_percent,show_members_dms,message_density,double_click_reaction,double_click_reaction_enabled,rail_width,member_width,message_text_percent FROM reading_preferences WHERE singleton=1",
+				"SELECT zoom_percent,sidebar_width,show_members,animate_gifs,hide_media_links,confirm_external_links,smooth_scrolling,scroll_speed_percent,show_members_dms,message_density,double_click_reaction,double_click_reaction_enabled,rail_width,member_width,message_text_percent,picker_width,show_avatars_in_compact FROM reading_preferences WHERE singleton=1",
 				[],
 				|row| {
+					let show_avatars_in_compact = matches!(row.get_ref(16)?, ValueRef::Integer(1));
 					Ok(match (
 						row.get_ref(0)?,
 						row.get_ref(1)?,
@@ -859,6 +901,7 @@ impl LocalStore {
 						row.get_ref(12)?,
 						row.get_ref(13)?,
 						row.get_ref(14)?,
+						row.get_ref(15)?,
 					) {
 						(
 							ValueRef::Integer(zoom @ 50..=150),
@@ -876,14 +919,17 @@ impl LocalStore {
 							ValueRef::Integer(rail_width @ 48..=96),
 							ValueRef::Integer(member_width @ 180..=360),
 							ValueRef::Integer(message_text_percent @ 80..=140),
+							ValueRef::Integer(picker_width @ 424..=65535),
 						) => Some(ReadingPreferences {
 							zoom_percent: zoom as u16,
 							rail_width: rail_width as u16,
 							sidebar_width: width as u16,
+							picker_width: picker_width as u16,
 							member_width: member_width as u16,
 							show_members: members == 1,
 							show_members_dms: members_dms == 1,
 							message_density: message_density as u8,
+							show_avatars_in_compact,
 							message_text_percent: message_text_percent as u16,
 							double_click_reaction: double_click_reaction as u8,
 							double_click_reaction_enabled: double_click_enabled == 1,
@@ -913,10 +959,10 @@ impl LocalStore {
 			self.0
 				.execute("DELETE FROM reading_preferences WHERE singleton=1", [])?;
 		} else {
-			self.0.execute("INSERT INTO reading_preferences(singleton,zoom_percent,sidebar_width,show_members,animate_gifs,hide_media_links,confirm_external_links,smooth_scrolling,scroll_speed_percent,show_members_dms,compact_messages,double_click_reaction,double_click_reaction_enabled,rail_width,member_width,message_density,message_text_percent)
-				VALUES(1,?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16) ON CONFLICT(singleton) DO UPDATE SET
-				zoom_percent=excluded.zoom_percent,sidebar_width=excluded.sidebar_width,show_members=excluded.show_members,animate_gifs=excluded.animate_gifs,hide_media_links=excluded.hide_media_links,confirm_external_links=excluded.confirm_external_links,smooth_scrolling=excluded.smooth_scrolling,scroll_speed_percent=excluded.scroll_speed_percent,show_members_dms=excluded.show_members_dms,compact_messages=excluded.compact_messages,double_click_reaction=excluded.double_click_reaction,double_click_reaction_enabled=excluded.double_click_reaction_enabled,rail_width=excluded.rail_width,member_width=excluded.member_width,message_density=excluded.message_density,message_text_percent=excluded.message_text_percent",
-				params![preferences.zoom_percent, preferences.sidebar_width, preferences.show_members, preferences.animate_gifs, preferences.hide_media_links, preferences.confirm_external_links, preferences.smooth_scrolling, preferences.scroll_speed_percent, preferences.show_members_dms, preferences.message_density == 0, preferences.double_click_reaction, preferences.double_click_reaction_enabled, preferences.rail_width, preferences.member_width, preferences.message_density, preferences.message_text_percent])?;
+			self.0.execute("INSERT INTO reading_preferences(singleton,zoom_percent,sidebar_width,show_members,animate_gifs,hide_media_links,confirm_external_links,smooth_scrolling,scroll_speed_percent,show_members_dms,compact_messages,double_click_reaction,double_click_reaction_enabled,rail_width,member_width,message_density,message_text_percent,picker_width,show_avatars_in_compact)
+				VALUES(1,?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18) ON CONFLICT(singleton) DO UPDATE SET
+				zoom_percent=excluded.zoom_percent,sidebar_width=excluded.sidebar_width,show_members=excluded.show_members,animate_gifs=excluded.animate_gifs,hide_media_links=excluded.hide_media_links,confirm_external_links=excluded.confirm_external_links,smooth_scrolling=excluded.smooth_scrolling,scroll_speed_percent=excluded.scroll_speed_percent,show_members_dms=excluded.show_members_dms,compact_messages=excluded.compact_messages,double_click_reaction=excluded.double_click_reaction,double_click_reaction_enabled=excluded.double_click_reaction_enabled,rail_width=excluded.rail_width,member_width=excluded.member_width,message_density=excluded.message_density,message_text_percent=excluded.message_text_percent,picker_width=excluded.picker_width,show_avatars_in_compact=excluded.show_avatars_in_compact",
+				params![preferences.zoom_percent, preferences.sidebar_width, preferences.show_members, preferences.animate_gifs, preferences.hide_media_links, preferences.confirm_external_links, preferences.smooth_scrolling, preferences.scroll_speed_percent, preferences.show_members_dms, preferences.message_density == 0, preferences.double_click_reaction, preferences.double_click_reaction_enabled, preferences.rail_width, preferences.member_width, preferences.message_density, preferences.message_text_percent, preferences.picker_width, preferences.show_avatars_in_compact])?;
 		}
 		Ok(())
 	}
@@ -2498,6 +2544,15 @@ mod tests {
 	fn app_preferences_round_trip_and_reject_invalid_replacement() {
 		let store = LocalStore::initialize(Connection::open_in_memory().unwrap()).unwrap();
 		assert_eq!(store.app_preferences().unwrap(), AppPreferences::default());
+		let mut silent = AppPreferences::default();
+		silent.silent_typing.locations = vec![Id(7), Id(7)];
+		assert!(!silent.is_valid());
+		silent.silent_typing.locations = (1..=model::SilentTyping::MAX_LOCATIONS as u64)
+			.map(Id)
+			.collect();
+		assert!(silent.is_valid());
+		silent.silent_typing.locations.push(Id(65));
+		assert!(!silent.is_valid());
 		let legacy: AppPreferences =
 			serde_json::from_str(r#"{"voice_noise_suppression":true}"#).unwrap();
 		assert!(legacy.voice_processing.is_none());
@@ -2574,6 +2629,12 @@ mod tests {
 			},
 			hide_blocked_messages: true,
 			hide_ignored_messages: true,
+			spoiler_media_style: model::SpoilerMediaStyle::Button,
+			link_media: model::LinkMediaPreferences {
+				link_previews: false,
+				linked_media: true,
+				attachment_media: false,
+			},
 			voice_noise_suppression: true,
 			voice_processing: Some(model::voice_settings::VoiceProcessing::from_legacy(true)),
 			voice_muted: true,
@@ -2790,12 +2851,14 @@ mod tests {
 		std::fs::create_dir_all(&root).unwrap();
 		let preferences = ReadingPreferences {
 			zoom_percent: 125,
+			picker_width: 424,
 			sidebar_width: 300,
 			rail_width: 64,
 			member_width: 240,
 			message_text_percent: 100,
 			show_members: false,
 			show_members_dms: false,
+			show_avatars_in_compact: false,
 			message_density: 1,
 			double_click_reaction_enabled: false,
 			double_click_reaction: 0,
@@ -3121,12 +3184,14 @@ mod tests {
 		);
 		let preferences = ReadingPreferences {
 			zoom_percent: 125,
+			picker_width: 424,
 			sidebar_width: 300,
 			rail_width: 64,
 			member_width: 240,
 			message_text_percent: 100,
 			show_members: false,
 			show_members_dms: false,
+			show_avatars_in_compact: false,
 			message_density: 1,
 			double_click_reaction_enabled: false,
 			double_click_reaction: 0,
@@ -3146,12 +3211,14 @@ mod tests {
 			ReadingPreferences::default(),
 			ReadingPreferences {
 				zoom_percent: 150,
+				picker_width: 424,
 				sidebar_width: 360,
 				rail_width: 64,
 				member_width: 240,
 				message_text_percent: 100,
 				show_members: true,
 				show_members_dms: true,
+				show_avatars_in_compact: false,
 				message_density: 1,
 				double_click_reaction_enabled: false,
 				double_click_reaction: 0,
@@ -3317,6 +3384,7 @@ mod tests {
 		let store = LocalStore::initialize(Connection::open_in_memory().unwrap()).unwrap();
 		let preferences = ReadingPreferences {
 			zoom_percent: 80,
+			picker_width: 424,
 			sidebar_width: 310,
 			rail_width: 64,
 			member_width: 240,
@@ -3327,6 +3395,7 @@ mod tests {
 			hide_media_links: false,
 			confirm_external_links: false,
 			smooth_scrolling: false,
+			show_avatars_in_compact: false,
 			message_density: 0,
 			double_click_reaction_enabled: false,
 			double_click_reaction: 0,
@@ -3392,8 +3461,10 @@ mod tests {
 		let store = LocalStore::initialize(Connection::open_in_memory().unwrap()).unwrap();
 		let preferences = ReadingPreferences {
 			rail_width: 80,
+			picker_width: 424,
 			sidebar_width: 310,
 			member_width: 320,
+			show_avatars_in_compact: false,
 			message_density: 2,
 			message_text_percent: 125,
 			..ReadingPreferences::default()
@@ -3421,12 +3492,14 @@ mod tests {
 			for show_members in [false, true] {
 				let preferences = ReadingPreferences {
 					zoom_percent,
+					picker_width: 424,
 					sidebar_width,
 					rail_width: 64,
 					member_width: 240,
 					message_text_percent: 100,
 					show_members,
 					show_members_dms: show_members,
+					show_avatars_in_compact: false,
 					message_density: 1,
 					double_click_reaction_enabled: false,
 					double_click_reaction: 0,
@@ -3453,12 +3526,14 @@ mod tests {
 			assert_eq!(
 				store.save_reading_preferences(ReadingPreferences {
 					zoom_percent,
+					picker_width: 424,
 					sidebar_width,
 					rail_width: 64,
 					member_width: 240,
 					message_text_percent: 100,
 					show_members: false,
 					show_members_dms: false,
+					show_avatars_in_compact: false,
 					message_density: 1,
 					double_click_reaction_enabled: false,
 					double_click_reaction: 0,
@@ -3476,12 +3551,14 @@ mod tests {
 		assert_eq!(
 			store.save_reading_preferences(ReadingPreferences {
 				zoom_percent: 90,
+				picker_width: 424,
 				sidebar_width: 200,
 				rail_width: 64,
 				member_width: 240,
 				message_text_percent: 100,
 				show_members: false,
 				show_members_dms: false,
+				show_avatars_in_compact: false,
 				message_density: 1,
 				double_click_reaction_enabled: false,
 				double_click_reaction: 0,
@@ -3524,6 +3601,11 @@ mod tests {
 			"sidebar_width=189",
 			"sidebar_width=361",
 			"sidebar_width=x'00'",
+			"picker_width=423",
+			"picker_width=65536",
+			"picker_width=-1",
+			"picker_width=80.5",
+			"picker_width='invalid'",
 			"show_members=2",
 			"show_members=-1",
 			"show_members='invalid'",

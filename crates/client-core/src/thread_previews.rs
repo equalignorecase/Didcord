@@ -325,6 +325,7 @@ mod tests {
 			tags: None,
 			message_count: Some(2),
 			icon: None,
+			owner: None,
 		}
 	}
 	fn message(id: Id, channel: Id) -> Message {

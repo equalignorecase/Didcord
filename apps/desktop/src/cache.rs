@@ -1072,11 +1072,13 @@ mod tests {
 				zoom_percent: 125,
 				rail_width: 64,
 				sidebar_width: 300,
+				picker_width: 424,
 				member_width: 240,
 				message_text_percent: 100,
 				show_members: false,
 				show_members_dms: false,
 				message_density: 1,
+				show_avatars_in_compact: false,
 				double_click_reaction_enabled: false,
 				double_click_reaction: 0,
 				animate_gifs: false,
@@ -1230,6 +1232,7 @@ mod tests {
 				member_list_id: None,
 				tags: None,
 				message_count: None,
+				owner: None,
 			}],
 			..Default::default()
 		};

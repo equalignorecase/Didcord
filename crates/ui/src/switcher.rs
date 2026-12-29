@@ -901,6 +901,7 @@ mod tests {
 				message_count: None,
 				icon: None,
 				last_message: None,
+				owner: None,
 			})
 			.collect();
 		state.selected = Some(Id(25));

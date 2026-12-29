@@ -4039,6 +4039,8 @@ updates-update-settings-copy-system-and-client-environment-details-formatted-for
 # Context: update_settings
 updates-update-settings-could-not-load-or-save-update-preferences-changes-may-not = 업데이트 설정을 불러오거나 저장하지 못했습니다. 다시 시작하면 변경 사항이 유지되지 않을 수 있습니다.
 # Context: update_settings
+updates-update-settings-macos-translocated-copy = macOS가 응용 프로그램 폴더의 Didcord가 아닌 임시 복사본을 실행하고 있습니다. Didcord를 종료한 뒤 Finder에서 원본 Didcord.app을 응용 프로그램 폴더로 옮기고 거기서 다시 열어 주세요. 실행 중이거나 터미널 명령으로 옮기면 App Translocation이 해제되지 않습니다.
+# Context: update_settings
 updates-update-settings-download-update = 업데이트 다운로드
 # Context: update_settings
 updates-update-settings-download-updates-in-the-background-restart-when-you-are-ready = 백그라운드에서 업데이트를 다운로드합니다. 준비되면 다시 시작하세요. 이 설정을 꺼도 시작 시와 일정 간격으로 업데이트를 확인합니다.
@@ -4453,6 +4455,8 @@ timeline-open-thread = “{ $thread }” 스레드 열기
 timeline-threads = 스레드
 timeline-command-used = 사용함
 timeline-command-a-command = 명령어
+timeline-command-thinking = { $name }님이 생각 중…
+timeline-command-did-not-respond = 애플리케이션이 응답하지 않았습니다
 timeline-deleted-message-actions-for = { $user }의 삭제된 메시지 작업
 timeline-message-actions-for = { $user }의 메시지 작업
 emoji-picker-popup-gifs = GIF
@@ -5268,3 +5272,132 @@ native-login-more-web = 웹 로그인
 native-login-web-detail = Discord 로그인 페이지를 임시 창에서 엽니다. 보안 키와 패스키에 필요합니다.
 # Context: native_login
 native-login-web-open = Discord 로그인 페이지 열기
+# Context: chat_settings
+settings-silent-typing = 조용한 입력 중 표시
+# Context: chat_settings
+settings-silent-typing-enabled = 내 입력 중 표시 숨기기
+# Context: chat_settings
+settings-silent-typing-enabled-description = 이 기기는 아래에서 설정한 곳에서 입력 중 표시를 보내지 않습니다. 다른 사람의 입력 중 표시는 그대로이며 메시지 내용이나 계정 설정은 전송되지 않습니다.
+# Context: chat_settings
+settings-silent-typing-default-hidden = 목록에 없는 곳에서는 숨기기
+# Context: chat_settings
+settings-silent-typing-default-hidden-description = 켜면 나열된 채널과 서버를 제외한 모든 곳에서 입력 중 표시를 숨깁니다. 끄면 나열된 채널과 서버를 제외한 모든 곳에서 표시합니다.
+# Context: chat_settings
+settings-silent-typing-locations-description = 쉼표로 구분한 채널 또는 서버 ID이며, 서로 다른 ID를 최대 64개까지 지정할 수 있습니다. 잘못되었거나 중복되었거나 너무 긴 편집은 이전 목록을 유지합니다.
+# Context: chat_settings
+settings-silent-typing-locations-hint = 123456789012345678, 987654321098765432
+settings-silent-typing-locations-rejected = 해당 편집은 거부되었습니다. 이전 위치 목록이 계속 적용됩니다. ID를 수정한 뒤 다시 시도하세요.
+# Context: chat_settings
+settings-name-display = 이름 표시
+# Context: chat_settings
+settings-prefer-friend-nickname = 친구 별명 우선
+# Context: chat_settings
+settings-prefer-friend-nickname-description = 확인된 친구에게 비공개 별명을 지정한 경우 서버 별명 대신 해당 별명을 표시합니다. 다른 이름 표시는 그대로 유지됩니다.
+
+
+attachments-download-button-choose-where-to-save-this-file-up-to-1-gib = Choose where to save this file · up to 1 GiB
+channel-access-title = Who can access this channel?
+channel-access-category = Who can access this category?
+channel-access-add = Add members or roles
+channel-access-remove = Remove direct access
+channel-access-inherited = Removing direct access may leave access through roles. Only loaded members are shown.
+channel-access-unavailable = Couldn’t look up members. You can still use a member ID.
+channel-access-search = Search roles or members
+emoji-picker-popup-drag-to-resize = Drag to resize
+forum-composer-add-images-or-files-up-to-10-files-and-1-gb = Add images or files. Up to 10 files and 1 GB total; account limits may be lower.
+lib-ime-updates-text-up-to-10-files-1-gb-max-account-limit-applies = Up to 10 files · 1 GB max · Account limit applies
+deep-link-not-a-chat = That link is not a Discord channel or message.
+polls-voters-view = View voters
+polls-voters-loading = Loading voters…
+polls-voters-none = Nobody has voted for this answer.
+reactions-show-users-too-long = This list is too long to show everyone.
+reading-chat-reading-settings-keep-edit-history = Keep edit history
+reading-chat-reading-settings-keep-edit-history-description = Remember earlier versions of messages edited while Didcord is running. This session only; nothing is saved to disk.
+reading-chat-reading-settings-clear-edit-history = Clear edit history
+reading-chat-reading-settings-show-avatars-in-compact-mode = Show avatars in compact mode
+reading-chat-reading-settings-show-avatars-in-compact-mode-description = Small author avatars beside usernames while Compact messages is on.
+reading-layout-settings-server-icons-left-of-the-channel-list = The column of server icons left of the channel list. The Toggle Server List shortcut also switches it.
+reading-layout-settings-show-server-list = Show server list
+timeline-message-actions-remove-all-embeds = Remove all embeds
+timeline-message-actions-remove-embeds-title = Are you sure?
+timeline-message-actions-remove-embeds-body = This will remove all embeds on this message for everyone.
+timeline-message-actions-remove-embeds-shift-note = Hold Shift when clearing embeds to skip this confirmation.
+timeline-message-actions-remove-embeds-unavailable = Removing embeds is unavailable.
+timeline-edit-history-view = View edit history
+user-menu-contents-remove-from-group = Remove From Group
+member-platform-desktop = Desktop
+member-platform-mobile = Mobile
+member-platform-web = Web browser
+member-platform-vr = VR headset
+jump-to-first-message = Jump to first message
+post-menu-context-edit-tags = Edit Tags
+account-menu-presence-dnd-ended = Do Not Disturb ended
+account-menu-presence-duration-1-hour = For 1 Hour
+account-menu-presence-duration-15-minutes = For 15 Minutes
+account-menu-presence-duration-24-hours = For 24 Hours
+account-menu-presence-duration-3-days = For 3 Days
+account-menu-presence-duration-8-hours = For 8 Hours
+account-menu-presence-duration-forever = Forever
+account-menu-presence-until = Until { $time }
+account-menu-presence-until-tomorrow = Until tomorrow at { $time }
+account-menu-presence-until-date = Until { $date } at { $time }
+voice-viewer-names-watching = Watching: { $names }
+voice-viewer-names-watching-more = Watching: { $names } and { $count } more
+voice-viewer-names-count =
+    { $count ->
+        [one] { $count } viewer
+       *[other] { $count } viewers
+    }
+voice-viewer-names-unknown-viewer = Unknown viewer
+inbox-title = Inbox
+inbox-empty = Nothing to show.
+inbox-open-mention = Open observed mention
+inbox-open-conversation = Open conversation
+inbox-preview-unavailable = No message preview available
+inbox-unavailable = Inbox item no longer available.
+inbox-read-failed = Could not confirm the read action. Unread markers may be out of date.
+inbox-mentions = Mentions
+inbox-mention-count =
+    { $count ->
+        [one] { $count } mention
+       *[other] { $count } mentions
+    }
+inbox-unreads = Unreads
+inbox-mark-visible-read = Mark visible as read
+attachments-spoiler-label = Spoiler
+attachments-reveal-spoiler-hint = Click to reveal spoiler
+reading-chat-reading-settings-blur-spoiler-media = Blur spoiler media
+reading-chat-reading-settings-blur-spoiler-media-description = Show spoilered images and videos as blurred previews instead of a reveal button.
+reading-chat-reading-settings-show-link-previews = Show link previews
+reading-chat-reading-settings-show-link-previews-description = Show cards for linked pages. When off, each link with a preview gets a row that loads the preview only when you open it.
+reading-chat-reading-settings-show-linked-media = Show media posted as links
+reading-chat-reading-settings-show-linked-media-description = Show images, GIFs, videos and audio posted as links. When off, nothing is downloaded until you open it.
+reading-chat-reading-settings-show-attachment-media = Show uploaded images and videos
+reading-chat-reading-settings-show-attachment-media-description = Show images and videos uploaded to Discord. When off, they appear as file cards and nothing is downloaded until you open them.
+folded-media-show-preview = Show preview
+folded-media-link-preview = Link preview
+settings-activity-spotify-group = Spotify playback
+settings-activity-spotify-listen-along = Listen Along and playback controls
+settings-activity-spotify-listen-along-description = When on, a friend's Spotify card offers Listen Along, which starts the same track at the same position on your Spotify device and follows their track changes, and your own Spotify card gains play, pause, next and previous controls. Playback control needs Spotify Premium and an active device. Didcord keeps the Spotify access token only in memory for this session and never saves or sends it anywhere except api.spotify.com.
+spotify-listen-along = Listen Along
+spotify-stop-listening-along = Stop listening along
+spotify-play = Play
+spotify-pause = Pause
+spotify-next-track = Next track
+spotify-previous-track = Previous track
+spotify-notice-started = You're listening along. Playback follows your friend's track changes.
+spotify-notice-stopped = Stopped listening along.
+spotify-notice-premium-required = Spotify Premium and playback permission are required. Check the Spotify account linked in your Discord settings.
+spotify-notice-no-active-device = No active Spotify device found. Open Spotify on a phone, computer or speaker, then try again.
+spotify-notice-expired = Your Spotify access expired. Try again in a moment.
+spotify-notice-rate-limited = Spotify is rate limiting these requests. Wait a moment, then try again.
+spotify-notice-unavailable = No linked Spotify account is available for playback control.
+spotify-notice-failed = Spotify playback could not start or continue.
+boost-goal = Boost Goal
+boost-goal-count = { $boosts }/{ $goal } Boosts
+boost-goal-complete = Boost Goal 🎉
+owner-badge-server = Server Owner
+owner-badge-group-dm = Group DM Owner
+
+channel-permissions-role-fallback = 역할 { $id }
+channel-permissions-member-fallback = 멤버 { $id }

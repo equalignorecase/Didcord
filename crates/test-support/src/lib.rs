@@ -306,6 +306,38 @@ fn forum_tags() -> model::forum::Tags {
 	}
 }
 
+pub fn edited_messages_demo_state() -> State {
+	let mut state = demo_state();
+	state.timeline.clear();
+	state.older_exhausted = true;
+	state.set_keep_edit_history(true);
+	let mut post = message(605, Id(20));
+	post.content = "An earlier synthetic draft.".into();
+	let post_id = post.id;
+	state.timeline.insert(post, false, false).unwrap();
+	state
+		.timeline
+		.patch(model::MessagePatch {
+			poll: model::Patch::Absent,
+			sticker_items: model::Patch::Absent,
+			flags: model::Patch::Absent,
+			components: model::Patch::Absent,
+			application_id: model::Patch::Absent,
+			extra_content: Default::default(),
+			reactions: model::Patch::Absent,
+			id: post_id,
+			channel: Id(20),
+			content: model::Patch::Value("I updated the **offline preview**.".into()),
+			mentions: model::Patch::Absent,
+			edited: model::Patch::Value(1_796_134_800_000_000_000),
+			embeds: model::Patch::Absent,
+			embeds_suppressed: model::Patch::Absent,
+			attachments: model::Patch::Absent,
+		})
+		.unwrap();
+	state
+}
+
 pub fn demo_state() -> State {
 	let mut state = State {
 		demo: true,
@@ -350,6 +382,9 @@ pub fn demo_state() -> State {
 				icon: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
 				id: Id(10),
 				name: "Synthetic workspace".into(),
+				premium_tier: Some(1),
+				premium_subscription_count: Some(7),
+				premium_progress_bar_enabled: Some(true),
 			}],
 			channels: vec![
 				Channel {
@@ -367,6 +402,7 @@ pub fn demo_state() -> State {
 					member_list_id: Some("everyone".into()),
 					tags: None,
 					message_count: None,
+					owner: None,
 				},
 				Channel {
 					user_limit: None,
@@ -383,6 +419,7 @@ pub fn demo_state() -> State {
 					member_list_id: Some("everyone".into()),
 					tags: None,
 					message_count: None,
+					owner: None,
 				},
 				Channel {
 					user_limit: None,
@@ -399,6 +436,7 @@ pub fn demo_state() -> State {
 					member_list_id: None,
 					tags: None,
 					message_count: None,
+					owner: None,
 				},
 				Channel {
 					user_limit: None,
@@ -415,6 +453,7 @@ pub fn demo_state() -> State {
 					member_list_id: None,
 					tags: None,
 					message_count: None,
+					owner: None,
 				},
 				Channel {
 					user_limit: None,
@@ -440,6 +479,7 @@ pub fn demo_state() -> State {
 					member_list_id: None,
 					tags: None,
 					message_count: None,
+					owner: None,
 				},
 				Channel {
 					user_limit: None,
@@ -465,6 +505,7 @@ pub fn demo_state() -> State {
 					member_list_id: None,
 					tags: None,
 					message_count: None,
+					owner: None,
 				},
 				Channel {
 					user_limit: None,
@@ -493,6 +534,7 @@ pub fn demo_state() -> State {
 					member_list_id: None,
 					tags: None,
 					message_count: None,
+					owner: Some(Id(2)),
 				},
 				Channel {
 					user_limit: None,
@@ -509,6 +551,7 @@ pub fn demo_state() -> State {
 					member_list_id: None,
 					tags: None,
 					message_count: None,
+					owner: Some(Id(2)),
 				},
 				Channel {
 					user_limit: None,
@@ -525,6 +568,7 @@ pub fn demo_state() -> State {
 					member_list_id: None,
 					tags: None,
 					message_count: None,
+					owner: None,
 				},
 				Channel {
 					user_limit: None,
@@ -541,6 +585,7 @@ pub fn demo_state() -> State {
 					member_list_id: None,
 					tags: Some(Box::new(forum_tags())),
 					message_count: None,
+					owner: None,
 				},
 				Channel {
 					user_limit: None,
@@ -560,6 +605,7 @@ pub fn demo_state() -> State {
 						..Default::default()
 					})),
 					message_count: Some(10),
+					owner: None,
 				},
 				Channel {
 					user_limit: None,
@@ -579,6 +625,7 @@ pub fn demo_state() -> State {
 						..Default::default()
 					})),
 					message_count: Some(0),
+					owner: None,
 				},
 				Channel {
 					user_limit: None,
@@ -598,6 +645,7 @@ pub fn demo_state() -> State {
 						..Default::default()
 					})),
 					message_count: Some(6),
+					owner: None,
 				},
 				Channel {
 					user_limit: None,
@@ -614,6 +662,7 @@ pub fn demo_state() -> State {
 					member_list_id: None,
 					tags: None,
 					message_count: Some(4),
+					owner: None,
 				},
 			],
 		},
@@ -777,6 +826,37 @@ pub fn notification_demo_state() -> State {
 	state.status = "Offline notification fixture · no network or OS alerts";
 	state
 }
+/// Inbox visual fixture with actually loaded messages and a badge-only conversation.
+/// Uses normal synthetic Gateway and history responses; no real account or network.
+pub fn inbox_demo_state() -> State {
+	let mut state = notification_demo_state();
+	let original = state.selected.unwrap();
+	let guild = state
+		.channels
+		.iter()
+		.find(|c| c.guild.is_some() && c.supports_text() && c.id != original)
+		.unwrap()
+		.id;
+	let _ = state.select(guild);
+	load_page(&mut state, None);
+	let mut first = message(1007, guild);
+	first.content = "The new layout is ready for review. The preview only uses messages this session already loaded.".into();
+	first.mentions = vec![state.user.clone().unwrap()];
+	state.apply(Envelope {
+		generation: state.generation,
+		event: Event::Message(first),
+	});
+	let mut second = message(1009, guild);
+	second.content = "Thanks! I'll check the narrow window and both appearance modes.".into();
+	second.mentions = vec![state.user.clone().unwrap()];
+	state.apply(Envelope {
+		generation: state.generation,
+		event: Event::Message(second),
+	});
+	let _ = state.select(original);
+	load_page(&mut state, None);
+	state
+}
 /// Voice-only visual evidence: synthetic membership, no media or gateway commands.
 pub fn voice_demo_state() -> State {
 	use client_core::voice::{Call, Participant, Phase, RosterEntry};
@@ -804,6 +884,7 @@ pub fn voice_demo_state() -> State {
 		tags: None,
 		message_count: None,
 		last_message: None,
+		owner: None,
 	});
 	state.voice.roster = [
 		(1, "You (synthetic)", false, false, 25),
@@ -1041,6 +1122,7 @@ pub fn seed_access_marks(state: &mut State) {
 		member_list_id: None,
 		tags: None,
 		message_count: None,
+		owner: None,
 	};
 	state.channels.extend([
 		channel(60, 4, None, 2, "ACCESS"),
@@ -1134,6 +1216,9 @@ pub fn seed_demo_folder_mosaic(state: &mut State) {
 			id: Id(id),
 			name: name.into(),
 			icon: Some(hash.into()),
+			premium_tier: None,
+			premium_subscription_count: None,
+			premium_progress_bar_enabled: None,
 		});
 	}
 	state.guild_folders = Some(model::guild_folders::Settings {
@@ -1419,7 +1504,8 @@ pub fn code_demo_state() -> State {
 	state
 }
 
-/// Offline video attachment. Desktop substitutes its generated MOV fixture only in --demo.
+/// Offline video attachment and video link embed. Desktop substitutes its generated MOV
+/// fixture for both only in --demo.
 pub fn video_demo_state() -> State {
 	let mut state = chat_demo_state();
 	state.timeline.clear();
@@ -1442,6 +1528,29 @@ pub fn video_demo_state() -> State {
 			height: 180,
 			..Default::default()
 		},
+	}];
+	state.timeline.insert(message, false, false).unwrap();
+	let mut message = self::message(602, Id(20));
+	message.content = "https://video.example/synthetic/clip".into();
+	message.attachments.clear();
+	message.embeds = vec![Embed {
+		kind: "video".into(),
+		title: Some("Synthetic link with a video".into()),
+		url: Some("https://video.example/synthetic/clip".into()),
+		provider: Some(EmbedAuthor {
+			name: "Video Example (synthetic)".into(),
+			..Default::default()
+		}),
+		video: Some(EmbedMedia {
+			url: Some("https://media.video.example/synthetic/clip.mp4".into()),
+			proxy_url: Some(
+				"https://images-ext-1.discordapp.net/external/synthetic-video-proxy-hash/https/media.video.example/synthetic/clip.mp4".into(),
+			),
+			width: 320,
+			height: 180,
+			..Default::default()
+		}),
+		..Default::default()
 	}];
 	state.timeline.insert(message, false, false).unwrap();
 	state.revision += 1;

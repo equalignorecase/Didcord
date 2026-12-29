@@ -1188,17 +1188,23 @@ impl Voice {
 				.set_gain(ui.voice_gain.input_percent, ui.voice_gain.output_percent);
 			let user_volumes = ui.voice_user_volumes();
 			let stream_volume = ui.voice_stream_volume();
+			let output_volume = ui.voice_gain.output_percent;
+			let anti_earrape = !ui.voice_anti_earrape_disabled;
 			let activity_threshold_db = ui
 				.voice_processing
 				.effective()
 				.sensitivity_db
 				.unwrap_or(-70);
+			let push_to_talk = ui.voice_push_to_talk && ui.voice_ptt_active;
 			live.controls.send_if_modified(|control| {
 				if control.muted == muted
 					&& control.deafened == deafened
 					&& control.user_volumes == user_volumes
 					&& control.stream_volume == stream_volume
+					&& control.output_volume == output_volume
+					&& control.anti_earrape == anti_earrape
 					&& control.activity_threshold_db == activity_threshold_db
+					&& control.push_to_talk == push_to_talk
 				{
 					false
 				} else {
@@ -1206,7 +1212,10 @@ impl Voice {
 					control.deafened = deafened;
 					control.user_volumes = user_volumes;
 					control.stream_volume = stream_volume;
+					control.output_volume = output_volume;
+					control.anti_earrape = anti_earrape;
 					control.activity_threshold_db = activity_threshold_db;
+					control.push_to_talk = push_to_talk;
 					true
 				}
 			});
@@ -1944,8 +1953,11 @@ impl Voice {
 			camera: 0,
 			camera_rate: ui.voice_camera_rate,
 			deafened: false,
+			push_to_talk: ui.voice_push_to_talk && ui.voice_ptt_active,
 			user_volumes: ui.voice_user_volumes(),
 			stream_volume: ui.voice_stream_volume(),
+			output_volume: ui.voice_gain.output_percent,
+			anti_earrape: !ui.voice_anti_earrape_disabled,
 		});
 		let remote_video: Arc<std::sync::Mutex<RemotePictures>> =
 			Arc::new(std::sync::Mutex::new(Vec::new()));

@@ -14,6 +14,7 @@ pub(crate) struct MediaUi<'a> {
 	pub download: &'a mut crate::attachments::DownloadUi,
 	pub audio: &'a mut crate::audio::AudioUi,
 	pub video: &'a mut crate::video::VideoUi,
+	pub blur_spoilers: bool,
 }
 
 #[derive(Default)]
@@ -1105,6 +1106,27 @@ const THUMBNAIL_SIZE: f32 = 80.0;
 /// Discord lays component trees out in the message content column, not across the viewport.
 const COMPONENTS_MAX_WIDTH: f32 = 520.0;
 
+/// How many media the message draws before `media`. With the address, this keeps opened media
+/// open when other content changes, and never opens one the reader did not choose.
+fn media_position(components: &[Component], media: &model::ComponentMedia) -> usize {
+	fn collect<'a>(components: &'a [Component], found: &mut Vec<&'a model::ComponentMedia>) {
+		for c in components {
+			found.extend(c.media.iter().chain(&c.file));
+			found.extend(c.items.iter().map(|item| &item.media));
+			collect(&c.components, found);
+			for child in c.accessory.iter().chain(&c.component) {
+				collect(std::slice::from_ref(child), found);
+			}
+		}
+	}
+	let mut found = Vec::new();
+	collect(components, &mut found);
+	found
+		.into_iter()
+		.take_while(|other| !std::ptr::eq(*other, media))
+		.count()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn show_media(
 	ui: &mut egui::Ui,
@@ -1135,6 +1157,34 @@ fn show_media(
 		))
 		.value();
 		if attachment.spoiler && !revealed.contains(&reveal_id) {
+			if media_ui.blur_spoilers && (attachment.is_image() || attachment.is_video()) {
+				let mut comp_revealed = Vec::new();
+				let mut surface =
+					crate::select::Surface::new(ui, ("component-attachment", attachment.id));
+				crate::attachments::show_subset(
+					ui,
+					message,
+					std::slice::from_ref(attachment),
+					avatars,
+					media_ui.viewing,
+					opening,
+					media_ui.download,
+					media_ui.audio,
+					media_ui.video,
+					demo,
+					&mut surface,
+					card_surface,
+					Some(&mut comp_revealed),
+				);
+				surface.finish(ui);
+				if comp_revealed.contains(&attachment.id) {
+					if revealed.len() >= 256 {
+						revealed.clear();
+					}
+					revealed.insert(reveal_id);
+				}
+				return;
+			}
 			if ui
 				.button(crate::i18n::translate(
 					"components-show-media-reveal-spoiler-attachment",
@@ -1163,6 +1213,7 @@ fn show_media(
 			demo,
 			&mut surface,
 			card_surface,
+			None,
 		);
 		surface.finish(ui);
 		if *media_ui.viewing != previous_view
@@ -1180,6 +1231,26 @@ fn show_media(
 		if let Some(description) = description {
 			ui.small(description);
 		}
+		return;
+	}
+	let item = || {
+		crate::folded_media::Item::component(media_position(&message.components, media), &media.url)
+	};
+	if crate::folded_media::folded(
+		ui.ctx(),
+		crate::folded_media::Kind::LinkedMedia,
+		message.id,
+		item,
+	) {
+		ui.vertical(|ui| {
+			if let Some(host) = url.and_then(crate::folded_media::host) {
+				crate::embeds::link(ui, &host, url, opening, false);
+			}
+			if let Some(description) = description {
+				ui.small(description);
+			}
+			crate::folded_media::open_button(ui, message.id, item());
+		});
 		return;
 	}
 	let image = model::EmbedMedia {
@@ -1242,6 +1313,48 @@ fn resolve_media<'a>(url: &'a str, message: &'a Message) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// Editing a sibling moves no opening, even when it takes the address of an opened item.
+	#[test]
+	fn linked_media_openings_survive_edits_of_other_components() {
+		let media = |url: &str| Component {
+			kind: 11,
+			media: Some(model::ComponentMedia {
+				url: url.into(),
+				..Default::default()
+			}),
+			..Default::default()
+		};
+		let mut components = vec![
+			Component {
+				kind: 10,
+				content: Some("before".into()),
+				..Default::default()
+			},
+			Component {
+				kind: 17,
+				components: vec![media("https://example.org/a.png")],
+				..Default::default()
+			},
+			media("https://example.org/b.png"),
+			media("https://example.org/a.png"),
+		];
+		let items = |components: &[Component]| {
+			[&components[1].components[0], &components[2], &components[3]].map(|c| {
+				let media = c.media.as_ref().unwrap();
+				crate::folded_media::Item::component(media_position(components, media), &media.url)
+			})
+		};
+		let before = items(&components);
+		assert_ne!(before[0], before[2], "identical media open apart");
+		components[0].content = Some("after".into());
+		assert_eq!(items(&components), before);
+		components[1].components[0].media.as_mut().unwrap().url =
+			"https://example.org/b.png".into();
+		let after = items(&components);
+		assert_eq!(after[1..], before[1..]);
+		assert!(!before.contains(&after[0]));
+	}
 
 	#[test]
 	fn modal_defaults_survive_nested_labels_without_replacing_explicit_values() {

@@ -1409,6 +1409,9 @@ mod tests {
 				name: model::Patch::Value("Longer foreign server name".into()),
 				icon: model::Patch::Value("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into()),
 				default_message_notifications: model::Patch::Absent,
+				premium_tier: model::Patch::Absent,
+				premium_subscription_count: model::Patch::Absent,
+				premium_progress_bar_enabled: model::Patch::Absent,
 			}),
 		});
 		assert_ne!(fingerprints(&state)[2], before[2]);
@@ -1525,6 +1528,7 @@ mod tests {
 			users: vec![],
 			nonce: 1,
 			slot: 0,
+			dispatch: None,
 		});
 		state.member_search[0].rows = (40000..40100).map(make_member).collect();
 		assert_eq!(known_users(&state, channel).len(), 256);
@@ -1597,6 +1601,9 @@ mod tests {
 					id: Id(id),
 					name: format!("Source{id}"),
 					icon: None,
+					premium_tier: None,
+					premium_subscription_count: None,
+					premium_progress_bar_enabled: None,
 					emojis: Some(
 						(1..=300)
 							.map(|index| model::CustomEmoji {
@@ -1697,6 +1704,7 @@ mod tests {
 				tags: None,
 				message_count: None,
 				icon: None,
+				owner: None,
 			});
 			if let Some(guild) = guild {
 				use model::permissions as p;
@@ -1708,6 +1716,9 @@ mod tests {
 					id: guild,
 					name: "Synthetic guild".into(),
 					icon: None,
+					premium_tier: None,
+					premium_subscription_count: None,
+					premium_progress_bar_enabled: None,
 					emojis: None,
 				});
 				state
@@ -1996,6 +2007,7 @@ mod tests {
 			tags: None,
 			message_count: None,
 			icon: None,
+			owner: None,
 		}
 	}
 	#[test]
@@ -2074,6 +2086,9 @@ mod tests {
 			id: Id(9),
 			name: "Guild".into(),
 			icon: None,
+			premium_tier: None,
+			premium_subscription_count: None,
+			premium_progress_bar_enabled: None,
 			emojis: Some(vec![
 				model::CustomEmoji {
 					id: Id(9001),

@@ -6,6 +6,7 @@ mod capture;
 mod crypto;
 mod diagnostics;
 mod jitter;
+mod limiter;
 mod mixer;
 mod presentation;
 pub mod screen;
@@ -40,8 +41,12 @@ pub type Frame = [f32; 960];
 #[derive(Clone, Copy)]
 pub struct Controls {
 	pub muted: bool,
-	/// Local indicator threshold; independent of received participants.
+	/// Speaking detection threshold for the local ring and the outgoing notification;
+	/// independent of received participants.
 	pub activity_threshold_db: i16,
+	/// Held Push to Talk: an unmuted microphone announces speaking while its frames keep
+	/// arriving, even in silence, as the official client does while the key is held.
+	pub push_to_talk: bool,
 	/// Zero means off; a new value invalidates frames from the previous camera instance.
 	pub camera: u64,
 	pub camera_rate: model::voice_settings::CameraFrameRate,
@@ -50,17 +55,24 @@ pub struct Controls {
 	pub user_volumes: [(u64, u16); 64],
 	/// Watched stream playback percentage, independently muted with zero.
 	pub stream_volume: u16,
+	/// Speaker volume percentage (0–200) for call and stream audio, applied before the limiter.
+	pub output_volume: u16,
+	/// Stricter peak/RMS limiting with slower recovery to protect against sudden loud spikes.
+	pub anti_earrape: bool,
 }
 impl Default for Controls {
 	fn default() -> Self {
 		Self {
 			muted: false,
 			activity_threshold_db: -45,
+			push_to_talk: false,
 			camera: 0,
 			camera_rate: model::voice_settings::CameraFrameRate::default(),
 			deafened: false,
 			user_volumes: [(0, 100); 64],
 			stream_volume: 100,
+			output_volume: 100,
+			anti_earrape: true,
 		}
 	}
 }

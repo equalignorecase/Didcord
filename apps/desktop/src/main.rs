@@ -18,6 +18,8 @@ mod credentials;
 #[cfg(feature = "demo")]
 mod dm_demo;
 mod downloads;
+#[cfg(all(debug_assertions, feature = "demo"))]
+mod edit_history_demo;
 mod emoji_upload;
 mod extension_app;
 mod extension_bridge;
@@ -117,6 +119,37 @@ fn main() -> eframe::Result {
 		#[cfg(not(all(debug_assertions, feature = "demo")))]
 		{
 			eprintln!("Camera Gateway evidence requires a debug build with --features demo.");
+			std::process::exit(2);
+		}
+	}
+	let edit_history_capture = std::env::args().find_map(|arg| {
+		arg.strip_prefix("--demo-edit-history-evidence-before=")
+			.map(|path| (path.to_string(), false))
+			.or_else(|| {
+				arg.strip_prefix("--demo-edit-history-evidence=")
+					.map(|path| (path.to_string(), true))
+			})
+	});
+	if edit_history_capture.is_some() {
+		if !std::env::args().any(|arg| arg == "--demo") {
+			eprintln!(
+				"Edit history evidence requires --demo; no application startup was attempted."
+			);
+			std::process::exit(2);
+		}
+		#[cfg(all(debug_assertions, feature = "demo"))]
+		{
+			if let Some((output, enabled)) = edit_history_capture {
+				if output.is_empty() {
+					eprintln!("Evidence output path must not be empty.");
+					std::process::exit(2);
+				}
+				return edit_history_demo::capture(std::path::PathBuf::from(output), enabled);
+			}
+		}
+		#[cfg(not(all(debug_assertions, feature = "demo")))]
+		{
+			eprintln!("Edit history evidence requires a debug build with --features demo.");
 			std::process::exit(2);
 		}
 	}
@@ -401,10 +434,12 @@ fn main() -> eframe::Result {
 		std::process::exit(2);
 	}
 	// Fixture runs may overlap; real launches show the running client instead of duplicating it.
+	// A URL on the command line is forwarded to the running instance or queued for this one.
+	let deep_link = platform::deep_link::command_line_url();
 	let mut instance = if demo {
 		platform::single_instance::Instance::default()
 	} else {
-		match platform::single_instance::claim() {
+		match platform::single_instance::claim(deep_link) {
 			platform::single_instance::Launch::Primary(instance) => instance,
 			platform::single_instance::Launch::Forwarded => return Ok(()),
 		}
@@ -1035,6 +1070,9 @@ struct Desktop {
 	messaging: ui::MessagingUi,
 	/// Last invite counter a local Rich Presence client published, so it opens exactly once.
 	rpc_invite_seen: u64,
+	/// The active Spotify follow and the guild its presence source came from
+	/// (`None`: direct presences), preserved for the follow's duration.
+	spotify_follow: Option<(model::Id, Option<model::Id>)>,
 	pointer: pointer::Pointer,
 	downloads: downloads::Downloads,
 	audio: audio::Audio,
@@ -1348,6 +1386,20 @@ fn user_action_notice(event: &Event) -> Option<(ui::design::Level, &'static str)
 		Err(failure) => (ui::design::Level::Error, failure.label()),
 	})
 }
+
+fn spotify_notice_text(notice: crate::spotify::Notice) -> (ui::design::Level, &'static str) {
+	use crate::spotify::Notice;
+	match notice {
+		Notice::Started => (ui::design::Level::Success, "spotify-notice-started"),
+		Notice::Stopped => (ui::design::Level::Success, "spotify-notice-stopped"),
+		Notice::PremiumRequired => (ui::design::Level::Error, "spotify-notice-premium-required"),
+		Notice::NoActiveDevice => (ui::design::Level::Error, "spotify-notice-no-active-device"),
+		Notice::Expired => (ui::design::Level::Error, "spotify-notice-expired"),
+		Notice::RateLimited => (ui::design::Level::Warning, "spotify-notice-rate-limited"),
+		Notice::Unavailable => (ui::design::Level::Error, "spotify-notice-unavailable"),
+		Notice::Failed => (ui::design::Level::Error, "spotify-notice-failed"),
+	}
+}
 fn queue_channel_preferences(
 	cache: Option<&cache::Cache>,
 	messaging: &mut ui::MessagingUi,
@@ -1551,6 +1603,7 @@ fn demo_fetch(command: &Command) -> bool {
 		),
 		Command::StickerPacks
 		| Command::Sticker(_)
+		| Command::PollVoters(_)
 		| Command::SoundboardDefaultSounds
 		| Command::ApplicationCommands { .. }
 		| Command::MemberSearch(_)
@@ -1580,6 +1633,16 @@ fn demo_members(
 	channel: model::Id,
 	request: u64,
 ) -> model::MemberList {
+	// The synthetic friend below shares a Spotify track near its start, so the
+	// Listen Along button renders in demo profiles. Offline fixture data only.
+	let now_ms = std::time::SystemTime::now()
+		.duration_since(std::time::UNIX_EPOCH)
+		.unwrap_or_default()
+		.as_millis();
+	let started_at = u64::try_from(now_ms)
+		.unwrap_or_default()
+		.saturating_sub(30_000);
+	let ends_at = started_at + 210_000;
 	let mut members = vec![
 		model::Member {
 			user: test_support::message(2, channel).author,
@@ -1617,6 +1680,7 @@ fn demo_members(
 				small_image: None,
 				ends_at: None,
 				started_at: None,
+				sync_id: None,
 			}],
 		},
 	];
@@ -1798,6 +1862,25 @@ impl Desktop {
 					let mut state = test_support::demo_state();
 					test_support::seed_demo_folder_mosaic(&mut state);
 					test_support::seed_access_marks(&mut state);
+					if std::env::args().any(|arg| arg == "--demo-access-editor") {
+						// Same staff-notes fixture, with a manager and a direct member grant.
+						use model::permissions as p;
+						let guild = state.permissions.guilds.get_mut(&model::Id(10)).unwrap();
+						let roles = guild.roles.as_mut().unwrap();
+						roles
+							.iter_mut()
+							.find(|r| r.id == model::Id(11))
+							.unwrap()
+							.bits |= p::MANAGE_ROLES;
+						let channel = state.permissions.channels.get_mut(&model::Id(61)).unwrap();
+						channel.overwrites.as_mut().unwrap().push(p::Overwrite {
+							id: model::Id(9003),
+							kind: 1,
+							allow: p::VIEW_CHANNEL,
+							deny: 0,
+						});
+						state.permissions.clear_cache();
+					}
 					state
 				}
 			};
@@ -1866,6 +1949,8 @@ impl Desktop {
 			// Synthetic role metadata exercises the same bounded permission mirror as live events.
 			let gradient_roles = std::env::args().any(|arg| arg == "--demo-role-gradients");
 			for guild in state.permissions.guilds.values_mut() {
+				// A visible synthetic member owns the fixture server so the crown is exercised.
+				guild.owner = Some(model::Id(2));
 				if let Some(roles) = &mut guild.roles {
 					if gradient_roles {
 						for role in roles.iter_mut().filter(|role| role.id == model::Id(101)) {
@@ -2070,7 +2155,7 @@ impl Desktop {
 			);
 			messaging.toasts.push(
 				ui::design::Level::Warning,
-				"Attachments must total at most 500 MB; account limits may be lower",
+				"Attachments must total at most 1 GB; account limits may be lower",
 			);
 			messaging
 				.toasts
@@ -2129,6 +2214,11 @@ impl Desktop {
 			messaging.voice_stream_view = Some(egui::load::SizedTexture::from_handle(&texture));
 			demo_textures.push(texture);
 			messaging.voice_stream_status = "Watching the stream";
+			// This device is the share's one synthetic viewer.
+			messaging.voice_stream_viewers = Some(client_core::screen::Viewers {
+				count: 1,
+				ids: vec![model::Id(1)],
+			});
 			// `--demo-focus` additionally opens the enlarged stage layout.
 			if std::env::args().any(|arg| arg == "--demo-focus") {
 				messaging.voice_focus = Some(ui::StageFocus::Stream(peer));
@@ -2621,6 +2711,7 @@ impl Desktop {
 			state,
 			messaging,
 			rpc_invite_seen: 0,
+			spotify_follow: None,
 			pointer: pointer::Pointer::default(),
 			downloads: downloads::Downloads::default(),
 			audio: audio::Audio::default(),
@@ -3360,22 +3451,13 @@ impl Desktop {
 			..self.messaging.own_presence.clone()
 		}
 	}
-	fn adopt_remote_presence(&mut self, apply: bool) {
-		let Some(connection) = &mut self.connection else {
-			return;
-		};
+	/// The status another device set since the last call, if any. Taking it marks it seen.
+	fn take_remote_presence(&mut self) -> Option<model::OwnPresence> {
+		let connection = self.connection.as_mut()?;
 		if !connection.account_presence.has_changed().unwrap_or(false) {
-			return;
+			return None;
 		}
-		let remote = connection.account_presence.borrow_and_update().clone();
-		let Some(remote) = remote else {
-			return;
-		};
-		if !apply {
-			return;
-		}
-		self.messaging.adopt_account_presence(remote);
-		self.presence_authoritative = true;
+		connection.account_presence.borrow_and_update().clone()
 	}
 	/// egui resolves System through `fallback_theme` when winit reports no system theme, as on
 	/// Wayland and X11. A reported system theme still takes precedence on Windows and macOS.
@@ -3417,10 +3499,14 @@ impl Desktop {
 		}
 	}
 	fn sync_own_presence(&mut self, ctx: &egui::Context) {
-		self.expire_own_status(ctx);
-		let changed = std::mem::take(&mut self.messaging.own_presence_changed);
-		self.adopt_remote_presence(!changed);
-		if changed {
+		let now = std::time::SystemTime::now()
+			.duration_since(std::time::UNIX_EPOCH)
+			.unwrap_or_default()
+			.as_millis()
+			.min(u128::from(u64::MAX)) as u64;
+		let remote = self.take_remote_presence();
+		let (changed, adopted) = reconcile_own_presence(ctx, &mut self.messaging, remote, now);
+		if changed || adopted {
 			self.presence_authoritative = true;
 		}
 		let published = self.presence_snapshot();
@@ -3451,35 +3537,90 @@ impl Desktop {
 			ctx.request_repaint();
 		}
 	}
-	/// A status with a "Clear after" deadline clears itself, then republishes like any edit.
-	fn expire_own_status(&mut self, ctx: &egui::Context) {
-		let Some(expires) = self.messaging.own_presence_expires else {
+	fn sync_spotify_friend(&mut self) {
+		let Some(connection) = &self.connection else {
 			return;
 		};
-		if self.messaging.own_presence.custom_status.is_empty() {
-			self.messaging.own_presence_expires = None;
-			return;
+		let listening = connection.spotify_status.borrow().listening_user;
+		if self.spotify_follow.map(|(user, _)| user) != listening {
+			self.spotify_follow = listening.map(|friend| {
+				let guild = self
+					.state
+					.members
+					.as_ref()
+					.filter(|list| {
+						list.guild.is_some()
+							&& (self.state.demo || self.state.can_view(list.channel))
+					})
+					.filter(|list| {
+						list.slots.iter().flatten().any(
+							|slot| matches!(slot, model::MemberSlot::Person(m) if m.user.id == friend),
+						)
+					})
+					.and_then(|list| list.guild);
+				(friend, guild)
+			});
 		}
-		let now = std::time::SystemTime::now()
+		let Some((friend, guild)) = self.spotify_follow else {
+			connection.spotify_friend.send_if_modified(|current| {
+				if current.is_none() {
+					return false;
+				}
+				*current = None;
+				true
+			});
+			return;
+		};
+		let now_ms = std::time::SystemTime::now()
 			.duration_since(std::time::UNIX_EPOCH)
 			.unwrap_or_default()
 			.as_millis()
 			.min(u128::from(u64::MAX)) as u64;
-		if now < expires {
-			// Wake once at the deadline; egui otherwise sleeps through it on an idle window.
-			ctx.request_repaint_after(std::time::Duration::from_millis(
-				(expires - now).min(60_000),
-			));
+		let track_of = |activities: &[model::RichActivity]| {
+			activities.iter().find_map(|activity| {
+				discord_protocol::spotify::FriendTrack::from_activity(activity)
+					.filter(|track| track.position_ms(now_ms).is_some())
+			})
+		};
+		let observation = match guild {
+			Some(guild) => self
+				.state
+				.members
+				.as_ref()
+				.filter(|list| {
+					list.guild == Some(guild)
+						&& list.freshness != model::Freshness::Unavailable
+						&& (self.state.demo || self.state.can_view(list.channel))
+				})
+				.and_then(|list| {
+					list.slots.iter().flatten().find_map(|slot| match slot {
+						model::MemberSlot::Person(member) if member.user.id == friend => {
+							Some(track_of(&member.activities))
+						}
+						_ => None,
+					})
+				})
+				.map(|track| (friend, track)),
+			None => Some((
+				friend,
+				self.state
+					.presence_for(friend)
+					.and_then(|presence| track_of(&presence.activities)),
+			)),
+		};
+		let Some(observation) = observation else {
 			return;
-		}
-		self.messaging.own_presence_expires = None;
-		self.messaging.own_presence.expires_at_ms = None;
-		self.messaging.own_presence.custom_status.clear();
-		self.messaging.own_presence_changed = true;
-		self.messaging
-			.toasts
-			.push(ui::design::Level::Info, "Custom status cleared");
+		};
+		let next = Some(observation);
+		connection.spotify_friend.send_if_modified(|current| {
+			if *current == next {
+				return false;
+			}
+			*current = next.clone();
+			true
+		});
 	}
+
 	fn sync_game_activity(&mut self, ctx: &egui::Context) {
 		let previous_sharing = (
 			self.messaging.discord_activity_sharing,
@@ -3557,7 +3698,7 @@ impl Desktop {
 		self.messaging.discord_activity_sharing_busy = false;
 		self.messaging.discord_activity_sharing_retry = false;
 		let sharing_request = self.messaging.discord_activity_sharing_request.take();
-		let mut own_activity = None;
+		let mut own_activities = Vec::new();
 		self.messaging.game_activity_status = self.game_activity.status();
 		if let Some(connection) = &self.connection {
 			let custom_changed = self.extensions.take_rich_presence_change();
@@ -3587,6 +3728,60 @@ impl Desktop {
 				*enabled = self.game_activity.enabled;
 				true
 			});
+			connection.spotify_enabled.send_if_modified(|enabled| {
+				if *enabled == self.messaging.spotify_listen_along {
+					return false;
+				}
+				*enabled = self.messaging.spotify_listen_along;
+				true
+			});
+			{
+				let status = connection.spotify_status.borrow().clone();
+				if let Some((seq, notice)) = status.notice
+					&& seq != self.messaging.spotify_notice_seen
+				{
+					self.messaging.spotify_notice_seen = seq;
+					let (level, key) = spotify_notice_text(notice);
+					self.messaging.toasts.push(level, ui::i18n::translate(key));
+				}
+				self.messaging.spotify_listening_user = status.listening_user;
+				self.messaging.spotify_own_playing =
+					status.own_playing.as_ref().map(|own| own.playing);
+				self.messaging.spotify_own_title =
+					status.own_playing.as_ref().map(|own| own.title.clone());
+				self.messaging.spotify_own_artist =
+					status.own_playing.as_ref().map(|own| own.artist.clone());
+				self.messaging.spotify_busy = status.busy;
+			}
+			if let Some(request) = self.messaging.take_spotify_request() {
+				let command = match request {
+					ui::SpotifyRequest::ListenAlong {
+						user,
+						sync_id,
+						started_at,
+						ends_at,
+					} => crate::spotify::Command::ListenAlong {
+						user,
+						track: discord_protocol::spotify::FriendTrack {
+							sync_id,
+							started_at,
+							ends_at,
+						},
+					},
+					ui::SpotifyRequest::StopListenAlong => crate::spotify::Command::StopListenAlong,
+					ui::SpotifyRequest::Play => crate::spotify::Command::Play,
+					ui::SpotifyRequest::Pause => crate::spotify::Command::Pause,
+					ui::SpotifyRequest::Next => crate::spotify::Command::Next,
+					ui::SpotifyRequest::Previous => crate::spotify::Command::Previous,
+				};
+				match connection.spotify_commands.try_send(command) {
+					Ok(()) => {}
+					Err(_) => self.messaging.toasts.push(
+						ui::design::Level::Error,
+						ui::i18n::translate("spotify-notice-failed"),
+					),
+				}
+			}
 			// A local client may ask for an invite once; the dialog then waits for the user.
 			if let Some((count, code)) = connection.rpc_invite.borrow().clone()
 				&& self.rpc_invite_seen < count
@@ -3598,9 +3793,9 @@ impl Desktop {
 			if self.game_activity.enabled && self.state.gateway_connected {
 				match &*connection.game_activity.borrow() {
 					Ok(game) => {
-						self.messaging.own_game = game.as_ref().map(model::RichActivity::summary);
-						own_activity = game.clone();
-						if game.is_some() && !self.game_activity.needs_attention() {
+						self.messaging.own_game = game.first().map(model::RichActivity::summary);
+						own_activities.clone_from(game);
+						if !game.is_empty() && !self.game_activity.needs_attention() {
 							use discord_gateway::ActivityObservation as Observation;
 							self.messaging.game_activity_status = match *connection
 								.activity_observation
@@ -3659,6 +3854,7 @@ impl Desktop {
 				}
 			}
 		}
+		self.sync_spotify_friend();
 		// Detected games join Added Games so a wrong detection can be hidden later.
 		let now_ms = std::time::SystemTime::now()
 			.duration_since(std::time::UNIX_EPOCH)
@@ -3666,17 +3862,15 @@ impl Desktop {
 			.as_millis()
 			.min(u128::from(u64::MAX)) as u64;
 		self.registered_games.record(&mut self.messaging, now_ms);
-		// Keep the existing game preview; Spotify fills the activity card while no game is active.
-		if own_activity.is_none() && self.state.gateway_connected {
-			own_activity = self.connection.as_ref().and_then(|connection| {
-				connection
-					.spotify_activity
-					.borrow()
-					.as_ref()
-					.map(|activity| activity.display())
-			});
+		// Match the gateway: a local listening source takes priority over linked playback.
+		if self.state.gateway_connected
+			&& !own_activities.iter().any(|row| row.kind == 2)
+			&& let Some(connection) = &self.connection
+			&& let Some(track) = connection.spotify_activity.borrow().as_ref()
+		{
+			own_activities.push(track.display());
 		}
-		let changed = self.state.set_local_game_activity(own_activity);
+		let changed = self.state.set_local_activities(own_activities);
 		if changed
 			|| previous_sharing
 				!= (
@@ -3998,10 +4192,11 @@ impl Desktop {
 					channel,
 					guild,
 					request,
+					..
 				} => Event::ApplicationCommands {
 					channel,
 					request,
-					result: Ok(slash_demo::catalog(guild)),
+					result: Ok((slash_demo::catalog(guild), None)),
 				},
 				Command::Interaction(request) => {
 					if matches!(
@@ -4158,7 +4353,7 @@ impl Desktop {
 					use model::Patch;
 					let channel = action.channel();
 					let patch = match action {
-						Action::Leave(_) => None,
+						Action::Leave(_) | Action::RemoveRecipient { .. } => None,
 						Action::Edit { name, icon, .. } => Some(model::ChannelPatch {
 							user_limit: Patch::Absent,
 							slowmode: Patch::Absent,
@@ -4181,6 +4376,7 @@ impl Desktop {
 							kind: Patch::Absent,
 							message_count: Patch::Absent,
 							tags: Patch::Absent,
+							owner: Patch::Absent,
 						}),
 					};
 					Event::GroupAction(GroupEvent::Written {
@@ -4217,6 +4413,7 @@ impl Desktop {
 				Command::Polls(request) => {
 					polls_demo::respond(&self.state, request, &mut self.synthetic_id)
 				}
+				Command::PollVoters(request) => polls_demo::voters(&self.state, request),
 				Command::Reactions(command) => {
 					use client_core::reactions::{Command as R, Event as E};
 					Event::Reactions(match command {
@@ -4363,6 +4560,7 @@ impl Desktop {
 								})
 							}),
 							message_count: Some(0),
+							owner: None,
 						}),
 					}
 				}
@@ -4416,6 +4614,7 @@ impl Desktop {
 							member_list_id: None,
 							tags: None,
 							message_count: None,
+							owner: None,
 						})
 						.collect();
 					Event::Archives {
@@ -4895,6 +5094,33 @@ impl Desktop {
 						.ok_or(Failure::Protocol)
 						.map(|mut updated| {
 							updated.content = content;
+							updated.edited = true;
+							updated.edited_at =
+								Some(updated.edited_at.unwrap_or(0).saturating_add(1));
+							updated
+						});
+					Event::Edited {
+						request,
+						channel,
+						message,
+						result,
+					}
+				}
+				Command::ClearEmbeds {
+					request,
+					channel,
+					message,
+					..
+				} => {
+					let result = self
+						.state
+						.timeline
+						.get(message)
+						.cloned()
+						.ok_or(Failure::Protocol)
+						.map(|mut updated| {
+							updated.embeds.clear();
+							updated.embeds_suppressed = true;
 							updated.edited = true;
 							updated.edited_at =
 								Some(updated.edited_at.unwrap_or(0).saturating_add(1));
@@ -5885,6 +6111,13 @@ impl Desktop {
 			self.state.interrupt_gif_favorites();
 			self.state.interrupt_emoji_frecency();
 			self.connection = None;
+			self.messaging.spotify_notice_seen = 0;
+			self.messaging.spotify_listening_user = None;
+			self.messaging.spotify_own_playing = None;
+			self.messaging.spotify_own_title = None;
+			self.messaging.spotify_own_artist = None;
+			self.messaging.spotify_busy = false;
+			self.messaging.clear_spotify_request();
 			self.pending_save = None;
 			self.pending_account_save = None;
 			self.voice.stop();
@@ -6144,6 +6377,26 @@ fn effects_transparent() -> bool {
 	let (enabled, transparency, _) = ui::design::window_effects();
 	enabled && transparency > 0
 }
+impl Desktop {
+	/// Drains links that arrived before the signed-in UI was ready. While the session is not
+	/// authenticated and connected, the head stays queued and later links wait behind it.
+	fn open_pending_deep_link(&mut self, ctx: &egui::Context, commands: &mut Vec<Command>) {
+		let ready = self.state.demo
+			|| (self.state.auth == AuthState::Authenticated && self.state.gateway_connected);
+		if !ready || self.state.link_resolution.awaiting().is_some() {
+			return;
+		}
+		let Some(url) = platform::deep_link::take() else {
+			return;
+		};
+		let before = commands.len();
+		commands.extend(self.messaging.open_deep_link(&url, &mut self.state));
+		if commands.len() == before {
+			ctx.request_repaint();
+		}
+	}
+}
+
 impl eframe::App for Desktop {
 	fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
 		if self.window_transparent && effects_transparent() {
@@ -6239,7 +6492,7 @@ impl eframe::App for Desktop {
 		if let Some(period) = self.frame_period() {
 			raw_input.predicted_dt = period.as_secs_f32();
 		}
-		let track = self.messaging.tracking_pointer();
+		let track = self.messaging.tracking_pointer(ctx);
 		let intercepted = self.pointer.intercept(
 			raw_input,
 			&self.window,
@@ -6257,6 +6510,14 @@ impl eframe::App for Desktop {
 		}
 	}
 	fn on_exit(&mut self) {
+		// Last chance for a folder saved as the window closed: no later frame
+		// queues preferences, so store the finished save's folder here.
+		if let Some(folder) = self.downloads.take_saved_folder() {
+			self.app_settings.remember_save_folder(folder);
+		}
+		if !self.fixture_only && !self.state.demo {
+			self.app_settings.flush_on_exit();
+		}
 		diagnostics::record(
 			diagnostics::Category::App,
 			diagnostics::Level::Info,
@@ -6309,6 +6570,12 @@ impl eframe::App for Desktop {
 		);
 		self.messaging.sync_reading_zoom(ctx);
 		self.poll(ctx);
+		// Friend observations for an active follow must also flow while minimized:
+		// `poll` above applied the Gateway events they come from.
+		self.sync_spotify_friend();
+		// Here too, not only in `ui`: a timed status must end while the window is minimized or
+		// hidden, when eframe runs only `logic`.
+		self.sync_own_presence(ctx);
 		#[cfg(feature = "demo")]
 		if self.demo_loading {
 			self.hold_demo_loading();
@@ -6838,6 +7105,10 @@ impl eframe::App for Desktop {
 			}
 			downloads::Status::Failed(error) => (*error).into(),
 		};
+		// After the poll, so a save it reports as finished has already left its folder.
+		if let Some(folder) = self.downloads.take_saved_folder() {
+			self.app_settings.remember_save_folder(folder);
+		}
 		self.messaging.downloads().active = self.downloads.is_active();
 		self.messaging.downloads().status = download_status;
 		if close_requested && self.extensions.cleanup_pending() {
@@ -7025,7 +7296,10 @@ impl eframe::App for Desktop {
 			if self.app_settings.state.failed {
 				self.messaging.notification_sound_status = "Could not save device notification settings. Changes apply only until restart.";
 			}
+			let mut deep_commands = Vec::new();
+			self.open_pending_deep_link(&ctx, &mut deep_commands);
 			let mut commands = self.messaging.show(ui, &mut self.state);
+			commands.extend(deep_commands);
 			// Soundboard: sync volume, stop on deafen/logout, fetch catalogs on open, and play queued audio.
 			self.soundboard_player
 				.set_volume(self.messaging.soundboard.volume_percent);
@@ -7128,6 +7402,7 @@ impl eframe::App for Desktop {
 			{
 				if player.active.is_none() {
 					player.active = Some((message.channel, message.id, attachment.clone()));
+					player.origin = ui::VideoOrigin::Attachment;
 					player.state = ui::VideoState::Loading;
 					player.seen = true;
 					player.command = Some(ui::VideoCommand::Play(attachment));
@@ -7320,6 +7595,7 @@ impl eframe::App for Desktop {
 					self.runtime.handle(),
 					&ctx,
 					self.window.clone(),
+					self.app_settings.current.save_folder.as_deref(),
 				) {
 				self.state.status = error;
 			}
@@ -7340,6 +7616,7 @@ impl eframe::App for Desktop {
 					self.runtime.handle(),
 					&ctx,
 					self.window.clone(),
+					self.app_settings.current.save_folder.as_deref(),
 				) {
 				self.state.status = error;
 			}
@@ -7526,6 +7803,7 @@ impl eframe::App for Desktop {
 			if self.messaging.clear_cache_requested {
 				self.messaging.clear_cache_requested = false;
 				self.state.clear_cached_history();
+				self.state.clear_edit_history();
 				self.clear_avatars(&ctx);
 				self.queue_cache(cache::Operation::ClearHistory);
 			}
@@ -7771,6 +8049,71 @@ impl eframe::App for Desktop {
 		self.frame_metrics.reflows = self.messaging.timeline_reflows();
 		self.frame_metrics.finish();
 	}
+}
+
+/// Applies `remote`, a status set on another device, unless the owner edited theirs since the last
+/// call, then ends any timer that is due. Returns whether to publish, and whether `remote` was
+/// adopted. An expiry is not an edit: it runs on the adopted status, so an old local deadline
+/// never publishes over a newer choice from another device.
+fn reconcile_own_presence(
+	ctx: &egui::Context,
+	messaging: &mut ui::MessagingUi,
+	remote: Option<model::OwnPresence>,
+	now: u64,
+) -> (bool, bool) {
+	let edited = std::mem::take(&mut messaging.own_presence_changed);
+	let adopted = !edited && remote.is_some();
+	if let Some(remote) = remote.filter(|_| adopted) {
+		messaging.adopt_account_presence(remote);
+	}
+	expire_timed_presence(ctx, messaging, now);
+	let expired = std::mem::take(&mut messaging.own_presence_changed);
+	(edited || expired, adopted)
+}
+
+/// Ends the custom status and the timed Do Not Disturb once their deadlines pass, or schedules a
+/// wake-up for the nearest one. A status with a "Clear after" deadline clears itself, then
+/// republishes like any edit; a timed Do Not Disturb returns to Online the same way. Takes `now`
+/// so tests can pick the time.
+fn expire_timed_presence(ctx: &egui::Context, messaging: &mut ui::MessagingUi, now: u64) {
+	if let Some(expires) = messaging.own_presence.status_expires_at_ms {
+		if now < expires {
+			ctx.request_repaint_after(std::time::Duration::from_millis(
+				(expires - now).min(60_000),
+			));
+		} else {
+			messaging.own_presence_changed = true;
+			if messaging.own_presence.expire_status(now)
+				== Some(model::PresenceStatus::DoNotDisturb)
+			{
+				messaging.toasts.push(
+					ui::design::Level::Info,
+					ui::i18n::translate("account-menu-presence-dnd-ended"),
+				);
+			}
+		}
+	}
+	let Some(expires) = messaging.own_presence_expires else {
+		return;
+	};
+	if messaging.own_presence.custom_status.is_empty() {
+		messaging.own_presence_expires = None;
+		return;
+	}
+	if now < expires {
+		// Wake once at the deadline; egui otherwise sleeps through it on an idle window.
+		ctx.request_repaint_after(std::time::Duration::from_millis(
+			(expires - now).min(60_000),
+		));
+		return;
+	}
+	messaging.own_presence_expires = None;
+	messaging.own_presence.expires_at_ms = None;
+	messaging.own_presence.custom_status.clear();
+	messaging.own_presence_changed = true;
+	messaging
+		.toasts
+		.push(ui::design::Level::Info, "Custom status cleared");
 }
 
 /// Holds logins saved where no OS keyring exists, inside the private local data directory.
@@ -8230,5 +8573,45 @@ mod tests {
 				ids: vec![model::Id(1000)]
 			}
 		));
+	}
+	/// The expiry runs through the plain egui logic pass, with no window painting.
+	#[test]
+	fn timed_do_not_disturb_ends_once_and_publishes_once() {
+		let ctx = egui::Context::default();
+		let mut messaging = ui::MessagingUi::default();
+		let timed_dnd = |messaging: &mut ui::MessagingUi, expires| {
+			messaging.own_presence.status = model::PresenceStatus::DoNotDisturb;
+			messaging.own_presence.status_expires_at_ms = Some(expires);
+		};
+		timed_dnd(&mut messaging, 1_000);
+		let sync = |messaging: &mut ui::MessagingUi, remote, now| {
+			let mut result = (false, false);
+			let _ = ctx.run_logic(&egui::RawInput::default(), |ctx| {
+				result = reconcile_own_presence(ctx, messaging, remote, now);
+			});
+			result
+		};
+		assert_eq!(sync(&mut messaging, None, 999), (false, false));
+		assert_eq!(
+			messaging.own_presence.status,
+			model::PresenceStatus::DoNotDisturb
+		);
+		assert_eq!(sync(&mut messaging, None, 1_000), (true, false));
+		assert_eq!(messaging.own_presence.status, model::PresenceStatus::Online);
+		assert_eq!(messaging.own_presence.status_expires_at_ms, None);
+		assert_eq!(sync(&mut messaging, None, 1_001), (false, false));
+
+		// Invisible chosen on another device arrives just as the old deadline passes. It is newer
+		// than the deadline, so it stays and nothing is published over it.
+		timed_dnd(&mut messaging, 2_000);
+		let invisible = model::OwnPresence {
+			status: model::PresenceStatus::Invisible,
+			..model::OwnPresence::default()
+		};
+		assert_eq!(sync(&mut messaging, Some(invisible), 2_000), (false, true));
+		assert_eq!(
+			messaging.own_presence.status,
+			model::PresenceStatus::Invisible
+		);
 	}
 }

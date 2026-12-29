@@ -456,6 +456,7 @@ mod tests {
 			member_list_id: None,
 			tags: None,
 			message_count: None,
+			owner: None,
 		}
 	}
 	fn state(flags: u32, channel_flags: Vec<(Id, u32)>) -> State {
@@ -480,6 +481,9 @@ mod tests {
 				id: Id(100),
 				name: "Synthetic".into(),
 				icon: None,
+				premium_tier: None,
+				premium_subscription_count: None,
+				premium_progress_bar_enabled: None,
 			}],
 			// 1 and 4 are categories; 5 is an uncategorized channel.
 			channels: vec![

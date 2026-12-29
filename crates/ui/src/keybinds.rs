@@ -12,8 +12,10 @@ pub(crate) enum CaptureTarget {
 
 const NAVIGATION: &[KeybindAction] = &[
 	KeybindAction::ShowShortcuts,
+	KeybindAction::OpenSettings,
 	KeybindAction::SwitchConversation,
 	KeybindAction::SearchConversation,
+	KeybindAction::ToggleServerList,
 	KeybindAction::CloseOverlay,
 ];
 const MESSAGES: &[KeybindAction] = &[
@@ -505,6 +507,14 @@ pub(crate) fn pressed(input: &mut InputState, chord: &KeyChord) -> bool {
 		key_name_to_egui(&chord.key)
 			.is_some_and(|key| input.consume_key(egui_modifiers(chord.modifiers), key))
 	}
+}
+
+/// Whether a chord may fire while a text field has focus (Ctrl/Cmd/Alt chords and F-keys).
+pub(crate) fn works_while_typing(chord: &KeyChord) -> bool {
+	chord.modifiers & (model::keybinds::PRIMARY | model::keybinds::ALT) != 0
+		|| (chord.key.starts_with('F')
+			&& chord.key.len() > 1
+			&& chord.key[1..].bytes().all(|b| b.is_ascii_digit()))
 }
 
 pub(crate) fn pressed_exact(input: &mut InputState, chord: &KeyChord) -> bool {

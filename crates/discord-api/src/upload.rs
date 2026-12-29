@@ -15,11 +15,16 @@ use tokio::{fs::File, io::AsyncReadExt, sync::watch};
 use url::Url;
 use wreq::Method;
 
-pub const MAX_BYTES: u64 = 500_000_000;
+pub const MAX_BYTES: u64 = 1024 * 1024 * 1024;
 pub const MAX_FILES: usize = 10;
 pub const MAX_TOTAL_BYTES: u64 = MAX_BYTES;
 const CHUNK_BYTES: usize = 64 * 1024;
 const MAX_RESPONSE: usize = 64 * 1024;
+/// Longest an upload may go without handing the connection a single new byte.
+const STALL: Duration = Duration::from_secs(60);
+/// Longest storage may take to answer once it has been given the last byte.
+const STORAGE_REPLY: Duration = Duration::from_secs(120);
+const STORAGE_REPLY_BODY: Duration = Duration::from_secs(30);
 const CANCELLED: &str = "Upload cancelled; no message was sent";
 const CHANGED: &str = "Selected file changed or disappeared; select it again";
 const UNVERIFIED: &str = "Verification expired; retry the message";
@@ -131,7 +136,7 @@ impl Source {
 			return Err("Choose a regular file");
 		}
 		if metadata.len() == 0 || metadata.len() > MAX_BYTES {
-			return Err("Choose a nonempty file up to Discord's 500 MB maximum");
+			return Err("Choose a nonempty file up to Discord's 1 GB maximum");
 		}
 		Ok(Self {
 			bytes: None,
@@ -146,7 +151,7 @@ impl Source {
 	/// A pasted PNG stays in bounded session memory, never in a temporary file.
 	pub fn pasted_png(bytes: Vec<u8>) -> Result<Self, &'static str> {
 		if bytes.is_empty() || bytes.len() as u64 > MAX_BYTES {
-			return Err("Choose a nonempty image up to Discord's 500 MB maximum");
+			return Err("Choose a nonempty image up to Discord's 1 GB maximum");
 		}
 		Ok(Self {
 			path: PathBuf::new(),
@@ -159,7 +164,7 @@ impl Source {
 	/// Pasted text too long for one message becomes an in-memory `message.txt`, like Discord.
 	pub fn pasted_text(text: String) -> Result<Self, &'static str> {
 		if text.is_empty() || text.len() as u64 > MAX_BYTES {
-			return Err("Choose nonempty text up to Discord's 500 MB maximum");
+			return Err("Choose nonempty text up to Discord's 1 GB maximum");
 		}
 		Ok(Self {
 			path: PathBuf::new(),
@@ -444,7 +449,7 @@ impl DiscordApi {
 			|| sources.iter().map(Source::size).sum::<u64>() > MAX_TOTAL_BYTES
 		{
 			let failure = Failure::ProtocolAt(
-				"Choose up to 10 files totaling at most 500 MB; account limits may be lower",
+				"Choose up to 10 files totaling at most 1 GB; account limits may be lower",
 			);
 			progress.send_replace(Status::Failed(failure.label()));
 			return target.failed(channel, failure);
@@ -678,9 +683,10 @@ impl DiscordApi {
 					.redirect(wreq::redirect::Policy::none())
 					.retry(wreq::retry::Policy::never())
 					.no_proxy()
+					// No total or read deadline: the storage target answers only after the whole
+					// body, so a fixed one ends every healthy upload that outlasts it. `stalled`
+					// ends an upload that stops moving instead.
 					.connect_timeout(Duration::from_secs(10))
-					.read_timeout(Duration::from_secs(30))
-					.timeout(Duration::from_secs(300))
 					.pool_max_idle_per_host(1)
 					.pool_idle_timeout(Duration::from_secs(30))
 					.build()
@@ -711,15 +717,21 @@ impl DiscordApi {
 				Ok(Some((bytes, (file, sent))))
 			}
 		});
-		let response = client
+		let sending = client
 			.put(url.as_str())
 			// Unofficial: the web client labels every stored file as opaque bytes.
 			.header(wreq::header::CONTENT_TYPE, "application/octet-stream")
 			.header(wreq::header::CONTENT_LENGTH, total)
 			.body(wreq::Body::wrap_stream(stream))
-			.send()
-			.await
-			.map_err(|_| Failure::ProtocolAt("File upload failed; no message was sent"))?;
+			.send();
+		let response = tokio::select! {
+			biased;
+			response = sending => response
+				.map_err(|_| Failure::ProtocolAt("File upload failed; no message was sent"))?,
+			() = stalled(progress.subscribe(), completed + total) => {
+				return Err(Failure::ProtocolAt("File upload stalled; no message was sent"));
+			}
+		};
 		if !response.status().is_success() {
 			return Err(Failure::ProtocolAt(
 				"File upload rejected; no message was sent",
@@ -742,16 +754,22 @@ impl DiscordApi {
 		}
 		let mut received = 0;
 		let mut body = std::pin::pin!(response.bytes_stream());
-		while let Some(chunk) = futures_util::StreamExt::next(&mut body)
-			.await
-			.transpose()
-			.map_err(|_| Failure::Network)?
-		{
-			received += chunk.len();
-			if received > MAX_RESPONSE {
-				return Err(Failure::ProtocolAt("Upload response exceeded its limit"));
+		let drain = async {
+			while let Some(chunk) = futures_util::StreamExt::next(&mut body)
+				.await
+				.transpose()
+				.map_err(|_| Failure::Network)?
+			{
+				received += chunk.len();
+				if received > MAX_RESPONSE {
+					return Err(Failure::ProtocolAt("Upload response exceeded its limit"));
+				}
 			}
-		}
+			Ok(())
+		};
+		tokio::time::timeout(STORAGE_REPLY_BODY, drain)
+			.await
+			.map_err(|_| Failure::Network)??;
 		source.validate().await?;
 		if let Some(original) = original
 			&& !source.matches(
@@ -824,6 +842,23 @@ fn mime_type(filename: &str) -> Option<&'static str> {
 		"csv" => "text/csv",
 		_ => return None,
 	})
+}
+
+/// Completes only when an upload has stopped making progress. A healthy upload on a slow link
+/// takes minutes, so liveness is bytes handed to the connection, never elapsed time. Once every
+/// byte is out, storage gets `STORAGE_REPLY` to answer.
+async fn stalled(mut progress: watch::Receiver<Status>, all_sent: u64) {
+	loop {
+		let limit = match *progress.borrow_and_update() {
+			Status::Uploading { sent, .. } if sent >= all_sent => STORAGE_REPLY,
+			_ => STALL,
+		};
+		match tokio::time::timeout(limit, progress.changed()).await {
+			Err(_) => return,
+			Ok(Ok(())) => {}
+			Ok(Err(_)) => std::future::pending().await,
+		}
+	}
 }
 
 async fn cancelled(cancel: &mut watch::Receiver<bool>) {
@@ -1131,7 +1166,8 @@ mod tests {
 						recipients: vec![],
 						last_message: None,
 						icon: None,
-						member_list_id: None,
+						owner: None,
+			member_list_id: None,
 						tags: None,
 						message_count: None,
 						user_limit: None,

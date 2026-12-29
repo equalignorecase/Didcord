@@ -58,6 +58,7 @@ pub mod verification;
 mod view_revisions;
 pub mod voice;
 use model::*;
+pub use session_cache::EditVersion;
 use session_cache::Timeline;
 use std::collections::{BTreeMap, BTreeSet};
 use trail::Place;
@@ -79,6 +80,7 @@ pub const COMMAND_SLOTS: usize = 16; // ordinary commands <=16 KiB; bulk DM sett
 
 pub enum Command {
 	Polls(polls::Request),
+	PollVoters(polls::VotersRequest),
 	StickerPacks,
 	Sticker(Id),
 	SoundboardDefaultSounds,
@@ -91,6 +93,9 @@ pub enum Command {
 	ApplicationCommands {
 		channel: Id,
 		guild: Option<Id>,
+		/// Whether a guild/channel index exists for this conversation (guild or
+		/// bot DM). Regular and group DMs fetch only the account index.
+		channel_index: bool,
 		request: u64,
 	},
 	MemberSearch(member_search::Request),
@@ -347,6 +352,14 @@ pub enum Command {
 		message: Id,
 		content: String,
 	},
+	/// Remove all embeds from the signed-in user's own message: the existing flags
+	/// OR SUPPRESS_EMBEDS (Edit Message requires echoing every previously set bit).
+	ClearEmbeds {
+		request: u64,
+		channel: Id,
+		message: Id,
+		flags: u64,
+	},
 	Delete {
 		channel: Id,
 		message: Id,
@@ -494,6 +507,7 @@ fn prepare_navigation(
 }
 pub enum Event {
 	Polls(polls::Event),
+	PollVoters(polls::VotersPage),
 	StickerEntitlement {
 		user: Id,
 		premium_type: Patch<u8>,
@@ -526,7 +540,15 @@ pub enum Event {
 	ApplicationCommands {
 		channel: Id,
 		request: u64,
-		result: Result<Vec<model::application_commands::Command>, auth::Failure>,
+		/// Commands plus an optional partial-failure: one index answered, the
+		/// other failed without ending the session.
+		result: Result<
+			(
+				Vec<model::application_commands::Command>,
+				Option<auth::Failure>,
+			),
+			auth::Failure,
+		>,
 	},
 	MemberSearch {
 		request: member_search::Request,
@@ -845,6 +867,12 @@ pub struct State {
 	pub search_target: Option<Id>,
 	/// The next consumed `search_target` restores a saved inset instead of centering.
 	pub restore_scroll: bool,
+	/// A jump to the start has landed: the view opens at the conversation's top, above any
+	/// thread starter. Only a landed jump sets it, so a failed request leaves nothing behind.
+	pub start_jump: bool,
+	/// The history request a jump to the start is waiting on. Other windows, such as an unread
+	/// jump with an empty read marker, page from the same zero cursor.
+	pub start_request: Option<u64>,
 	/// The active range was fetched around a target, independently of its consumed scroll cue.
 	pub history_targeted: bool,
 	/// One exact target awaiting its history page; never a metadata cache.
@@ -865,6 +893,8 @@ pub struct State {
 	pub profile_cache: profile::ProfileCache,
 	/// Device preference for which profile cosmetics are shown and loaded.
 	pub profile_cosmetics: model::CosmeticPreferences,
+	/// Device preference: a confirmed friend's private nickname wins over a server nickname.
+	pub prefer_friend_nickname: bool,
 	pub own_profile: profile::OwnProfile,
 	pub badge_editor: profile::BadgeEditor,
 	pub invites: invites::Cache,
@@ -878,8 +908,11 @@ pub struct State {
 	pub member_chunks: MemberChunks,
 	pub member_search: [member_search::View; 2],
 	pub member_search_nonce: u64,
+	/// Lowest member-search nonce that may reconcile a nickname block: lookups issued
+	/// before an unconfirmed write cannot clear it.
+	pub nickname_reconcile_after: u64,
 	pub direct_presences: Vec<MemberPresence>,
-	pub local_game_activity: Option<model::RichActivity>,
+	pub local_activities: Vec<model::RichActivity>,
 	#[doc(hidden)]
 	pub direct_presence_bytes: Option<(usize, usize)>,
 	#[doc(hidden)]
@@ -907,6 +940,7 @@ pub struct State {
 	pub thread_info: BTreeMap<Id, model::threads::Info>,
 	pub timeline: Timeline,
 	pub preserve_deleted_messages: bool,
+	pub keep_edit_history: bool,
 	pub resident: resident::Windows,
 	pub preload: preload::Preload,
 	pub freshness: Freshness,
@@ -1094,6 +1128,8 @@ impl Default for State {
 			polls: Default::default(),
 			search_target: None,
 			restore_scroll: false,
+			start_jump: false,
+			start_request: None,
 			history_targeted: false,
 			history_navigation: HistoryNavigation::default(),
 			link_resolution: LinkResolution::default(),
@@ -1107,6 +1143,7 @@ impl Default for State {
 			profile_request: 0,
 			profile_cache: Default::default(),
 			profile_cosmetics: Default::default(),
+			prefer_friend_nickname: false,
 			own_profile: Default::default(),
 			badge_editor: Default::default(),
 			invites: Default::default(),
@@ -1120,9 +1157,10 @@ impl Default for State {
 			member_chunks: MemberChunks::default(),
 			member_search: Default::default(),
 			member_search_nonce: 0,
+			nickname_reconcile_after: 0,
 			game_mentions: Default::default(),
 			direct_presences: vec![],
-			local_game_activity: Default::default(),
+			local_activities: Default::default(),
 			direct_presence_bytes: None,
 			direct_presence_epoch: 0,
 			direct_presence_lossy: false,
@@ -1137,6 +1175,7 @@ impl Default for State {
 			thread_info: BTreeMap::new(),
 			timeline: Timeline::default(),
 			preserve_deleted_messages: false,
+			keep_edit_history: false,
 			resident: resident::Windows::default(),
 			preload: Default::default(),
 			freshness: Freshness::Stale,
@@ -1288,10 +1327,28 @@ impl State {
 	pub fn upload_limit(&self) -> u64 {
 		const MIB: u64 = 1024 * 1024;
 		match self.premium_type {
-			2 => 500 * MIB,
+			2 => 1024 * MIB,
 			1 | 3 => 50 * MIB,
 			_ => 20 * MIB,
 		}
+	}
+	/// Effective limit in `channel`: the higher of the account band and the server's
+	/// Boost-level band (documented: tier 2 = 50 MB, tier 3 = 100 MB for all members).
+	/// Trusts the sent `premium_tier`; never recomputed from the boost count, which
+	/// includes boosts allocated to additional perks.
+	pub fn upload_limit_in(&self, channel: Id) -> u64 {
+		const MIB: u64 = 1024 * 1024;
+		let server = self
+			.channel(channel)
+			.and_then(|c| c.guild)
+			.and_then(|guild| self.guild(guild))
+			.and_then(|g| g.premium_tier)
+			.map_or(0, |tier| match tier {
+				3 => 100 * MIB,
+				2 => 50 * MIB,
+				_ => 0,
+			});
+		self.upload_limit().max(server)
 	}
 	pub fn draft_bytes(&self) -> usize {
 		self.drafts.values().map(String::capacity).sum::<usize>()
@@ -1411,6 +1468,12 @@ impl State {
 		}
 	}
 
+	/// Leaves every conversation; an open voter list belongs to the one being left.
+	fn deselect(&mut self) {
+		self.selected = None;
+		self.polls.voters = None;
+	}
+
 	fn record(&mut self, place: Place) {
 		if self.trail.is_empty() && !matches!(place, Place::Home) {
 			self.trail.visit(Place::Home);
@@ -1441,7 +1504,8 @@ impl State {
 		self.remember_channel(channel);
 		self.retire_archived_thread(Some(channel));
 		self.typing.clear();
-		let trusted = self.select_resident(channel);
+		let restored = self.select_resident(channel);
+		let trusted = restored.trusted;
 		self.history_targeted = false;
 		self.history_navigation.clear();
 		if self.shared_member_list_id(channel).is_none() {
@@ -1453,6 +1517,7 @@ impl State {
 		self.reset_thread_starter();
 		self.search_target = None;
 		self.restore_scroll = false;
+		self.start_jump = false;
 		self.reactions.reset();
 		self.polls.reset();
 		self.interactions.reset();
@@ -1470,13 +1535,16 @@ impl State {
 			self.cancel_history();
 			self.history_before = None;
 			// A restored resident is a session-local, previously fresh window;
-			// live mutations and permission/identity changes already evict it. Only a
-			// window holding the live target is presented as loaded: a deletion-only or
-			// unrelated window stays Stale, and the caller requests the target's page.
-			self.freshness = if self
-				.timeline
-				.get(target)
-				.is_some_and(|message| message.channel == channel)
+			// live mutations and permission/identity changes already evict it, and
+			// a window kept stale for retained edit history must revalidate first.
+			// Only a window holding the live target is presented as loaded: a
+			// deletion-only or unrelated window stays Stale, and the caller
+			// requests the target's page.
+			self.freshness = if !restored.stale
+				&& self
+					.timeline
+					.get(target)
+					.is_some_and(|message| message.channel == channel)
 				&& !self.timeline.is_deleted(target)
 			{
 				Freshness::Fresh
@@ -1486,7 +1554,10 @@ impl State {
 			return Apply::Opened(None);
 		}
 		if let Some(message) = self.reading(channel).and_then(|cursor| cursor.message) {
-			if self.timeline.get(message).is_some() && !self.timeline.is_deleted(message) {
+			if !restored.stale
+				&& self.timeline.get(message).is_some()
+				&& !self.timeline.is_deleted(message)
+			{
 				self.cancel_history();
 				self.history_before = None;
 				self.history_targeted = false;
@@ -1547,7 +1618,7 @@ impl State {
 		self.link_resolution.clear();
 		self.last_viewed_dm = None;
 		self.application_commands.clear();
-		self.selected = None;
+		self.deselect();
 		self.history_navigation.clear();
 		self.search_target = None;
 		self.restore_scroll = false;
@@ -1562,7 +1633,7 @@ impl State {
 		{
 			self.trail.drop_current();
 		}
-		self.selected = None;
+		self.deselect();
 		self.link_resolution.clear();
 		self.history_navigation.clear();
 		self.search_target = None;
@@ -1595,7 +1666,7 @@ impl State {
 				Place::Home => {
 					self.park_reply();
 					self.application_commands.clear();
-					self.selected = None;
+					self.deselect();
 					self.link_resolution.clear();
 					self.history_navigation.clear();
 					self.search_target = None;
@@ -2459,6 +2530,16 @@ impl State {
 			self.apply_edit_result(channel, message, request, Err(auth::Failure::Capacity));
 			return;
 		}
+		if let Command::ClearEmbeds {
+			channel,
+			message,
+			request,
+			..
+		} = command
+		{
+			self.apply_edit_result(channel, message, request, Err(auth::Failure::Capacity));
+			return;
+		}
 		if let Command::Pin {
 			request,
 			channel,
@@ -2506,6 +2587,16 @@ impl State {
 			let _ = self.apply_read_state(read_state::Event::AllAck {
 				request,
 				acked: 0,
+				result: Err(auth::Failure::RateLimited),
+			});
+			return;
+		}
+		if let Command::PollVoters(request) = command {
+			let _ = self.apply_poll_voters(polls::VotersPage {
+				channel: request.channel,
+				message: request.message,
+				answer: request.answer,
+				request: request.request,
 				result: Err(auth::Failure::RateLimited),
 			});
 			return;
@@ -2645,9 +2736,11 @@ impl State {
 				Command::History {
 					channel, request, ..
 				} => {
-					if let preload::Arrival::Adopted(own, _) =
-						self.preload.conversations.arrived(request, false)
-					{
+					if let preload::Arrival::Adopted(own, _) = self.preload.conversations.arrived(
+						request,
+						false,
+						std::time::Instant::now(),
+					) {
 						self.command_rejected(Command::History {
 							channel,
 							before: None,
@@ -2795,7 +2888,7 @@ impl State {
 			self.posts.clear_summaries();
 			self.interactions.reset();
 			self.application_commands.clear();
-			self.local_game_activity = Default::default();
+			self.local_activities.clear();
 			self.invalidate_messaging_permissions(None);
 			self.interrupt_own_profile();
 		}
@@ -2907,6 +3000,7 @@ impl State {
 		}
 		self.timeline
 			.set_preserve_deleted_messages(self.preserve_deleted_messages);
+		self.timeline.set_keep_edit_history(self.keep_edit_history);
 		self.invalidate_resident_event(&envelope.event);
 		self.observe_channel_action(&envelope.event);
 		if let Event::ChannelCreated(channel) = &envelope.event {
@@ -3219,6 +3313,7 @@ impl State {
 				Ok(())
 			}
 			Event::Polls(event) => self.apply_poll(event),
+			Event::PollVoters(page) => self.apply_poll_voters(page),
 			Event::Reactions(event) => self.apply_reactions(event),
 			Event::InviteChallenge { request, challenge } => {
 				self.apply_invite_challenge(request, *challenge);
@@ -3352,6 +3447,23 @@ impl State {
 							guild.banner = valid_avatar_hash(&banner).then_some(banner)
 						}
 						Patch::Null => guild.banner = None,
+						Patch::Absent => {}
+					}
+					match patch.premium_tier {
+						Patch::Value(tier) if tier <= 3 => guild.premium_tier = Some(tier),
+						Patch::Value(_) | Patch::Null => guild.premium_tier = None,
+						Patch::Absent => {}
+					}
+					match patch.premium_subscription_count {
+						Patch::Value(count) if count <= 1_000_000 => {
+							guild.premium_subscription_count = Some(count)
+						}
+						Patch::Value(_) | Patch::Null => guild.premium_subscription_count = None,
+						Patch::Absent => {}
+					}
+					match patch.premium_progress_bar_enabled {
+						Patch::Value(enabled) => guild.premium_progress_bar_enabled = Some(enabled),
+						Patch::Null => guild.premium_progress_bar_enabled = None,
 						Patch::Absent => {}
 					}
 					if self.navigation_bytes() + self.permissions.bytes()
@@ -3501,6 +3613,11 @@ impl State {
 						Patch::Null => channel.tags = None,
 						Patch::Absent => {}
 					}
+					match patch.owner {
+						Patch::Value(owner) => channel.owner = Some(owner),
+						Patch::Null => channel.owner = None,
+						Patch::Absent => {}
+					}
 					if self.navigation_bytes() + self.permissions.bytes()
 						> model::account::MAX_BYTES
 					{
@@ -3555,6 +3672,7 @@ impl State {
 				Ok(())
 			}
 			Event::RecipientRemoved { channel, user } => {
+				self.observe_group_recipient(channel, user, false);
 				if self.user.as_ref().is_some_and(|u| u.id == user) {
 					self.end_voice_channel(channel);
 					self.read_state.forget(channel);
@@ -3570,34 +3688,7 @@ impl State {
 					}
 					return;
 				}
-				if let Some(index) = self
-					.channel_index(channel)
-					.filter(|&index| self.channels[index].guild.is_none())
-				{
-					let c = &mut self.channels[index];
-					c.recipients.retain(|u| u.id != user);
-					for (id, participants) in &mut self.voice.dm_participants {
-						if *id == channel {
-							participants.retain(|p| p.user != user);
-						}
-					}
-					for (id, ringing) in &mut self.voice.dm_ringing {
-						if *id == channel {
-							ringing.retain(|id| *id != user);
-						}
-					}
-					if let Some(call) = &mut self.voice.active
-						&& call.channel == channel
-					{
-						call.participants.retain(|p| p.user != user);
-						if call.watching == Some(user) {
-							call.watching = None;
-						}
-					}
-					if self.selected == Some(channel) && self.members.is_some() {
-						let _ = self.request_members();
-					}
-				}
+				self.remove_dm_recipient(channel, user);
 				Ok(())
 			}
 			Event::MemberPresence { .. }
@@ -3768,6 +3859,7 @@ impl State {
 				self.server_settings.reset();
 				self.reset_onboarding();
 				self.server_admin.reset();
+				self.server_admin.preserve_cancelled_nickname();
 				self.server_members_shortcuts.clear();
 				self.group_actions.reset();
 				self.clear_own_profile();
@@ -3793,7 +3885,11 @@ impl State {
 				mut messages,
 			} => {
 				if preload::is_preload(request) {
-					match self.preload.conversations.arrived(request, true) {
+					match self.preload.conversations.arrived(
+						request,
+						true,
+						std::time::Instant::now(),
+					) {
 						preload::Arrival::Adopted(own, _) => request = own,
 						preload::Arrival::Keep => return self.park_preloaded(channel, messages),
 						preload::Arrival::Drop => return,
@@ -3869,7 +3965,11 @@ impl State {
 					self.timeline.mark_start_loaded();
 				}
 				let r = self.timeline.finish_page(messages, older);
-				if r.is_ok() && jump {
+				let start = self.start_request.take() == Some(request);
+				if r.is_ok() && start {
+					// Even an empty page is the start: the view shows what sits above it.
+					self.start_jump = true;
+				} else if r.is_ok() && jump {
 					self.search_target = self.timeline.iter().next().map(|m| m.id);
 					if self.search_target.is_none() {
 						self.status = "No messages returned after this boundary; use Jump to present to reload";
@@ -3892,9 +3992,11 @@ impl State {
 			} => {
 				let mut adopted = false;
 				if preload::is_preload(request) {
-					let preload::Arrival::Adopted(own, _) =
-						self.preload.conversations.arrived(request, false)
-					else {
+					let preload::Arrival::Adopted(own, _) = self.preload.conversations.arrived(
+						request,
+						false,
+						std::time::Instant::now(),
+					) else {
 						return;
 					};
 					request = own;
@@ -3940,6 +4042,9 @@ impl State {
 						.is_none_or(|at| m.edited_at.is_some_and(|new| new >= at))
 				}) {
 					self.message_actions.observe_content(m.channel, m.id);
+					if m.embeds.is_empty() && m.embeds_suppressed {
+						self.message_actions.observe_embeds(m.channel, m.id);
+					}
 				}
 				self.typing_message(&m);
 				if let Some(post) = self
@@ -3989,11 +4094,17 @@ impl State {
 				}
 			}
 			Event::Patch(mut p) => {
-				if !matches!(p.content, Patch::Absent)
-					&& self.timeline.get(p.id).is_some_and(
-						|old| !matches!(p.edited, Patch::Value(at) if old.edited_at.is_some_and(|old| at < old)),
-					) {
-					self.message_actions.observe_content(p.channel, p.id);
+				if self.timeline.get(p.id).is_some_and(
+					|old| !matches!(p.edited, Patch::Value(at) if old.edited_at.is_some_and(|old| at < old)),
+				) {
+					if !matches!(p.content, Patch::Absent) {
+						self.message_actions.observe_content(p.channel, p.id);
+					}
+					if matches!(&p.embeds, Patch::Value(embeds) if embeds.is_empty())
+						|| matches!(p.embeds_suppressed, Patch::Value(true))
+					{
+						self.message_actions.observe_embeds(p.channel, p.id);
+					}
 				}
 				// A card's cache holds a copy, so an edit must make it read the reply again.
 				if !matches!(p.content, Patch::Absent) || !matches!(p.edited, Patch::Absent) {
@@ -4309,8 +4420,25 @@ impl State {
 		{
 			self.reply = None;
 		}
+		if self
+			.polls
+			.voters
+			.as_ref()
+			.is_some_and(|voters| self.timeline.is_deleted(voters.message))
+		{
+			self.polls.voters = None;
+		}
 		if access_changed {
 			self.reconcile_permissions(previous_access);
+			if self
+				.channel_actions
+				.member_lookup
+				.request
+				.as_ref()
+				.is_some_and(|r| !self.can_lookup_channel_members(r.channel))
+			{
+				self.channel_actions.member_lookup = Default::default();
+			}
 			if let Some(previous) = previous_member_list {
 				let current = self
 					.selected
@@ -4368,7 +4496,20 @@ impl State {
 				&& !self.can_open_audit_log_settings(guild)
 				&& !self.can_moderate_guild(guild)
 			{
+				let unconfirmed = self.server_admin.nickname_in_flight();
+				// Record a still-pending target before the sequence bump drops its response.
+				// (Cancelled writes are already recorded by `cancel_server_admin`.)
+				if let Some((pending_guild, pending_user)) = self.pending_nickname_target() {
+					self.mark_nickname_uncertain(pending_guild, pending_user);
+				}
 				self.server_admin.reset();
+				if unconfirmed {
+					// The settings data stays cleared and access stays revoked, but the request
+					// was sent and may apply: leave a failed, unconfirmed result for the editor.
+					self.server_admin.error =
+						Some("Could not confirm the nickname change; reload and check");
+					self.server_admin.needs_refresh = true;
+				}
 			} else {
 				if !self.can_open_emoji_settings(guild) {
 					self.server_admin.emojis = None;
@@ -4380,6 +4521,11 @@ impl State {
 				if !self.can_open_role_settings(guild) {
 					self.server_admin.roles = None;
 					self.server_admin.selected_role = None;
+				}
+				if !self.can_open_sticker_settings(guild) {
+					// Sticker data follows its own grant, not the shared view's lifetime: a
+					// nickname-only moderator must not retain a loaded expressions catalog.
+					self.server_admin.stickers = None;
 				}
 			}
 		}
@@ -4475,7 +4621,7 @@ impl State {
 			self.invalidate_messaging_permissions(Some(failure));
 			self.interrupt_own_profile();
 			self.interrupt_badge_settings();
-			self.local_game_activity = Default::default();
+			self.local_activities.clear();
 			self.cancel_message_actions();
 			if self.folders_pending {
 				self.folders_pending = false;
@@ -4513,6 +4659,8 @@ impl State {
 		self.interactions.reset();
 		self.search_target = None;
 		self.restore_scroll = false;
+		self.start_jump = false;
+		self.start_request = None;
 		self.request += 1;
 		self.history_pending = false;
 		self.history_after = None;
@@ -4583,15 +4731,18 @@ impl Event {
 		size_of::<Self>()
 			+ match self {
 				Self::Interaction(event) => event.bytes(),
-				Self::ApplicationCommands { result, .. } => result.as_ref().map_or(0, |commands| {
-					commands.capacity() * size_of::<model::application_commands::Command>()
-						+ commands
-							.iter()
-							.map(|command| {
-								command.bytes() - size_of::<model::application_commands::Command>()
-							})
-							.sum::<usize>()
-				}),
+				Self::ApplicationCommands { result, .. } => {
+					result.as_ref().map_or(0, |(commands, _)| {
+						commands.capacity() * size_of::<model::application_commands::Command>()
+							+ commands
+								.iter()
+								.map(|command| {
+									command.bytes()
+										- size_of::<model::application_commands::Command>()
+								})
+								.sum::<usize>()
+					})
+				}
 				Self::Startup(startup) => startup.bytes(),
 				Self::MessagingPermissions { result, .. } => result
 					.as_ref()
@@ -4769,6 +4920,10 @@ impl Event {
 				Self::Reactions(reactions::Event::Read { result, .. }) => {
 					result.as_ref().map_or(0, |r| model::reaction_bytes(r))
 				}
+				Self::PollVoters(page) => page.result.as_ref().map_or(0, |users| {
+					users.capacity() * size_of::<User>()
+						+ users.iter().map(User::heap_bytes).sum::<usize>()
+				}),
 				Self::GuildJoined(guild) => guild.bytes(),
 				Self::Invite { code, result } => {
 					code.capacity() + result.as_ref().map_or(0, |embed| embed.bytes())
@@ -4948,6 +5103,138 @@ mod tests {
 			.unwrap();
 	}
 	#[test]
+	fn boost_tier_raises_the_upload_limit_in_its_guild_only() {
+		const MIB: u64 = 1024 * 1024;
+		let mut state = State {
+			guilds: vec![
+				Guild {
+					premium_tier: Some(2),
+					premium_subscription_count: Some(7),
+					premium_progress_bar_enabled: Some(true),
+					default_message_notifications: None,
+					stickers: None,
+					emojis: None,
+					id: Id(10),
+					name: "Level two".into(),
+					icon: None,
+					banner: None,
+				},
+				Guild {
+					premium_tier: Some(3),
+					premium_subscription_count: Some(500),
+					premium_progress_bar_enabled: Some(false),
+					default_message_notifications: None,
+					stickers: None,
+					emojis: None,
+					id: Id(11),
+					name: "Level three".into(),
+					icon: None,
+					banner: None,
+				},
+			],
+			channels: vec![
+				Channel {
+					id: Id(20),
+					guild: Some(Id(10)),
+					parent_id: None,
+					kind: 0,
+					position: 0,
+					name: "synthetic".into(),
+					recipients: vec![],
+					last_message: None,
+					icon: None,
+					member_list_id: None,
+					message_count: None,
+					user_limit: None,
+					slowmode: 0,
+					tags: None,
+					owner: None,
+				},
+				Channel {
+					id: Id(21),
+					guild: Some(Id(11)),
+					parent_id: None,
+					kind: 0,
+					position: 0,
+					name: "synthetic".into(),
+					recipients: vec![],
+					last_message: None,
+					icon: None,
+					member_list_id: None,
+					message_count: None,
+					user_limit: None,
+					slowmode: 0,
+					tags: None,
+					owner: None,
+				},
+				Channel {
+					id: Id(22),
+					guild: None,
+					parent_id: None,
+					kind: 1,
+					position: 0,
+					name: "Synthetic DM".into(),
+					recipients: vec![],
+					last_message: None,
+					icon: None,
+					member_list_id: None,
+					message_count: None,
+					user_limit: None,
+					slowmode: 0,
+					tags: None,
+					owner: None,
+				},
+			],
+			..State::default()
+		};
+		// Free account: server band lifts the cap in guild channels, DM stays at 20 MiB.
+		assert_eq!(state.upload_limit_in(Id(20)), 50 * MIB);
+		assert_eq!(state.upload_limit_in(Id(21)), 100 * MIB);
+		assert_eq!(state.upload_limit_in(Id(22)), 20 * MIB);
+		// Full Nitro: account band (1 GiB) is never lowered by a server tier.
+		state.premium_type = 2;
+		assert_eq!(state.upload_limit_in(Id(20)), 1024 * MIB);
+		// A GuildChanged patch updates tier/count/bar and validates them.
+		apply(
+			&mut state,
+			Event::GuildChanged(GuildPatch {
+				banner: Patch::Absent,
+				default_message_notifications: Patch::Absent,
+				id: Id(10),
+				name: Patch::Absent,
+				icon: Patch::Absent,
+				premium_tier: Patch::Value(9),
+				premium_subscription_count: Patch::Value(2_000_000),
+				premium_progress_bar_enabled: Patch::Null,
+			}),
+		);
+		// Out-of-range *values* reaching client-core still clear (protocol maps
+		// flat out-of-range to Absent before this point; nested clears as Null).
+		let guild = state.guild(Id(10)).unwrap();
+		assert_eq!(guild.premium_tier, None);
+		assert_eq!(guild.premium_subscription_count, None);
+		assert_eq!(guild.premium_progress_bar_enabled, None);
+		// Absent patches (the flat-invalid protocol mapping) keep stored values.
+		apply(
+			&mut state,
+			Event::GuildChanged(GuildPatch {
+				banner: Patch::Absent,
+				default_message_notifications: Patch::Absent,
+				id: Id(11),
+				name: Patch::Absent,
+				icon: Patch::Absent,
+				premium_tier: Patch::Absent,
+				premium_subscription_count: Patch::Absent,
+				premium_progress_bar_enabled: Patch::Absent,
+			}),
+		);
+		let guild = state.guild(Id(11)).unwrap();
+		assert_eq!(guild.premium_tier, Some(3));
+		assert_eq!(guild.premium_subscription_count, Some(500));
+		assert_eq!(guild.premium_progress_bar_enabled, Some(false));
+	}
+
+	#[test]
 	fn rate_limited_sends_stay_pending_and_raise_the_slow_down_notice() {
 		let mut state = State {
 			channels: vec![Channel {
@@ -4965,6 +5252,7 @@ mod tests {
 				member_list_id: None,
 				tags: None,
 				message_count: None,
+				owner: None,
 			}],
 			selected: Some(Id(1)),
 			auth: auth::AuthState::Authenticated,
@@ -5050,6 +5338,7 @@ mod tests {
 				member_list_id: None,
 				tags: None,
 				message_count: None,
+				owner: None,
 			}],
 			selected: Some(Id(1)),
 			auth: auth::AuthState::Authenticated,
@@ -5106,6 +5395,7 @@ mod tests {
 				member_list_id: None,
 				tags: None,
 				message_count: None,
+				owner: None,
 			}],
 			selected: Some(Id(1)),
 			auth: auth::AuthState::Authenticated,
@@ -5236,6 +5526,7 @@ mod tests {
 				member_list_id: None,
 				tags: None,
 				message_count: None,
+				owner: None,
 			}],
 			selected: Some(Id(1)),
 			auth: auth::AuthState::Authenticated,
@@ -5355,6 +5646,9 @@ mod tests {
 						name: "Synthetic".into(),
 						icon: None,
 						emojis: None,
+						premium_tier: None,
+						premium_subscription_count: None,
+						premium_progress_bar_enabled: None,
 					})
 					.collect(),
 				channels: [(10, 1, 0), (11, 1, 0), (12, 1, 2), (20, 2, 0), (30, 0, 1)]
@@ -5374,6 +5668,7 @@ mod tests {
 						member_list_id: None,
 						tags: None,
 						message_count: None,
+						owner: None,
 					})
 					.collect(),
 				..State::default()
@@ -5548,6 +5843,9 @@ mod tests {
 				name: "Synthetic".into(),
 				icon: None,
 				emojis: None,
+				premium_tier: None,
+				premium_subscription_count: None,
+				premium_progress_bar_enabled: None,
 			};
 			let mut state = State {
 				guilds: vec![guild(1)],
@@ -5591,6 +5889,7 @@ mod tests {
 				member_list_id: Some("known-list".into()),
 				tags: None,
 				message_count: None,
+				owner: None,
 			};
 			let mut state = State {
 				user: Some(message(1).author),
@@ -5603,6 +5902,9 @@ mod tests {
 					name: "Synthetic".into(),
 					icon: None,
 					emojis: None,
+					premium_tier: None,
+					premium_subscription_count: None,
+					premium_progress_bar_enabled: None,
 				}],
 				selected: Some(Id(1)),
 				auth: auth::AuthState::Authenticated,
@@ -5640,14 +5942,34 @@ mod tests {
 					kind: Patch::Absent,
 					message_count: Patch::Absent,
 					tags: Patch::Absent,
+					owner: Patch::Value(Id(4)),
 				}),
 			);
 			assert_eq!(state.channels[0].name, "Renamed");
+			assert_eq!(state.channels[0].owner, Some(Id(4)));
 			assert_eq!(state.channels[0].last_message, Some(Id(80)));
 			assert_eq!(
 				state.channels[0].member_list_id.as_deref(),
 				Some("known-list")
 			);
+			apply(
+				&mut state,
+				Event::ChannelChanged(ChannelPatch {
+					user_limit: Patch::Absent,
+					slowmode: Patch::Absent,
+					icon: model::Patch::Absent,
+					id: Id(1),
+					name: Patch::Absent,
+					last_message: Patch::Absent,
+					parent_id: Patch::Absent,
+					position: Patch::Absent,
+					kind: Patch::Absent,
+					message_count: Patch::Absent,
+					tags: Patch::Absent,
+					owner: Patch::Null,
+				}),
+			);
+			assert_eq!(state.channels[0].owner, None);
 			state.drafts.insert(Id(1), "Preserved draft".into());
 			state.history(None);
 			let old_request = state.request;
@@ -5756,6 +6078,7 @@ mod tests {
 				member_list_id: None,
 				tags: None,
 				message_count: None,
+				owner: None,
 			}],
 			gateway_connected: true,
 			auth: auth::AuthState::Authenticated,
@@ -5984,6 +6307,9 @@ mod tests {
 					name: "Synthetic".into(),
 					icon: None,
 					emojis: None,
+					premium_tier: None,
+					premium_subscription_count: None,
+					premium_progress_bar_enabled: None,
 				}],
 				..State::default()
 			};
@@ -6054,6 +6380,9 @@ mod tests {
 					name: "Synthetic".into(),
 					icon: None,
 					emojis: Some(vec![emoji.clone()]),
+					premium_tier: None,
+					premium_subscription_count: None,
+					premium_progress_bar_enabled: None,
 				})
 				.collect();
 			for guild in &mut guilds {
@@ -6099,6 +6428,9 @@ mod tests {
 				id: Id(2),
 				name: "Synthetic server".into(),
 				icon: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
+				premium_tier: None,
+				premium_subscription_count: None,
+				premium_progress_bar_enabled: None,
 			}],
 			..State::default()
 		};
@@ -6107,6 +6439,9 @@ mod tests {
 			&mut state,
 			Event::GuildChanged(GuildPatch {
 				banner: model::Patch::Absent,
+				premium_tier: model::Patch::Absent,
+				premium_subscription_count: model::Patch::Absent,
+				premium_progress_bar_enabled: model::Patch::Absent,
 				default_message_notifications: model::Patch::Absent,
 				id: Id(2),
 				name: Patch::Value("Renamed".into()),
@@ -6119,6 +6454,9 @@ mod tests {
 			&mut state,
 			Event::GuildChanged(GuildPatch {
 				banner: model::Patch::Absent,
+				premium_tier: model::Patch::Absent,
+				premium_subscription_count: model::Patch::Absent,
+				premium_progress_bar_enabled: model::Patch::Absent,
 				default_message_notifications: model::Patch::Absent,
 				id: Id(2),
 				name: Patch::Absent,
@@ -6131,6 +6469,9 @@ mod tests {
 			&mut state,
 			Event::GuildChanged(GuildPatch {
 				banner: model::Patch::Absent,
+				premium_tier: model::Patch::Absent,
+				premium_subscription_count: model::Patch::Absent,
+				premium_progress_bar_enabled: model::Patch::Absent,
 				default_message_notifications: model::Patch::Absent,
 				id: Id(2),
 				name: Patch::Absent,
@@ -6142,6 +6483,9 @@ mod tests {
 			&mut state,
 			Event::GuildChanged(GuildPatch {
 				banner: model::Patch::Absent,
+				premium_tier: model::Patch::Absent,
+				premium_subscription_count: model::Patch::Absent,
+				premium_progress_bar_enabled: model::Patch::Absent,
 				default_message_notifications: model::Patch::Absent,
 				id: Id(2),
 				name: Patch::Value("x".repeat(1024)),
@@ -6154,6 +6498,9 @@ mod tests {
 			&mut state,
 			Event::GuildChanged(GuildPatch {
 				banner: model::Patch::Absent,
+				premium_tier: model::Patch::Absent,
+				premium_subscription_count: model::Patch::Absent,
+				premium_progress_bar_enabled: model::Patch::Absent,
 				default_message_notifications: model::Patch::Absent,
 				id: Id(3),
 				name: Patch::Value("Unknown".into()),
@@ -6165,6 +6512,9 @@ mod tests {
 			generation: state.generation + 1,
 			event: Event::GuildChanged(GuildPatch {
 				banner: model::Patch::Absent,
+				premium_tier: model::Patch::Absent,
+				premium_subscription_count: model::Patch::Absent,
+				premium_progress_bar_enabled: model::Patch::Absent,
 				default_message_notifications: model::Patch::Absent,
 				id: Id(2),
 				name: Patch::Value("Late event".into()),
@@ -6187,6 +6537,9 @@ mod tests {
 					name: "Synthetic".into(),
 					icon: None,
 					emojis: None,
+					premium_tier: None,
+					premium_subscription_count: None,
+					premium_progress_bar_enabled: None,
 				}],
 				..State::default()
 			};
@@ -6205,6 +6558,7 @@ mod tests {
 				member_list_id: None,
 				tags: None,
 				message_count: None,
+				owner: None,
 			};
 			apply(&mut state, Event::ChannelCreated(channel.clone()));
 			apply(&mut state, Event::ChannelCreated(channel));
@@ -6223,6 +6577,7 @@ mod tests {
 					kind: Patch::Absent,
 					message_count: Patch::Absent,
 					tags: Patch::Absent,
+					owner: Patch::Absent,
 				}),
 			);
 			assert_eq!(state.channels[0].parent_id, None);
@@ -6245,6 +6600,7 @@ mod tests {
 					kind: Patch::Value(4),
 					message_count: Patch::Absent,
 					tags: Patch::Absent,
+					owner: Patch::Absent,
 				}),
 			);
 			assert!(state.selected.is_none());
@@ -6270,6 +6626,7 @@ mod tests {
 						member_list_id: None,
 						tags: None,
 						message_count: None,
+						owner: None,
 					}),
 				);
 			}
@@ -6297,6 +6654,7 @@ mod tests {
 					member_list_id: None,
 					tags: None,
 					message_count: None,
+					owner: None,
 				}],
 				..State::default()
 			};
@@ -6490,6 +6848,7 @@ mod tests {
 				member_list_id: None,
 				tags: None,
 				message_count: None,
+				owner: None,
 			}],
 			..State::default()
 		};
@@ -6632,6 +6991,7 @@ mod tests {
 			member_list_id: None,
 			tags: None,
 			message_count: None,
+			owner: None,
 		};
 		let guild = Guild {
 			banner: None,
@@ -6641,6 +7001,9 @@ mod tests {
 			name: "Synthetic".into(),
 			icon: None,
 			emojis: None,
+			premium_tier: None,
+			premium_subscription_count: None,
+			premium_progress_bar_enabled: None,
 		};
 		let user = message(1).author;
 		let mut state = State {
@@ -6725,6 +7088,7 @@ mod tests {
 				recipients: vec![],
 				last_message: None,
 				icon: None,
+				owner: None,
 				member_list_id: None,
 				tags: None,
 				message_count: None,
@@ -6886,6 +7250,7 @@ mod tests {
 						member_list_id: None,
 						tags: None,
 						message_count: None,
+						owner: None,
 					}],
 				},
 			);

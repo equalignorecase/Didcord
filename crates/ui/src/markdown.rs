@@ -473,6 +473,30 @@ pub(super) struct ChatLink {
 	pub message: Option<Id>,
 }
 
+/// Normalize a Discord app link (`discord://`, `discordapp://`) to the https form the
+/// shared parser understands. Discord has used hosted forms (`discord://discord.com/...`),
+/// hostless forms (`discord://channels/...`) and the legacy `discord://-/...` spelling.
+fn deep_link_scheme(input: &str) -> Option<String> {
+	let (scheme, rest) = input.split_once("://")?;
+	if !scheme.eq_ignore_ascii_case("discord") && !scheme.eq_ignore_ascii_case("discordapp") {
+		return None;
+	}
+	let (authority, path) = rest.split_once('/')?;
+	let hosted = ["discord.com", "discordapp.com"].iter().any(|host| {
+		authority.eq_ignore_ascii_case(host)
+			|| authority.eq_ignore_ascii_case(&format!("{host}:443"))
+	});
+	// A hostless link keeps its authority as the first path segment; anything that is not a
+	// Discord host then fails the route check instead of becoming an internal route.
+	let route = if hosted {
+		path.to_owned()
+	} else {
+		format!("{authority}/{path}")
+	};
+	let route = route.strip_prefix("-/").unwrap_or(&route);
+	Some(format!("https://discord.com/{route}"))
+}
+
 /// Recognize the raw route, before URL parsing can remove dot segments or escaped dots.
 /// Query/fragment text is preserved on the link but never changes the navigation identity.
 pub(super) fn discord_chat_link(input: &str) -> Option<ChatLink> {
@@ -483,6 +507,7 @@ pub(super) fn discord_chat_link(input: &str) -> Option<ChatLink> {
 	{
 		return None;
 	}
+	let input = deep_link_scheme(input).unwrap_or_else(|| input.to_owned());
 	let (scheme, rest) = input.split_once("://")?;
 	if !scheme.eq_ignore_ascii_case("https") {
 		return None;
@@ -651,6 +676,413 @@ pub(super) fn confirm_external_link_noting(
 /// Insert a newline before a closing ``` that ends a line of fenced content and after one that
 /// is followed by more text, so CommonMark sees the fence Discord would. A fence whose opening
 /// line already holds the closing run (` ```one line``` `) is left for the code-span path.
+/// Discord pairs emphasis across spaces just inside the closing run (`**100% **` bolds the
+/// number); CommonMark's flanking rules reject a closer preceded by whitespace.
+fn normalize_emphasis_spaces(input: &str) -> String {
+	let bytes = input.as_bytes();
+	let mut out = bytes.to_vec();
+	let mut openers: Vec<(u8, usize, bool)> = Vec::new();
+	let url_ranges = bare_url_ranges(input);
+	let mut url_index = 0;
+	let mut i = 0;
+	while i < bytes.len() {
+		if matches!(bytes[i], b'`' | b'~')
+			&& let Some(skip) = fenced_range_end(input, i)
+		{
+			openers.clear();
+			i = skip;
+			continue;
+		}
+		match bytes[i] {
+			b'\\' => i += 2,
+			b'\n' => {
+				if block_start_clears_openers(input, i + 1) {
+					openers.clear();
+				}
+				i += 1;
+			}
+			b'`' => {
+				let run = bytes[i..].iter().take_while(|b| **b == b'`').count();
+				let mut j = i + run;
+				let mut end = i + run;
+				while j < bytes.len() {
+					if bytes[j] == b'\n' && block_start_clears_openers(input, j + 1) {
+						break;
+					} else if bytes[j] == b'`' {
+						let close = bytes[j..].iter().take_while(|b| **b == b'`').count();
+						if close == run {
+							end = j + close;
+							break;
+						}
+						j += close;
+					} else {
+						j += 1;
+					}
+				}
+				i = end;
+			}
+			b'*' | b'~' => {
+				let delimiter = bytes[i];
+				let mut end = i;
+				while end < bytes.len() && bytes[end] == delimiter {
+					end += 1;
+				}
+				let len = end - i;
+				if delimiter == b'~' && len != 2 {
+					i = end;
+					continue;
+				}
+				while url_index < url_ranges.len() && url_ranges[url_index].1 <= i {
+					url_index += 1;
+				}
+				if url_ranges
+					.get(url_index)
+					.is_some_and(|(start, stop)| *start <= i && i < *stop)
+				{
+					i = end;
+					continue;
+				}
+				let prev = (i > 0).then(|| bytes[i - 1]);
+				let prev_char = input[..i].chars().next_back();
+				let next_char = input[end..].chars().next();
+				let mut remaining = len;
+				let shiftable_next =
+					next_char.is_none_or(|n| n.is_whitespace() || markdown_punctuation(n));
+				if matches!(prev, Some(b' ' | b'\t'))
+					&& shiftable_next
+					&& let Some(pos) = openers
+						.iter()
+						.rposition(|(c, l, intact)| *c == delimiter && *l == len && *intact)
+				{
+					let mut ws = i;
+					while ws > 0 && matches!(bytes[ws - 1], b' ' | b'\t') {
+						ws -= 1;
+					}
+					out[ws..end].rotate_left(i - ws);
+					openers.remove(pos);
+					remaining = 0;
+				} else if right_flanking(prev_char, next_char) {
+					while remaining > 0
+						&& let Some(pos) = openers.iter().rposition(|(c, _, _)| *c == delimiter)
+					{
+						let take = remaining.min(openers[pos].1);
+						openers[pos].1 -= take;
+						remaining -= take;
+						if openers[pos].1 == 0 {
+							openers.remove(pos);
+						} else {
+							openers[pos].2 = false;
+						}
+					}
+				}
+				if remaining > 0 && left_flanking(prev_char, next_char) {
+					let intact = if delimiter == b'~' {
+						remaining == 2
+					} else {
+						remaining <= 2
+					};
+					openers.push((delimiter, remaining, intact));
+				}
+				i = end;
+			}
+			_ => i += 1,
+		}
+	}
+	String::from_utf8(out).expect("ASCII swaps preserve UTF-8")
+}
+
+fn markdown_punctuation(c: char) -> bool {
+	c.is_ascii_punctuation() || (!c.is_alphanumeric() && !c.is_whitespace() && !c.is_control())
+}
+
+fn left_flanking(prev: Option<char>, next: Option<char>) -> bool {
+	next.is_some_and(|n| !n.is_whitespace())
+		&& (next.is_some_and(|n| !markdown_punctuation(n))
+			|| prev.is_none_or(|p| p.is_whitespace() || markdown_punctuation(p)))
+}
+
+fn right_flanking(prev: Option<char>, next: Option<char>) -> bool {
+	prev.is_some_and(|p| !p.is_whitespace())
+		&& (prev.is_some_and(|p| !markdown_punctuation(p))
+			|| next.is_none_or(|n| n.is_whitespace() || markdown_punctuation(n)))
+}
+
+fn bare_url_ranges(input: &str) -> Vec<(usize, usize)> {
+	let bytes = input.as_bytes();
+	let mut ranges = Vec::new();
+	let mut scanned = 0;
+	for word in input.split_whitespace() {
+		let Some(rel) = input[scanned..].find(word) else {
+			break;
+		};
+		let start = scanned + rel;
+		scanned = start + word.len();
+		if !word.contains(URL_MARKUP) {
+			continue;
+		}
+		let candidate = word.trim_start_matches(['(', '[', '{', '*', '_', '~', '|']);
+		let prefix = &word[..word.len() - candidate.len()];
+		let closing: String = prefix
+			.trim_start_matches(['(', '[', '{'])
+			.chars()
+			.rev()
+			.collect();
+		let candidate = candidate.strip_suffix(&closing).unwrap_or(candidate);
+		if candidate.contains('\\') {
+			continue;
+		}
+		if let Some(target) = bare_url(candidate) {
+			let start = start + prefix.len();
+			let url = &input[start..start + target.len()];
+			let unpunctuated = url
+				.trim_end_matches(|c: char| c.is_ascii_punctuation() && !URL_MARKUP.contains(&c));
+			let protected = unpunctuated.trim_end_matches(URL_CLOSERS).len();
+			if protected > 0 {
+				ranges.push((start, start + protected));
+			}
+		}
+	}
+	let mut at = 0;
+	while let Some(rel) = input[at..].find("](") {
+		let dest = at + rel + 2;
+		let mut start = dest;
+		while start < bytes.len() && matches!(bytes[start], b' ' | b'\t') {
+			start += 1;
+		}
+		if bytes.get(start) == Some(&b'<') {
+			match input[start + 1..].find('>') {
+				Some(close) => {
+					let span = &input[start + 1..start + 1 + close];
+					if span.contains('\n') {
+						at = start + 1;
+						continue;
+					}
+					ranges.push((start + 1, start + 1 + close));
+					at = start + 1 + close + 1;
+					continue;
+				}
+				None => break,
+			}
+		}
+		let mut depth = 0usize;
+		let mut stop = start;
+		while stop < bytes.len() {
+			match bytes[stop] {
+				b'\\' => {
+					if stop + 1 < bytes.len() {
+						stop += 1;
+					}
+				}
+				b'(' => depth += 1,
+				b')' => {
+					if depth == 0 {
+						break;
+					}
+					depth -= 1;
+				}
+				b' ' | b'\t' | b'\n' | b'\r' => break,
+				_ => {}
+			}
+			stop += 1;
+		}
+		let stop = stop.min(bytes.len());
+		if stop > start {
+			ranges.push((start, stop));
+		}
+		at = stop.max(dest);
+	}
+	let mut at = 0;
+	while let Some(rel) = input[at..].find('<') {
+		let start = at + rel;
+		let Some(close) = input[start + 1..].find('>') else {
+			break;
+		};
+		let span = &input[start + 1..start + 1 + close];
+		if span.contains("://") && !span.chars().any(|c| c.is_whitespace()) {
+			ranges.push((start + 1, start + 1 + close));
+		}
+		at = start + 1 + close + 1;
+	}
+	ranges.sort_unstable();
+	let mut merged: Vec<(usize, usize)> = Vec::new();
+	for range in ranges {
+		if let Some(last) = merged.last_mut()
+			&& range.0 < last.1
+		{
+			last.1 = last.1.max(range.1);
+		} else {
+			merged.push(range);
+		}
+	}
+	merged
+}
+
+fn indent_columns(indent: &str) -> usize {
+	let mut columns = 0;
+	for byte in indent.bytes() {
+		if byte == b'\t' {
+			columns += 4 - (columns % 4);
+		} else {
+			columns += 1;
+		}
+	}
+	columns
+}
+
+fn fenced_range_end(input: &str, at: usize) -> Option<usize> {
+	let bytes = input.as_bytes();
+	let line_start = bytes[..at]
+		.iter()
+		.rposition(|b| *b == b'\n')
+		.map_or(0, |p| p + 1);
+	let indent = &input[line_start..at];
+	if !indent.bytes().all(|b| matches!(b, b' ' | b'\t')) || indent_columns(indent) > 3 {
+		return None;
+	}
+	let marker = bytes[at];
+	let run = bytes[at..].iter().take_while(|b| **b == marker).count();
+	if run < 3 {
+		return None;
+	}
+	let info_end = input[at + run..]
+		.find('\n')
+		.map_or(input.len(), |n| at + run + n);
+	if marker == b'`' && input[at + run..info_end].contains('`') {
+		return None;
+	}
+	let mut pos = if info_end < input.len() {
+		info_end + 1
+	} else {
+		return Some(input.len());
+	};
+	while pos < input.len() {
+		let line_end = input[pos..].find('\n').map_or(input.len(), |n| pos + n);
+		let line = &input[pos..line_end];
+		let line = line.strip_suffix('\r').unwrap_or(line);
+		let ws = line
+			.bytes()
+			.take_while(|b| matches!(b, b' ' | b'\t'))
+			.count();
+		let rest = &line[ws..];
+		let close_run = rest.bytes().take_while(|b| *b == marker).count();
+		if indent_columns(&line[..ws]) <= 3
+			&& close_run >= run
+			&& rest[close_run..].bytes().all(|b| matches!(b, b' ' | b'\t'))
+		{
+			return Some(line_end);
+		}
+		pos = line_end + 1;
+	}
+	Some(input.len())
+}
+
+fn line_starts_block(body: &str) -> bool {
+	let hashes = body.bytes().take_while(|b| *b == b'#').count();
+	if (1..=6).contains(&hashes)
+		&& body[hashes..]
+			.chars()
+			.next()
+			.is_none_or(|c| c == ' ' || c == '\t')
+	{
+		return true;
+	}
+	if body.starts_with("-#")
+		&& body[2..]
+			.chars()
+			.next()
+			.is_none_or(|c| c == ' ' || c == '\t')
+	{
+		return true;
+	}
+	if body.starts_with("```") || body.starts_with("~~~") {
+		return true;
+	}
+	if matches!(body.as_bytes().first(), Some(b'-' | b'+' | b'*'))
+		&& body[1..]
+			.chars()
+			.next()
+			.is_none_or(|c| c == ' ' || c == '\t')
+	{
+		return true;
+	}
+	let digits = body.bytes().take_while(|b| b.is_ascii_digit()).count();
+	digits > 0
+		&& digits <= 9
+		&& matches!(body[digits..].chars().next(), Some('.' | ')'))
+		&& body[digits + 1..]
+			.chars()
+			.next()
+			.is_none_or(|c| c == ' ' || c == '\t')
+		&& body[..digits].parse::<u32>().ok() == Some(1)
+		&& body[digits + 1..].chars().any(|c| !c.is_whitespace())
+}
+
+fn block_start_clears_openers(input: &str, line_start: usize) -> bool {
+	if line_start >= input.len() {
+		return false;
+	}
+	let line_end = input[line_start..]
+		.find('\n')
+		.map_or(input.len(), |n| line_start + n);
+	let line = &input[line_start..line_end];
+	if line.trim().is_empty() {
+		return true;
+	}
+	let indent = line.len() - line.trim_start_matches(' ').len();
+	if indent > 3 {
+		return false;
+	}
+	let body = &line[indent..];
+	if body.starts_with('>') {
+		if line_start > 0 {
+			let before = &input[..line_start - 1];
+			let prev = before.rsplit('\n').next().unwrap_or(before);
+			let prev_indent = prev.len() - prev.trim_start_matches(' ').len();
+			let prev_body = &prev[prev_indent..];
+			if prev_indent <= 3 && prev_body.starts_with('>') {
+				let inner = body.trim_start_matches(['>', ' ', '\t']);
+				if !inner.is_empty() && !line_starts_block(inner) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+	line_starts_block(body)
+}
+
+/// Discord needs content after a bullet marker to read a list item; escape bare markers outside code.
+fn escape_bare_list_markers(input: &str) -> std::borrow::Cow<'_, str> {
+	if !input.contains(['-', '+', '*']) {
+		return std::borrow::Cow::Borrowed(input);
+	}
+	let mut markers = Vec::new();
+	let mut events = Parser::new_ext(input, Options::ENABLE_STRIKETHROUGH)
+		.into_offset_iter()
+		.peekable();
+	while let Some((event, range)) = events.next() {
+		if matches!(event, Event::Start(Tag::Item))
+			&& events.peek().is_some_and(|(next, next_range)| {
+				matches!(next, Event::End(TagEnd::Item)) && *next_range == range
+			}) && let Some(offset) = input[range.clone()].find(['-', '+', '*'])
+		{
+			markers.push(range.start + offset);
+		}
+	}
+	if markers.is_empty() {
+		return std::borrow::Cow::Borrowed(input);
+	}
+	let mut out = String::with_capacity(input.len() + markers.len());
+	let mut copied = 0;
+	for at in markers {
+		out.push_str(&input[copied..at]);
+		out.push('\\');
+		copied = at;
+	}
+	out.push_str(&input[copied..]);
+	std::borrow::Cow::Owned(out)
+}
+
 fn normalize_fences(input: &str) -> std::borrow::Cow<'_, str> {
 	let bytes = input.as_bytes();
 	let mut out: Option<String> = None;
@@ -878,6 +1310,8 @@ impl Formatted {
 		// the closing fence on its own line. Only inserted newlines differ from the source.
 		let normalized = normalize_fences(&source[..end]);
 		let normalized = escape_bare_quotes(&normalized);
+		let normalized = escape_bare_list_markers(&normalized);
+		let normalized = normalize_emphasis_spaces(&normalized);
 		let input: &str = &normalized;
 		let mut output = Self {
 			spans: Vec::new(),
@@ -2004,8 +2438,13 @@ impl Formatted {
 							)
 						});
 						let response = if let Some(asset) =
-							model::ImageShare::from_url(url).filter(|_| label != *url)
-						{
+							model::ImageShare::from_url(url).filter(|_| {
+								label != *url
+									&& !crate::folded_media::hidden(
+										ui.ctx(),
+										crate::folded_media::Kind::LinkedMedia,
+									)
+							}) {
 							Self::show_emoji(
 								&[(label.clone(), Style::default())],
 								ui,
@@ -3120,14 +3559,50 @@ impl Formatted {
 		roles: &[model::permissions::Role],
 		channels: &[model::Channel],
 	) -> Vec<PreviewEmoji> {
+		self.append_bounded_preview(job, ui, users, source, roles, channels, false)
+	}
+
+	/// Read-only chat-styled preview: use normal message text formatting
+	/// while preserving the existing bounded, inert preview parser.
+	pub(crate) fn append_chat_preview(
+		&self,
+		job: &mut LayoutJob,
+		ui: &egui::Ui,
+		users: &[model::User],
+		source: Option<&crate::mentions::MentionSource<'_>>,
+		roles: &[model::permissions::Role],
+		channels: &[model::Channel],
+	) -> Vec<PreviewEmoji> {
+		self.append_bounded_preview(job, ui, users, source, roles, channels, true)
+	}
+
+	#[allow(clippy::too_many_arguments)]
+	fn append_bounded_preview(
+		&self,
+		job: &mut LayoutJob,
+		ui: &egui::Ui,
+		users: &[model::User],
+		source: Option<&crate::mentions::MentionSource<'_>>,
+		roles: &[model::permissions::Role],
+		channels: &[model::Channel],
+		chat_style: bool,
+	) -> Vec<PreviewEmoji> {
 		let colors = crate::design::palette(ui);
 		let muted = TextFormat {
-			font_id: FontId::proportional(PREVIEW_TEXT_SIZE),
+			font_id: if chat_style {
+				egui::TextStyle::Body.resolve(ui.style())
+			} else {
+				FontId::proportional(PREVIEW_TEXT_SIZE)
+			},
 			color: colors.muted,
 			..Default::default()
 		};
 		let pill = TextFormat {
-			font_id: FontId::proportional(PREVIEW_TEXT_SIZE),
+			font_id: if chat_style {
+				egui::TextStyle::Body.resolve(ui.style())
+			} else {
+				FontId::proportional(PREVIEW_TEXT_SIZE)
+			},
 			color: colors.mention_text,
 			background: colors.mention_bg,
 			background_corner_radius: INLINE_PLATE_RADIUS,
@@ -3223,14 +3698,27 @@ impl Formatted {
 			} else {
 				let normalized: String = text
 					.chars()
-					.map(|c| if matches!(c, '\n' | '\r') { ' ' } else { c })
+					.map(|c| {
+						if !chat_style && matches!(c, '\n' | '\r') {
+							' '
+						} else {
+							c
+						}
+					})
 					.collect();
 				let display = if !style.code {
 					Self::clean_custom_emojis(&normalized)
 				} else {
 					normalized
 				};
-				(display, muted.clone())
+				(
+					display,
+					if chat_style {
+						Self::format(ui, style)
+					} else {
+						muted.clone()
+					},
+				)
 			};
 			let mut cut_end = 0;
 			let mut taken_chars = 0;
@@ -3986,6 +4474,46 @@ mod tests {
 			})
 		);
 		assert_eq!(
+			discord_chat_link("discord://discord.com/channels/1/2/3"),
+			Some(ChatLink {
+				guild: Some(Id(1)),
+				channel: Id(2),
+				message: Some(Id(3))
+			})
+		);
+		assert_eq!(
+			discord_chat_link("discordapp://discordapp.com/channels/@me/2/"),
+			Some(ChatLink {
+				guild: None,
+				channel: Id(2),
+				message: None
+			})
+		);
+		assert_eq!(
+			discord_chat_link("discord://channels/1/2/3"),
+			Some(ChatLink {
+				guild: Some(Id(1)),
+				channel: Id(2),
+				message: Some(Id(3))
+			})
+		);
+		assert_eq!(
+			discord_chat_link("discord://-/channels/1/2/3"),
+			Some(ChatLink {
+				guild: Some(Id(1)),
+				channel: Id(2),
+				message: Some(Id(3))
+			})
+		);
+		assert_eq!(
+			discord_chat_link("discord://discord.com:443/channels/1/2?jump=1#message"),
+			Some(ChatLink {
+				guild: Some(Id(1)),
+				channel: Id(2),
+				message: None
+			})
+		);
+		assert_eq!(
 			discord_chat_link("https://discord.com/channels/10/20/30?jump=1#message"),
 			Some(ChatLink {
 				guild: Some(Id(10)),
@@ -4019,6 +4547,46 @@ mod tests {
 		);
 		for target in [
 			"http://discord.com/channels/1/2",
+			"discord://evil.example/channels/1/2",
+			"discord://discord.com.evil/channels/1/2",
+			"discord://discord.com@evil.example/channels/1/2",
+			"discord://user@discord.com/channels/1/2",
+			"discord://discord.com:444/channels/1/2",
+			"discord://discord.gg/channels/1/2",
+			"discord://discord.com/invite/example",
+			"discord://discord.com/channels/1",
+			"discord://discord.com/channels/1/2/3/4",
+			"discord://discord.com/channels/0/2",
+			"discord://discord.com/channels/1/0",
+			"discord://discord.com/channels/1/2/0",
+			"discord://discord.com/channels/1/+2",
+			"discord://discord.com/channels/1/18446744073709551616",
+			"discord://discord.com/channels/1/%32",
+			"discord://discord.com/channels/1/2\n",
+			"discord://discord.com\\channels/1/2",
+			"discord://discord.com./channels/1/2/3",
+			"discord://discord.com:0443/channels/1/2/3",
+			"discord://discord.com:443:443/channels/1/2/3",
+			"discord://discord.com/CHANNELS/1/2/3",
+			"discord://discord.com/channels/@ME/2/3",
+			"discord://discord.com/channels/01/2/3",
+			"discord://discord.com/channels/1/02/3",
+			"discord://discord.com/channels/1/2/03",
+			"discord://discord.com/channels/1/2//",
+			"discord://discord.com/channels/1//2/3",
+			"discord://discord.com//channels/1/2/3",
+			"discord://discord.com/channels/1/2/3/extra?jump=1",
+			"discord://discord.com/not/../channels/10/20/30?x",
+			"discord://discord.com/./channels/1/2/3",
+			"discord://discord.com/channels/1/4/../2/3",
+			"discord://discord.com/channels/1/%2e/2/3",
+			"discord://discord.com/not/%2e%2e/channels/10/20/30#message",
+			"discord://discord.com/channels/1/2/3/%2E%2E",
+			"discord://discord.com/channels/1/%2F2/3",
+			"discord://discord%2Ecom/channels/1/2/3",
+			"discord://discord.com/channels/1/２/3",
+			"discord://discord.com/channels/1/2/3?q=%",
+			"discord://discord.com/channels/1/2/3#%zz",
 			"https://discord.com.evil.example/channels/1/2",
 			"https://evil.discord.com/channels/1/2",
 			"https://discord.gg/channels/1/2",
@@ -4086,6 +4654,7 @@ mod tests {
 				message_count: None,
 				icon: None,
 				last_message: None,
+				owner: None,
 			};
 			assert_eq!(
 				discord_url(&channel, None).as_deref(),
@@ -5036,6 +5605,7 @@ mod tests {
 			tags: None,
 			message_count: None,
 			icon: None,
+			owner: None,
 		})
 		.collect();
 		for id in [1, 2, 3, 4, 5] {
@@ -6434,6 +7004,7 @@ mod tests {
 					tags: None,
 					message_count: None,
 					icon: None,
+					owner: None,
 				}];
 				let parsed = Formatted::parse(&format!("مرحبا <#{id}> نهاية"));
 				let channel = std::cell::RefCell::new(None);
@@ -6831,6 +7402,7 @@ mod tests {
 			tags: None,
 			message_count: None,
 			icon: None,
+			owner: None,
 		}];
 		let users = [model::User {
 			id: Id(42),

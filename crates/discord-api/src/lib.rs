@@ -1423,11 +1423,14 @@ impl DiscordApi {
 			Command::ApplicationCommands {
 				channel,
 				guild,
+				channel_index,
 				request,
 			} => Event::ApplicationCommands {
 				channel,
 				request,
-				result: self.application_commands(channel, guild).await,
+				result: self
+					.application_commands(channel, guild, channel_index)
+					.await,
 			},
 			Command::Interaction(request) => {
 				Event::Interaction(client_core::interactions::Event::Submitted {
@@ -1864,6 +1867,35 @@ impl DiscordApi {
 					result: result.map(Box::new),
 				})
 			}
+			Command::PollVoters(request) => {
+				let path = poll_voters_path(
+					request.channel,
+					request.message,
+					request.answer,
+					request.after,
+				);
+				let result = match path {
+					Some(path) => self
+						.request(Method::GET, &path, None)
+						.await
+						.and_then(|bytes| {
+							let page = decode::<discord_protocol::polls::Voters>(&bytes)
+								.map_err(|_| Failure::Protocol)?;
+							if page.users.len() > client_core::reactions::REACTION_USER_PAGE {
+								return Err(Failure::Protocol);
+							}
+							Ok(page.users.into_iter().map(UserDto::into_model).collect())
+						}),
+					None => Err(Failure::Protocol),
+				};
+				Event::PollVoters(client_core::polls::VotersPage {
+					channel: request.channel,
+					message: request.message,
+					answer: request.answer,
+					request: request.request,
+					result,
+				})
+			}
 			Command::Reactions(command) => {
 				use client_core::reactions::{Command as R, Event as E};
 				Event::Reactions(match command {
@@ -1961,21 +1993,22 @@ impl DiscordApi {
 				with_mutuals,
 				cosmetics,
 			} => {
-				let mut path = format!(
-					"/users/{user}/profile?with_mutual_guilds={with_mutuals}&with_mutual_friends={with_mutuals}&with_mutual_friends_count=false"
-				);
-				if let Some(guild) = guild {
-					path.push_str(&format!("&guild_id={guild}"));
-				}
 				let result = async {
-					let bytes = self
-						.request_limited(Method::GET, &path, None, profile::MAX_PROFILE_WIRE)
-						.await?;
-					let mut profile = profile::decode_profile(&bytes, guild, with_mutuals)
-						.map_err(|_| Failure::Protocol)?;
-					if profile.user.id != user {
-						return Err(Failure::Protocol);
-					}
+					let mut profile = match self.fetch_profile(user, guild, with_mutuals).await {
+						Ok(profile) => profile,
+						// A guild-scoped read can fail for someone no longer in that server
+						// (or with no mutual server); the global card is still fetchable.
+						// Only a refused or unreadable answer: a block or outage must not send
+						// a second request.
+						Err(failure)
+							if guild.is_some()
+								&& matches!(failure, Failure::Forbidden | Failure::Protocol) =>
+						{
+							// The fallback's own failure is the current, actionable one.
+							self.fetch_profile(user, None, with_mutuals).await?
+						}
+						Err(failure) => return Err(failure),
+					};
 					// Optional names/artwork must not hold the entire profile behind slow reads
 					// or a shared service cooldown. Dropping these reads is safe: they never write.
 					let effect = profile.effect_sku.filter(|_| cosmetics.effects);
@@ -2241,6 +2274,33 @@ impl DiscordApi {
 						Method::PATCH,
 						&format!("/channels/{channel}/messages/{message}"),
 						Some(body),
+					)
+					.await
+					.and_then(|bytes| {
+						decode::<MessageDto>(&bytes)
+							.map(MessageDto::into_model)
+							.map_err(|_| Failure::Ambiguous)
+					});
+				Event::Edited {
+					request,
+					channel,
+					message,
+					result,
+				}
+			}
+			Command::ClearEmbeds {
+				request,
+				channel,
+				message,
+				flags,
+			} => {
+				// The message keeps its text; embeds are dropped. `flags` already carries
+				// every previously set bit OR SUPPRESS_EMBEDS, as Edit Message requires.
+				let result = self
+					.request(
+						Method::PATCH,
+						&format!("/channels/{channel}/messages/{message}"),
+						Some(serde_json::json!({"flags": flags})),
 					)
 					.await
 					.and_then(|bytes| {
@@ -2743,6 +2803,21 @@ fn reaction_users_path(
 	let mut path = reaction_path(channel, message, emoji)?;
 	path.truncate(path.len() - "/@me".len());
 	path.push_str("?limit=100");
+	if let Some(after) = after {
+		path.push_str(&format!("&after={after}"));
+	}
+	Some(path)
+}
+fn poll_voters_path(
+	channel: model::Id,
+	message: model::Id,
+	answer: u32,
+	after: Option<model::Id>,
+) -> Option<String> {
+	if channel.0 == 0 || message.0 == 0 || answer == 0 {
+		return None;
+	}
+	let mut path = format!("/channels/{channel}/polls/{message}/answers/{answer}?limit=100");
 	if let Some(after) = after {
 		path.push_str(&format!("&after={after}"));
 	}
@@ -3356,6 +3431,86 @@ mod tests {
 			.await
 			.unwrap();
 		}
+	}
+	#[tokio::test]
+	async fn clear_embeds_patches_suppress_flag_and_returns_edited_message() {
+		use tokio::{
+			io::{AsyncReadExt, AsyncWriteExt},
+			net::TcpListener,
+		};
+		tokio::time::timeout(Duration::from_secs(10), async {
+			let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+			let mut api = DiscordApi::new(Arc::new(
+				SessionSecret::from_owner_input("SYNTHETIC_CLEAR_EMBEDS_TOKEN".into()).unwrap(),
+			))
+			.unwrap();
+			api.base = format!("http://{}", listener.local_addr().unwrap());
+			let server = tokio::spawn(async move {
+				let (mut socket, _) = listener.accept().await.unwrap();
+				let mut request = Vec::new();
+				loop {
+					let mut bytes = [0; 1024];
+					let count = socket.read(&mut bytes).await.unwrap();
+					assert!(count > 0);
+					request.extend_from_slice(&bytes[..count]);
+					assert!(request.len() < 4096);
+					let Some(headers_end) = request.windows(4).position(|w| w == b"\r\n\r\n") else {
+						continue;
+					};
+					let headers = std::str::from_utf8(&request[..headers_end]).unwrap();
+					let length = headers
+						.lines()
+						.find_map(|line| {
+							line.to_ascii_lowercase()
+								.strip_prefix("content-length: ")
+								.and_then(|value| value.parse::<usize>().ok())
+						})
+						.unwrap();
+					if request.len() >= headers_end + 4 + length {
+						assert!(
+							headers.starts_with("PATCH /channels/20/messages/100 HTTP/1.1\r\n")
+						);
+						assert_eq!(
+							&request[headers_end + 4..headers_end + 4 + length],
+							br#"{"flags":36}"#
+						);
+						break;
+					}
+				}
+				let body = r#"{"id":"100","channel_id":"20","author":{"id":"1","username":"Synthetic"},"content":"https://example.invalid","flags":36,"embeds":[]}"#;
+				socket
+					.write_all(
+						format!(
+							"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+							body.len()
+						)
+						.as_bytes(),
+					)
+					.await
+					.unwrap();
+			});
+			let event = api
+				.execute(Command::ClearEmbeds {
+					request: 7,
+					channel: model::Id(20),
+					message: model::Id(100),
+					// HAS_THREAD (32) already set on the message, plus SUPPRESS_EMBEDS.
+					flags: 36,
+				})
+				.await;
+			assert!(matches!(
+				&event,
+				Event::Edited {
+					request: 7,
+					channel: model::Id(20),
+					message: model::Id(100),
+					result: Ok(updated),
+				} if updated.flags == 36 && updated.embeds_suppressed && updated.embeds.is_empty()
+			));
+			server.await.unwrap();
+		})
+		.await
+		.unwrap();
 	}
 	#[tokio::test]
 	async fn history_after_includes_zero_and_rejects_combined_cursors() {
@@ -4014,6 +4169,68 @@ mod tests {
 		));
 		server.await.unwrap();
 		assert_eq!(api.requests.available_permits(), 4);
+	}
+	#[tokio::test]
+	async fn guild_scoped_profile_failure_falls_back_to_global_profile() {
+		let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let mut api = DiscordApi::new(Arc::new(
+			SessionSecret::from_owner_input("SYNTHETIC_FALLBACK_TOKEN".into()).unwrap(),
+		))
+		.unwrap();
+		api.base = format!("http://{}", listener.local_addr().unwrap());
+		let server = tokio::spawn(async move {
+			let replies = [
+				(
+					"guild_id=2",
+					"403 Forbidden",
+					"{\"message\":\"Missing Permissions\",\"code\":50001}",
+				),
+				(
+					"guilds=true&with_mutual_friends=true&with_mutual_friends_count=false HTTP/1.1",
+					"200 OK",
+					"{\"user\":{\"id\":\"5\",\"username\":\"Synthetic\"},\"user_profile\":{\"bio\":\"About\"},\"mutual_guilds\":null,\"mutual_friends\":null}",
+				),
+				("GET /users/5/badges", "404 Not Found", "{\"code\":0}"),
+			];
+			for (needle, status, body) in replies {
+				let (mut stream, _) = listener.accept().await.unwrap();
+				let mut buffer = [0; 4096];
+				let n = stream.read(&mut buffer).await.unwrap();
+				let request = std::str::from_utf8(&buffer[..n]).unwrap();
+				assert!(request.contains(needle), "{request}");
+				stream
+					.write_all(
+						format!(
+							"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+							body.len()
+						)
+						.as_bytes(),
+					)
+					.await
+					.unwrap();
+			}
+		});
+		let event = api
+			.execute(Command::Profile {
+				user: model::Id(5),
+				guild: Some(model::Id(2)),
+				request: 3,
+				with_mutuals: true,
+				cosmetics: Default::default(),
+			})
+			.await;
+		let Event::Profile {
+			result: Ok(profile),
+			..
+		} = event
+		else {
+			panic!("global fallback profile expected");
+		};
+		assert_eq!(profile.user.id, model::Id(5));
+		assert!(profile.guild.is_none());
+		assert_eq!(profile.bio, "About");
+		assert!(!profile.limited && !profile.edit_incomplete);
+		server.await.unwrap();
 	}
 	#[tokio::test]
 	async fn explicit_dm_ring_and_decline_use_only_scoped_routes() {
@@ -4715,6 +4932,85 @@ mod tests {
 			usable_delay([Some(0.0), Some(-1.0), Some(f64::NAN), Some(120.0)]),
 			Some(120.0)
 		);
+	}
+
+	#[tokio::test]
+	async fn poll_voters_read_uses_answer_route_and_wrapped_users() {
+		use tokio::{
+			io::{AsyncReadExt, AsyncWriteExt},
+			net::TcpListener,
+		};
+		let user = |id: u64| format!(r#"{{"id":"{id}","username":"Synthetic"}}"#);
+		let oversized = (1..=101).map(user).collect::<Vec<_>>().join(",");
+		for (body, accepted) in [
+			(format!(r#"{{"users":[{}]}}"#, user(9)), true),
+			(format!("[{}]", user(9)), false),
+			(format!(r#"{{"users":[{oversized}]}}"#), false),
+		] {
+			tokio::time::timeout(Duration::from_secs(5), async {
+				let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+				let mut api = DiscordApi::new(Arc::new(
+					SessionSecret::from_owner_input("SYNTHETIC_POLL_VOTERS_TOKEN".into()).unwrap(),
+				))
+				.unwrap();
+				api.base = format!("http://{}", listener.local_addr().unwrap());
+				let server = tokio::spawn(async move {
+					let (mut socket, _) = listener.accept().await.unwrap();
+					let mut request = Vec::new();
+					while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+						let mut bytes = [0; 1024];
+						let n = socket.read(&mut bytes).await.unwrap();
+						assert!(n > 0 && request.len() < 64 * 1024);
+						request.extend_from_slice(&bytes[..n]);
+					}
+					let request = String::from_utf8(request).unwrap();
+					assert!(
+						request.starts_with(
+							"GET /channels/1/polls/2/answers/3?limit=100&after=4 HTTP/1.1\r\n"
+						),
+						"{request}"
+					);
+					socket
+						.write_all(
+							format!(
+								"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+								body.len()
+							)
+							.as_bytes(),
+						)
+						.await
+						.unwrap();
+				});
+				let event = api
+					.execute(Command::PollVoters(client_core::polls::VotersRequest {
+						channel: model::Id(1),
+						message: model::Id(2),
+						answer: 3,
+						after: Some(model::Id(4)),
+						request: 7,
+					}))
+					.await;
+				let Event::PollVoters(page) = event else {
+					panic!("a voters read produced another event")
+				};
+				assert_eq!(
+					(page.channel, page.message, page.answer, page.request),
+					(model::Id(1), model::Id(2), 3, 7)
+				);
+				// Checked before joining the server, which waits forever if nothing was sent.
+				if accepted {
+					assert!(
+						matches!(&page.result, Ok(users) if users.len() == 1 && users[0].id == model::Id(9)),
+						"wrapped voters were not decoded"
+					);
+				} else {
+					assert!(matches!(page.result, Err(Failure::Protocol)));
+				}
+				server.await.unwrap();
+			})
+			.await
+			.unwrap();
+		}
 	}
 
 	#[tokio::test]

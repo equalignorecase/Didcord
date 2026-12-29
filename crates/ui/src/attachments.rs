@@ -168,6 +168,35 @@ pub fn loading_card(ui: &mut egui::Ui) {
 	);
 }
 
+/// Paints the classic Discord-style dark scrim and centered "SPOILER" pill over blurred media.
+pub(crate) fn paint_spoiler_overlay(ui: &egui::Ui, rect: Rect, radius: u8, hovered: bool) {
+	let scrim = if hovered {
+		egui::Color32::from_black_alpha(64)
+	} else {
+		egui::Color32::from_black_alpha(96)
+	};
+	let painter = ui.painter().with_clip_rect(rect);
+	painter.rect_filled(rect, radius, scrim);
+
+	let label = crate::i18n::translate("attachments-spoiler-label").to_uppercase();
+	let font = egui::FontId::new(12.5, design::semibold_family(ui.ctx()));
+	let galley = painter.layout_no_wrap(label, font, egui::Color32::WHITE);
+	let pad = egui::vec2(14.0, 6.0);
+	let pill_size = (galley.size() + pad * 2.0).min(rect.size());
+	let pill_rect = Rect::from_center_size(rect.center(), pill_size);
+	let pill_fill = if hovered {
+		egui::Color32::from_black_alpha(220)
+	} else {
+		egui::Color32::from_black_alpha(185)
+	};
+	painter.rect_filled(pill_rect, pill_size.y * 0.5, pill_fill);
+	painter.galley(
+		pill_rect.center() - galley.size() * 0.5,
+		galley,
+		egui::Color32::WHITE,
+	);
+}
+
 /// Card for a file that will be uploaded with the next message. Returns `true` when the user
 /// asks to remove it.
 pub fn pending_card(
@@ -336,7 +365,16 @@ pub fn show(
 		demo,
 		surface,
 		card_surface,
+		None,
 	);
+}
+
+/// Whether an uploaded image or video is still folded, so nothing may load it yet.
+pub(crate) fn folded(ctx: &egui::Context, message: Id, attachment: &Attachment) -> bool {
+	(attachment.is_image() || attachment.is_video())
+		&& crate::folded_media::folded(ctx, crate::folded_media::Kind::Attachment, message, || {
+			crate::folded_media::Item::Attachment(attachment.id)
+		})
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -353,9 +391,14 @@ pub(crate) fn show_subset(
 	demo: bool,
 	surface: &mut crate::select::Surface,
 	card_surface: design::MessageCardSurface,
+	mut spoiler_reveals: Option<&mut Vec<Id>>,
 ) {
-	for group in attachments.chunk_by(|a, b| a.is_image() == b.is_image()) {
-		if group[0].is_image() {
+	// A folded image or video draws as its file card until the reader opens it.
+	let ctx = ui.ctx().clone();
+	let folded = |a: &Attachment| folded(&ctx, message.id, a);
+	let inline_image = |a: &Attachment| a.is_image() && !folded(a);
+	for group in attachments.chunk_by(|a, b| inline_image(a) == inline_image(b)) {
+		if inline_image(&group[0]) {
 			let (columns, size) = image_layout(group.len(), ui.available_width());
 			ui.scope(|ui| {
 				ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
@@ -363,6 +406,33 @@ pub(crate) fn show_subset(
 					ui.horizontal_top(|ui| {
 						for attachment in row {
 							ui.push_id(("attachment", attachment.id), |ui| {
+								let concealed =
+									spoiler_reveals.as_deref().is_some_and(|revealed| {
+										crate::embeds::attachment_spoiler(attachment)
+											&& !revealed.contains(&attachment.id)
+									});
+								if concealed {
+									let response = images.show_spoiler_media(
+										ui,
+										&attachment.media,
+										artwork_size(attachment, size),
+										demo,
+										if columns == 3 {
+											Surface::Banner
+										} else {
+											Surface::Inline
+										},
+									);
+									surface.keep(&response);
+									if response.clicked()
+										&& let Some(revealed) = spoiler_reveals.as_deref_mut()
+										&& !revealed.contains(&attachment.id)
+										&& revealed.len() < model::MAX_ATTACHMENTS
+									{
+										revealed.push(attachment.id);
+									}
+									return;
+								}
 								let image = images
 									.show_media(
 										ui,
@@ -434,10 +504,50 @@ pub(crate) fn show_subset(
 		} else {
 			for attachment in group {
 				ui.push_id(("attachment", attachment.id), |ui| {
-					if attachment.is_video() {
-						let response = video.show(ui, message, attachment, download, opening, demo);
-						surface.keep(&response);
-						media_context_menu(&response, attachment, download, opening, demo);
+					if folded(attachment) {
+						// An unrevealed spoiler keeps its name and download hidden; opening hands
+						// it to the usual spoiler reveal.
+						let concealed = spoiler_reveals.as_deref().is_some_and(|revealed| {
+							crate::embeds::attachment_spoiler(attachment)
+								&& !revealed.contains(&attachment.id)
+						});
+						if !concealed {
+							file_card(ui, attachment, download, demo, surface, card_surface);
+						}
+						let open = crate::folded_media::open_button(
+							ui,
+							message.id,
+							crate::folded_media::Item::Attachment(attachment.id),
+						);
+						surface.keep(&open);
+					} else if attachment.is_video() {
+						let concealed = spoiler_reveals.as_deref().is_some_and(|revealed| {
+							crate::embeds::attachment_spoiler(attachment)
+								&& !revealed.contains(&attachment.id)
+						});
+						if concealed {
+							let response = video.show_spoiler(ui, attachment);
+							surface.keep(&response);
+							if response.clicked()
+								&& let Some(revealed) = spoiler_reveals.as_deref_mut()
+								&& !revealed.contains(&attachment.id)
+								&& revealed.len() < model::MAX_ATTACHMENTS
+							{
+								revealed.push(attachment.id);
+							}
+						} else {
+							let response = video.show(
+								ui,
+								message,
+								attachment,
+								crate::video::VideoOrigin::Attachment,
+								download,
+								opening,
+								demo,
+							);
+							surface.keep(&response);
+							media_context_menu(&response, attachment, download, opening, demo);
+						}
 					} else if attachment.is_audio() {
 						let response = audio.show(ui, message, attachment);
 						surface.keep(&response);
@@ -722,7 +832,7 @@ fn download_button(
 			)),
 		)
 		.on_hover_text(crate::i18n::translate(
-			"attachments-download-button-choose-where-to-save-this-file-up-to-100-mib",
+			"attachments-download-button-choose-where-to-save-this-file-up-to-1-gib",
 		))
 		.on_disabled_hover_text(crate::i18n::translate_if_key(if demo {
 			"attachments-download-button-downloads-are-disabled-for-synthetic-attachments"

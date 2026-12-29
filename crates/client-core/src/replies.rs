@@ -501,7 +501,7 @@ impl State {
 		if !self.can_open_reply_target(target) {
 			return None;
 		}
-		if self.timeline.get(target).is_some() {
+		if self.freshness == Freshness::Fresh && self.timeline.get(target).is_some() {
 			self.search_target = Some(target);
 			self.revision += 1;
 			return None;
@@ -612,6 +612,7 @@ mod tests {
 					member_list_id: None,
 					tags: None,
 					message_count: None,
+					owner: None,
 				})
 				.collect(),
 			..State::default()
@@ -697,6 +698,9 @@ mod tests {
 				id: Id(id),
 				name: "Synthetic guild".into(),
 				icon: None,
+				premium_tier: None,
+				premium_subscription_count: None,
+				premium_progress_bar_enabled: None,
 				emojis: None,
 			})
 			.collect();

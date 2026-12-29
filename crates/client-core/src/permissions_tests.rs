@@ -195,6 +195,9 @@ fn large_startup() -> crate::Startup {
 			name: "Synthetic large account".into(),
 			icon: None,
 			emojis: Some(vec![]),
+			premium_tier: None,
+			premium_subscription_count: None,
+			premium_progress_bar_enabled: None,
 		});
 		let mut setting = crate::notifications::Setting {
 			guild: Some(Id(guild)),
@@ -421,6 +424,7 @@ fn channel(id: u64, kind: u8, parent: Option<Id>) -> Channel {
 		member_list_id: None,
 		tags: None,
 		message_count: None,
+		owner: None,
 	}
 }
 fn message(id: u64, channel: Id) -> Message {
@@ -570,6 +574,9 @@ fn state() -> State {
 				name: "Synthetic guild".into(),
 				icon: None,
 				emojis: None,
+				premium_tier: None,
+				premium_subscription_count: None,
+				premium_progress_bar_enabled: None,
 			}],
 			channels: vec![
 				channel(20, 0, None),
@@ -606,6 +613,9 @@ fn cross_server_emoji_checks_destination_and_known_source_roles() {
 		id: Id(40),
 		name: "Emoji source".into(),
 		icon: None,
+		premium_tier: None,
+		premium_subscription_count: None,
+		premium_progress_bar_enabled: None,
 		emojis: Some(vec![emoji.clone()]),
 	});
 	state.channels.push(Channel {
@@ -771,6 +781,9 @@ fn new_custom_reactions_require_eligibility_but_existing_and_removal_stay_separa
 		id: Id(40),
 		name: "Emoji source".into(),
 		icon: None,
+		premium_tier: None,
+		premium_subscription_count: None,
+		premium_progress_bar_enabled: None,
 		emojis: Some(vec![model::CustomEmoji {
 			id: Id(400),
 			name: "party".into(),
@@ -1357,6 +1370,7 @@ fn deleting_an_unassigned_role_prunes_its_overwrites_and_invalidates_cached_deci
 							name: Patch::Absent,
 							position: Patch::Absent,
 							last_message: Patch::Absent,
+							owner: model::Patch::Absent,
 						},
 					},
 					1 => Event::ChannelCreated(replacement),
@@ -1441,6 +1455,16 @@ fn malformed_snapshots_are_atomic_and_rejected_permission_events_fail_closed() {
 		state.timeline.is_empty(),
 		"Explicit unknown metadata invalidates a cached allow"
 	);
+	// An unknown owner may hold the owner bypass, so a role-derived denial is unproven,
+	// while a role-derived grant still reports Some(true).
+	{
+		let mut unknown_owner = snapshot();
+		unknown_owner.guilds[0].owner = None;
+		permission(&mut state, PermissionEvent::Snapshot(unknown_owner));
+		assert_eq!(state.permission(Id(20), p::VIEW_CHANNEL), Some(true));
+		assert_eq!(state.permission(Id(21), p::VIEW_CHANNEL), None);
+		permission(&mut state, PermissionEvent::Snapshot(snapshot()));
+	}
 	permission(&mut state, PermissionEvent::Snapshot(snapshot()));
 	assert!(state.can_view(Id(20)));
 	permission(&mut state, PermissionEvent::Snapshot(oversized));
@@ -1720,6 +1744,76 @@ fn history_freshness_does_not_disable_authorized_sending() {
 }
 
 #[test]
+fn a_friend_nickname_applies_only_to_message_rendering() {
+	let mut state = state();
+	let mut message = state.timeline.get(Id(100)).unwrap().clone();
+	message.author.id = Id(3);
+	message.author.name = "Synthetic friend".into();
+	message.author_nick = Some("Server nick".into());
+	state
+		.apply_user_action(crate::user_actions::Event::Friends(Some(vec![(
+			message.author.clone(),
+			"synthetic.handle".into(),
+		)])))
+		.unwrap();
+	state
+		.apply_user_action(crate::user_actions::Event::Nickname {
+			user: message.author.id,
+			text: "Private name".into(),
+		})
+		.unwrap();
+	// Rendering prefers the nickname only once the owner turns the preference on.
+	assert_eq!(state.message_render_name(&message), "Server nick");
+	state.set_prefer_friend_nickname(true);
+	assert_eq!(state.message_render_name(&message), "Private name");
+	// The shared resolver is unchanged, so typing pills and notification senders keep the
+	// names they showed before this preference existed.
+	assert_eq!(state.message_author_name(&message), "Server nick");
+	message.author.webhook = true;
+	assert_eq!(state.message_render_name(&message), "Synthetic friend");
+	assert_eq!(state.message_author_name(&message), "Synthetic friend");
+	message.author.webhook = false;
+
+	// A later friend snapshot that omits this user ends the friendship, so the private
+	// nickname must stop applying instead of outliving it.
+	state
+		.apply_user_action(crate::user_actions::Event::Friends(Some(Vec::new())))
+		.unwrap();
+	assert_eq!(state.friend_nickname(message.author.id), None);
+	assert_eq!(state.message_render_name(&message), "Server nick");
+
+	// The same holds when the friendship becomes unknown: that empties the friend set but
+	// cannot prune the nickname, so applying it would name a user who is no longer a friend.
+	state
+		.apply_user_action(crate::user_actions::Event::Friends(Some(vec![(
+			message.author.clone(),
+			"synthetic.handle".into(),
+		)])))
+		.unwrap();
+	state
+		.apply_user_action(crate::user_actions::Event::Nickname {
+			user: message.author.id,
+			text: "Private name".into(),
+		})
+		.unwrap();
+	assert_eq!(state.message_render_name(&message), "Private name");
+	state
+		.apply_user_action(crate::user_actions::Event::Friends(None))
+		.unwrap();
+	assert_eq!(
+		state.friend_nickname(message.author.id),
+		Some("Private name")
+	);
+	assert_eq!(
+		state.message_render_name(&message),
+		"Server nick",
+		"an unknown friendship never applies a retained nickname"
+	);
+	// The shared resolver ignores the preference entirely, so it never sees the nickname.
+	assert_eq!(state.message_author_name(&message), "Server nick");
+}
+
+#[test]
 fn optimistic_edits_and_pins_roll_back_without_overwriting_newer_content() {
 	let mut state = state();
 	let original = state.timeline.get(Id(100)).unwrap().content.clone();
@@ -1820,6 +1914,176 @@ fn optimistic_edits_and_pins_roll_back_without_overwriting_newer_content() {
 		Err(crate::auth::Failure::Forbidden),
 	);
 	assert!(!state.is_pinned(Id(20), Id(100)));
+}
+
+#[test]
+fn clear_embeds_are_optimistic_and_roll_back_without_a_failed_edit() {
+	let mut state = state();
+	let embed = model::Embed {
+		title: Some("A link".into()),
+		..Default::default()
+	};
+	let mut own = state.timeline.get(Id(100)).unwrap().clone();
+	own.embeds = vec![embed.clone()];
+	own.flags = model::HAS_THREAD;
+	apply(&mut state, Event::Message(own));
+	assert!(state.can_clear_embeds(Id(20), Id(100)));
+	let Some(Command::ClearEmbeds { request, flags, .. }) =
+		state.prepare_clear_embeds(Id(20), Id(100))
+	else {
+		panic!()
+	};
+	// Previously set bits are echoed alongside SUPPRESS_EMBEDS.
+	assert_eq!(flags, model::HAS_THREAD | (1 << 2));
+	{
+		let message = state.timeline.get(Id(100)).unwrap();
+		assert!(message.embeds.is_empty() && message.embeds_suppressed);
+	}
+	assert!(state.prepare_clear_embeds(Id(20), Id(100)).is_none());
+	state.apply_edit_result(
+		Id(20),
+		Id(100),
+		request,
+		Err(crate::auth::Failure::Forbidden),
+	);
+	{
+		let message = state.timeline.get(Id(100)).unwrap();
+		assert_eq!(message.embeds.len(), 1);
+		assert!(!message.embeds_suppressed);
+	}
+	assert!(state.message_actions.failed_edits.is_empty());
+	assert!(!state.message_actions.edit_pending(Id(20), Id(100)));
+	let Some(Command::ClearEmbeds { request, .. }) = state.prepare_clear_embeds(Id(20), Id(100))
+	else {
+		panic!()
+	};
+	let mut updated = state.timeline.get(Id(100)).unwrap().clone();
+	updated.embeds = vec![];
+	updated.embeds_suppressed = true;
+	updated.edited_at = Some(2);
+	updated.edited = true;
+	state.apply_edit_result(Id(20), Id(100), request, Ok(updated));
+	{
+		let message = state.timeline.get(Id(100)).unwrap();
+		assert!(message.embeds.is_empty() && message.embeds_suppressed);
+	}
+	assert!(state.message_actions.failed_edits.is_empty());
+	assert!(!state.message_actions.edit_pending(Id(20), Id(100)));
+	let mut other = message(101, Id(20));
+	other.author.id = Id(3);
+	other.embeds = vec![embed.clone()];
+	apply(&mut state, Event::Message(other));
+	assert!(!state.can_clear_embeds(Id(20), Id(101)));
+	apply(&mut state, Event::Message(message(102, Id(20))));
+	assert!(!state.can_clear_embeds(Id(20), Id(102)));
+	let mut suppressed = message(103, Id(20));
+	suppressed.embeds = vec![embed.clone()];
+	suppressed.embeds_suppressed = true;
+	apply(&mut state, Event::Message(suppressed));
+	assert!(!state.can_clear_embeds(Id(20), Id(103)));
+	let mut components_v2 = message(104, Id(20));
+	components_v2.embeds = vec![embed];
+	components_v2.flags |= 1 << 15;
+	apply(&mut state, Event::Message(components_v2));
+	assert!(!state.can_clear_embeds(Id(20), Id(104)));
+}
+
+#[test]
+fn clear_embeds_seen_via_gateway_survives_a_late_error() {
+	let mut state = state();
+	let embed = model::Embed {
+		title: Some("A link".into()),
+		..Default::default()
+	};
+	let mut own = state.timeline.get(Id(100)).unwrap().clone();
+	own.embeds = vec![embed.clone()];
+	apply(&mut state, Event::Message(own));
+	let Some(Command::ClearEmbeds { request, .. }) = state.prepare_clear_embeds(Id(20), Id(100))
+	else {
+		panic!()
+	};
+	// The gateway update lands before the REST result reports an ambiguous
+	// failure: the clear is server-observed, so the late error must not
+	// resurrect the embeds.
+	let mut updated = state.timeline.get(Id(100)).unwrap().clone();
+	updated.embeds = vec![];
+	updated.embeds_suppressed = true;
+	updated.edited = true;
+	updated.edited_at = Some(2);
+	apply(&mut state, Event::Message(updated));
+	state.apply_edit_result(
+		Id(20),
+		Id(100),
+		request,
+		Err(crate::auth::Failure::Ambiguous),
+	);
+	{
+		let message = state.timeline.get(Id(100)).unwrap();
+		assert!(message.embeds.is_empty() && message.embeds_suppressed);
+	}
+	assert_eq!(
+		state.status,
+		"Embed removal could not be confirmed; reload this conversation"
+	);
+	assert!(state.message_actions.failed_edits.is_empty());
+	assert!(!state.message_actions.edit_pending(Id(20), Id(100)));
+	// The same holds when the gateway update arrives as a patch.
+	let mut restored = state.timeline.get(Id(100)).unwrap().clone();
+	restored.embeds = vec![embed];
+	restored.embeds_suppressed = false;
+	apply(&mut state, Event::Message(restored));
+	let Some(Command::ClearEmbeds { request, .. }) = state.prepare_clear_embeds(Id(20), Id(100))
+	else {
+		panic!()
+	};
+	apply(
+		&mut state,
+		Event::Patch(crate::message_actions::embeds_patch(
+			Id(20),
+			Id(100),
+			vec![],
+			true,
+		)),
+	);
+	state.apply_edit_result(
+		Id(20),
+		Id(100),
+		request,
+		Err(crate::auth::Failure::Ambiguous),
+	);
+	{
+		let message = state.timeline.get(Id(100)).unwrap();
+		assert!(message.embeds.is_empty() && message.embeds_suppressed);
+	}
+}
+
+#[test]
+fn clear_embeds_failure_without_rollback_does_not_claim_restoration() {
+	let mut state = state();
+	let embed = model::Embed {
+		title: Some("A link".into()),
+		..Default::default()
+	};
+	let mut own = state.timeline.get(Id(100)).unwrap().clone();
+	own.embeds = vec![embed];
+	apply(&mut state, Event::Message(own));
+	let Some(Command::ClearEmbeds { request, .. }) = state.prepare_clear_embeds(Id(20), Id(100))
+	else {
+		panic!()
+	};
+	// Navigating away before the result lands skips the selected-channel
+	// rollback, so the status must not claim the embeds were restored.
+	state.select(Id(30));
+	state.apply_edit_result(
+		Id(20),
+		Id(100),
+		request,
+		Err(crate::auth::Failure::Forbidden),
+	);
+	assert_eq!(
+		state.status,
+		"Could not remove embeds; reload this conversation"
+	);
 }
 
 #[test]

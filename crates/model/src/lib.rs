@@ -33,8 +33,133 @@ pub mod server_invites;
 pub mod server_roles;
 pub mod server_settings;
 pub mod soundboard;
-pub use reading_preferences::ReadingPreferences;
+pub use reading_preferences::{LinkMediaPreferences, ReadingPreferences, SpoilerMediaStyle};
 mod cache_preferences;
+/// Device-local suppression of this account's outbound typing indicators. `locations` holds
+/// channel or guild IDs whose behaviour differs from `default_hidden`; the list is capped and
+/// duplicate-free so one preference cannot grow without bound.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SilentTyping {
+	pub enabled: bool,
+	/// Suppress unless a listed channel or guild is typing; otherwise suppress only listed ones.
+	pub default_hidden: bool,
+	pub locations: Vec<Id>,
+}
+impl SilentTyping {
+	pub const MAX_LOCATIONS: usize = 64;
+	pub const MAX_LOCATIONS_TEXT: usize = 1024;
+
+	pub fn is_valid(&self) -> bool {
+		self.locations.len() <= Self::MAX_LOCATIONS
+			&& self.locations.iter().all(|id| id.0 != 0)
+			&& self
+				.locations
+				.iter()
+				.enumerate()
+				.all(|(index, id)| !self.locations[..index].contains(id))
+	}
+
+	/// Whether this account may send a typing indicator in `channel`.
+	pub fn allows(&self, channel: Id, guild: Option<Id>) -> bool {
+		if !self.enabled {
+			return true;
+		}
+		let listed = self.locations.contains(&channel)
+			|| guild.is_some_and(|guild| self.locations.contains(&guild));
+		if self.default_hidden { listed } else { !listed }
+	}
+
+	/// Parse comma- or whitespace-separated location IDs. Any invalid, duplicate or oversized
+	/// value rejects the entire edit and leaves the previous preference untouched.
+	pub fn set_locations_text(&mut self, text: &str) -> bool {
+		if text.len() > Self::MAX_LOCATIONS_TEXT {
+			return false;
+		}
+		let mut locations = Vec::new();
+		for token in text.split(|c: char| c == ',' || c.is_whitespace()) {
+			let token = token.trim();
+			if token.is_empty() {
+				continue;
+			}
+			let Ok(id) = token.parse::<Id>() else {
+				return false;
+			};
+			if locations.len() >= Self::MAX_LOCATIONS || locations.contains(&id) {
+				return false;
+			}
+			locations.push(id);
+		}
+		self.locations = locations;
+		true
+	}
+
+	pub fn locations_text(&self) -> String {
+		// Join without spaces: the formatter must produce text the same parser accepts, so a
+		// list that fits the byte limit cannot grow past it and get rejected on the next edit.
+		self.locations
+			.iter()
+			.map(Id::to_string)
+			.collect::<Vec<_>>()
+			.join(",")
+	}
+}
+#[cfg(test)]
+mod silent_typing_tests {
+	use super::*;
+	#[test]
+	fn quiet_locations_parse_whole_edits_and_respect_the_default() {
+		let mut quiet = SilentTyping {
+			enabled: true,
+			default_hidden: true,
+			..SilentTyping::default()
+		};
+		assert!(!quiet.allows(Id(10), Some(Id(20))));
+		assert!(quiet.set_locations_text("10, 20\n30"));
+		assert!(quiet.allows(Id(10), Some(Id(20))) && quiet.allows(Id(30), None));
+		assert!(!quiet.allows(Id(11), Some(Id(22))));
+		assert_eq!(quiet.locations_text(), "10,20,30");
+		// Invalid, duplicate or oversized edits keep the previous list.
+		let oversized = "1,".repeat(SilentTyping::MAX_LOCATIONS);
+		for text in ["10, nope", "10, 10", "0", oversized.as_str()] {
+			assert!(!quiet.set_locations_text(text));
+			assert_eq!(quiet.locations, vec![Id(10), Id(20), Id(30)]);
+		}
+		quiet.default_hidden = false;
+		assert!(quiet.allows(Id(11), Some(Id(22))));
+		assert!(!quiet.allows(Id(11), Some(Id(20))));
+		quiet.enabled = false;
+		assert!(quiet.allows(Id(10), Some(Id(20))));
+	}
+
+	/// The editor shows `locations_text`, so formatting the largest accepted edit must still
+	/// parse back or every later keystroke is silently rejected.
+	#[test]
+	fn formatted_locations_stay_within_the_accepted_limit() {
+		let mut quiet = SilentTyping::default();
+		// 18-digit IDs are the longest realistic values; fill to the byte ceiling.
+		let mut text = String::new();
+		let mut next = 100_000_000_000_000_000u64;
+		while text.len() + 19 <= SilentTyping::MAX_LOCATIONS_TEXT {
+			if !text.is_empty() {
+				text.push(',');
+			}
+			text.push_str(&next.to_string());
+			next += 1;
+		}
+		assert!(quiet.set_locations_text(&text));
+		assert!(quiet.locations.len() > 40, "a wide list is exercised");
+		let formatted = quiet.locations_text();
+		assert!(
+			formatted.len() <= SilentTyping::MAX_LOCATIONS_TEXT,
+			"formatted {} bytes exceed the parser limit",
+			formatted.len()
+		);
+		let mut restored = SilentTyping::default();
+		assert!(restored.set_locations_text(&formatted));
+		assert_eq!(restored.locations, quiet.locations);
+	}
+}
 pub use cache_preferences::*;
 pub mod badges;
 mod cosmetics;
@@ -345,8 +470,20 @@ pub struct Guild {
 	pub icon: Option<String>,
 	/// Banner hash; absent for servers without one.
 	pub banner: Option<String>,
+	/// Discord `premium_tier`: Server Boost level 0..=3; `None` until the service reports one.
+	pub premium_tier: Option<u8>,
+	/// Discord `premium_subscription_count`: boosts currently applied to this server.
+	pub premium_subscription_count: Option<u32>,
+	/// Discord `premium_progress_bar_enabled`: owner enabled the Boost Goal bar.
+	pub premium_progress_bar_enabled: Option<bool>,
 }
 impl Guild {
+	/// Boosts everything on sale can buy: Level 3 (14) plus the standalone perks
+	/// (33 total). No wire field carries a goal target (verified 2026-12-21 across
+	/// the documented guild object, discord-api-types, and the userdoccers guild
+	/// reference); this mirrors the denominator Discord's client renders. Unverified
+	/// against a goal-setting payload — see docs/discord-compatibility.md.
+	pub const BOOST_GOAL: u32 = 33;
 	pub fn bytes(&self) -> usize {
 		std::mem::size_of::<Self>()
 			+ self.name.capacity()
@@ -376,6 +513,9 @@ pub struct GuildPatch {
 	pub name: Patch<String>,
 	pub icon: Patch<String>,
 	pub banner: Patch<String>,
+	pub premium_tier: Patch<u8>,
+	pub premium_subscription_count: Patch<u32>,
+	pub premium_progress_bar_enabled: Patch<bool>,
 }
 #[derive(Clone, PartialEq, Eq)]
 pub struct Channel {
@@ -389,6 +529,8 @@ pub struct Channel {
 	pub name: String,
 	pub kind: u8,
 	pub recipients: Vec<User>,
+	/// Group DM owner or thread creator; absent when the service omitted it.
+	pub owner: Option<Id>,
 	/// Unofficial service member-list identity; absent when permission metadata is missing.
 	pub member_list_id: Option<String>,
 	/// Thread reply count reported by the service; None for non-threads or unknown.
@@ -430,6 +572,8 @@ pub struct ChannelPatch {
 	pub slowmode: Patch<u16>,
 	/// Channel updates carry whole objects, so present tags replace the known ones.
 	pub tags: Patch<Box<forum::Tags>>,
+	/// Group DM ownership changes; absent when the service omitted it.
+	pub owner: Patch<Id>,
 }
 /// The command invocation that produced an application response message.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -447,6 +591,9 @@ impl Interaction {
 /// Message flag: this message started a thread, whose thread channel shares its ID.
 /// [Documented message flags](https://docs.discord.com/developers/resources/message#message-object)
 pub const HAS_THREAD: u64 = 1 << 5;
+/// Message flag: this message is an Interaction Response and the bot is "thinking".
+/// [Documented message flags](https://docs.discord.com/developers/resources/message#message-object)
+pub const LOADING: u64 = 1 << 7;
 #[derive(Clone, PartialEq, Eq)]
 pub struct Message {
 	pub poll: Option<Box<polls::Poll>>,
@@ -505,6 +652,21 @@ impl Message {
 	/// Whether the service, not a user, generated this message.
 	pub fn is_system(&self) -> bool {
 		system_messages::is_system(self.kind)
+	}
+
+	/// Whether this message is a deferred interaction response still waiting for bot content.
+	pub fn is_loading(&self) -> bool {
+		self.flags & LOADING != 0
+			&& self.content.trim().is_empty()
+			&& self.attachments.is_empty()
+			&& (self.embeds.is_empty() || self.embeds_suppressed)
+			&& self.components.is_empty()
+			&& self.sticker_items.is_empty()
+			&& self.poll.is_none()
+			&& !self.extra_content.any()
+			&& !self.forwarded
+			&& !self.unsupported
+			&& self.system_message().is_none()
 	}
 
 	pub fn display_text(&self) -> std::borrow::Cow<'_, str> {
@@ -648,10 +810,26 @@ pub struct OwnPresence {
 	pub custom_status: String,
 	/// Custom-status clear deadline, unix milliseconds. The gateway presence opcode does not carry it.
 	pub expires_at_ms: Option<u64>,
+	/// When a timed status (Do Not Disturb) reverts to Online, unix milliseconds. Discord keeps it in
+	/// account settings only; the gateway presence opcode does not carry it.
+	pub status_expires_at_ms: Option<u64>,
 }
 impl OwnPresence {
 	pub fn valid(&self) -> bool {
 		self.custom_status.is_empty() || valid_presence_text(&self.custom_status)
+	}
+	/// Ends a timed status once `now_ms` reaches its deadline: the status returns to Online, as
+	/// Discord does. Returns the status that ended, or `None` when nothing was due or it was Online.
+	pub fn expire_status(&mut self, now_ms: u64) -> Option<PresenceStatus> {
+		if self
+			.status_expires_at_ms
+			.is_none_or(|expires| now_ms < expires)
+		{
+			return None;
+		}
+		self.status_expires_at_ms = None;
+		let ended = std::mem::take(&mut self.status);
+		(ended != PresenceStatus::Online).then_some(ended)
 	}
 }
 
@@ -778,8 +956,10 @@ pub struct RichActivity {
 	pub small_image: Option<ActivityImage>,
 	/// Unix milliseconds, as supplied by the activity producer.
 	pub started_at: Option<u64>,
-	/// Activity end in Unix milliseconds; may be present without a start for a countdown.
 	pub ends_at: Option<u64>,
+	/// Spotify track ID a listening activity names, so another client can start the same
+	/// track. Retained only in the 22-character base62 shape; never a credential.
+	pub sync_id: Option<String>,
 }
 pub const MAX_ACTIVITY_TIMESTAMP: u64 = 9_007_199_254_740_991;
 impl RichActivity {
@@ -795,12 +975,16 @@ impl RichActivity {
 				.is_none_or(|at| at <= MAX_ACTIVITY_TIMESTAMP)
 			&& self.ends_at.is_none_or(|end| {
 				end <= MAX_ACTIVITY_TIMESTAMP && self.started_at.is_none_or(|start| end > start)
-			})
+			}) && self
+			.sync_id
+			.as_deref()
+			.is_none_or(|id| id.len() == 22 && id.bytes().all(|byte| byte.is_ascii_alphanumeric()))
 	}
 	pub fn heap_bytes(&self) -> usize {
 		self.name.capacity()
 			+ self.details.as_ref().map_or(0, String::capacity)
 			+ self.state.as_ref().map_or(0, String::capacity)
+			+ self.sync_id.as_ref().map_or(0, String::capacity)
 			+ self.image.as_ref().map_or(0, ActivityImage::heap_bytes)
 			+ self
 				.small_image
@@ -1011,6 +1195,26 @@ mod presence_tests {
 	}
 
 	#[test]
+	fn timed_status_returns_to_online_only_once_due() {
+		let mut presence = OwnPresence {
+			status: PresenceStatus::DoNotDisturb,
+			custom_status: "Heads down".into(),
+			status_expires_at_ms: Some(1_000),
+			..Default::default()
+		};
+		assert_eq!(presence.expire_status(999), None);
+		assert_eq!(presence.status, PresenceStatus::DoNotDisturb);
+		assert_eq!(
+			presence.expire_status(1_000),
+			Some(PresenceStatus::DoNotDisturb)
+		);
+		assert_eq!(presence.status, PresenceStatus::Online);
+		assert_eq!(presence.status_expires_at_ms, None);
+		assert_eq!(presence.custom_status, "Heads down");
+		assert_eq!(presence.expire_status(u64::MAX), None);
+	}
+
+	#[test]
 	fn rich_presence_validates_retained_fields_and_accounts_for_allocations() {
 		let activity = RichActivity {
 			kind: 0,
@@ -1021,6 +1225,7 @@ mod presence_tests {
 			small_image: None,
 			ends_at: None,
 			started_at: None,
+			sync_id: None,
 		};
 		let mut presence = MemberPresence {
 			user: Id(2),

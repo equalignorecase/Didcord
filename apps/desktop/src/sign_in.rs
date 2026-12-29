@@ -103,6 +103,12 @@ impl Desktop {
 			self.api_proxy.subscribe(),
 			ctx.clone(),
 		));
+		self.messaging.spotify_notice_seen = 0;
+		self.messaging.spotify_listening_user = None;
+		self.messaging.spotify_own_playing = None;
+		self.messaging.spotify_own_title = None;
+		self.messaging.spotify_own_artist = None;
+		self.messaging.spotify_busy = false;
 	}
 	fn logout(&mut self, ctx: &egui::Context) {
 		self.end_session(ctx, SessionEnd::Logout);

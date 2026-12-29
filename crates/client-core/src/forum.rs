@@ -137,6 +137,34 @@ impl State {
 		!tag.moderated || self.permission(forum, p::MANAGE_THREADS) == Some(true)
 	}
 
+	/// Whether one tag may be added to or removed from a post: the forum offers it, a
+	/// moderated tag needs Manage Threads either way, and the known limits hold.
+	pub fn can_toggle_post_tag(&self, post: Id, tag: Id, on: bool) -> bool {
+		let Some(channel) = self.channel(post).filter(|_| self.is_forum_post(post)) else {
+			return false;
+		};
+		let Some(forum) = channel.parent_id else {
+			return false;
+		};
+		let offered = self.forum_tags(forum);
+		let Some(tag) = offered.iter().find(|t| t.id == tag) else {
+			return false;
+		};
+		let applied = channel.tags.as_deref().map_or(0, |tags| {
+			tags.applied
+				.iter()
+				.filter(|id| offered.iter().any(|t| t.id == **id))
+				.count()
+		});
+		self.can_edit_post(post)
+			&& self.can_apply_tag(forum, tag)
+			&& if on {
+				applied < model::forum::MAX_APPLIED_TAGS
+			} else {
+				!(self.forum_requires_tag(forum) && applied <= 1)
+			}
+	}
+
 	pub fn post_summary(&self, channel: Id) -> Option<&model::forum::Summary> {
 		if !self.gateway_connected || !self.can_read_history(channel) {
 			return None;
@@ -696,6 +724,7 @@ mod tests {
 			member_list_id: None,
 			tags: None,
 			message_count: Some(3),
+			owner: None,
 		}
 	}
 	fn state() -> State {
@@ -720,6 +749,9 @@ mod tests {
 				id: Id(1),
 				name: "Synthetic".into(),
 				icon: None,
+				premium_tier: None,
+				premium_subscription_count: None,
+				premium_progress_bar_enabled: None,
 			}],
 			channels: vec![
 				channel(10, None, 0),

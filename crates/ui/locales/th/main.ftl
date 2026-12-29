@@ -349,7 +349,7 @@ archives-show-you-cannot-start-a-thread-in-this-channel = คุณไม่ส�
 archives-thread-card-open-thread = เปิดเธรด
 archives-thread-card-started-by = เริ่มต้นโดย
 attachments-download-button-a-download-is-already-active = มีการดาวน์โหลดที่กำลังทำงานอยู่แล้ว
-attachments-download-button-choose-where-to-save-this-file-up-to-100-mib = เลือกตำแหน่งที่จะบันทึกไฟล์นี้ · สูงสุด 100 MiB
+attachments-download-button-choose-where-to-save-this-file-up-to-1-gib = เลือกตำแหน่งที่จะบันทึกไฟล์นี้ · สูงสุด 1 GiB
 attachments-download-button-download = ดาวน์โหลด
 attachments-download-button-downloads-are-disabled-for-synthetic-attachments = ปิดการดาวน์โหลดสำหรับไฟล์แนบจำลอง
 attachments-media-menu-a-media-transfer-is-already-active = มีการถ่ายโอนสื่อที่กำลังทำงานอยู่แล้ว
@@ -555,7 +555,13 @@ channel-permissions-targets-member = สมาชิก
 channel-permissions-targets-member-id = ID สมาชิก
 channel-permissions-targets-role = บทบาท
 channel-permissions-targets-roles-members = บทบาท / สมาชิก
-channel-permissions-targets-search-roles-or-loaded-members = ค้นหาบทบาทหรือสมาชิกที่โหลดแล้ว
+channel-access-title = ใครสามารถเข้าถึงช่องนี้ได้บ้าง?
+channel-access-category = ใครสามารถเข้าถึงหมวดหมู่นี้ได้บ้าง?
+channel-access-add = เพิ่มสมาชิกหรือบทบาท
+channel-access-remove = ลบสิทธิ์เข้าถึงโดยตรง
+channel-access-inherited = การลบสิทธิ์เข้าถึงโดยตรงอาจยังคงสิทธิ์ผ่านบทบาทไว้ แสดงเฉพาะสมาชิกที่โหลดแล้ว
+channel-access-unavailable = ไม่สามารถค้นหาสมาชิกได้ แต่ยังใช้รหัสสมาชิกได้
+channel-access-search = ค้นหาบทบาทหรือสมาชิก
 components-dialogs-submit = ส่ง
 components-dialogs-submitting = กำลังส่ง…
 components-field-allowed-files = ไฟล์ที่อนุญาต
@@ -642,6 +648,7 @@ emoji-picker-gif-home-loading-trending-categories = กำลังโหลด�
 emoji-picker-popup-back-to-gif-categories = กลับไปยังหมวดหมู่ GIF
 emoji-picker-popup-cannot-add-this-reaction-right-now = ไม่สามารถเพิ่มปฏิกิริยานี้ได้ในขณะนี้
 emoji-picker-popup-click-a-gif-to-send-it-right-away = คลิกที่ GIF เพื่อส่งทันที
+emoji-picker-popup-drag-to-resize = ลากเพื่อปรับขนาด
 emoji-picker-popup-emoji = อิโมจิ
 emoji-picker-popup-frequently-used = ใช้บ่อย
 emoji-picker-popup-hover-a-sticker-to-preview-it = วางเมาส์บนสติกเกอร์เพื่อดูตัวอย่าง
@@ -760,7 +767,7 @@ forum-archive-footer-loading-archived-posts = กำลังโหลดโพ�
 forum-archive-footer-no-older-archived-posts-reported = ไม่พบโพสต์ที่เก็บถาวรที่เก่ากว่านี้
 forum-archive-footer-older-archived-posts = โพสต์ที่เก็บถาวรเก่ากว่า
 forum-archive-footer-retry = ลองใหม่
-forum-composer-add-images-or-files-up-to-10-files-and-500 = เพิ่มรูปภาพหรือไฟล์ สูงสุด 10 ไฟล์ และขนาดรวมไม่เกิน 500 MB (ขึ้นอยู่กับขีดจำกัดของบัญชี)
+forum-composer-add-images-or-files-up-to-10-files-and-1-gb = เพิ่มรูปภาพหรือไฟล์ สูงสุด 10 ไฟล์ และขนาดรวมไม่เกิน 1 GB (ขึ้นอยู่กับขีดจำกัดของบัญชี)
 forum-composer-add-images-to-this-post = เพิ่มรูปภาพลงในโพสต์นี้
 forum-composer-attaching-files-is-unavailable-in-this-forum = ไม่สามารถแนบไฟล์ในฟอรัมนี้ได้
 forum-composer-discard-this-post = ทิ้งโพสต์นี้
@@ -1018,7 +1025,7 @@ lib-ime-updates-text-attaching-files-is-unavailable-here-remove-the-attachment-t
 lib-ime-updates-text-attachments-unavailable-right-now = ไม่สามารถแนบไฟล์ได้ในขณะนี้
 lib-ime-updates-text-cancel-edit = ยกเลิกการแก้ไข
 lib-ime-updates-text-cancel-reply = ยกเลิกการตอบกลับ
-lib-ime-updates-text-choose-drop-or-paste-files-ctrl-cmd-option-v-up = เลือก ลากวาง หรือวางไฟล์ (Ctrl/Cmd/Option+V) สูงสุด 10 ไฟล์ รวม 500 MB (ขึ้นกับขีดจำกัดบัญชี) กดส่งเพื่อเริ่มอัปโหลด
+lib-ime-updates-text-choose-drop-or-paste-files-ctrl-cmd-option-v-up = เลือก ลากวาง หรือวางไฟล์ (Ctrl/Cmd/Option+V) สูงสุด 10 ไฟล์ รวม 1 GB (ขึ้นกับขีดจำกัดบัญชี) กดส่งเพื่อเริ่มอัปโหลด
 lib-ime-updates-text-clear-this-draft = ล้างฉบับร่างนี้
 lib-ime-updates-text-copy-edit-text = คัดลอกข้อความที่แก้ไข
 lib-ime-updates-text-create-a-poll = สร้างโพล
@@ -1035,7 +1042,7 @@ lib-ime-updates-text-send-command = ส่งคำสั่ง
 lib-ime-updates-text-send-message = ส่งข้อความ
 lib-ime-updates-text-sending-messages-is-unavailable-in-this-conversation-your-draft-is = ไม่สามารถส่งข้อความในการสนทนานี้ได้ ฉบับร่างของคุณยังคงถูกเก็บไว้
 lib-ime-updates-text-the-original-message-was-deleted = ข้อความต้นฉบับถูกลบแล้ว
-lib-ime-updates-text-up-to-10-files-500-mb-max-account-limit-applies = สูงสุด 10 ไฟล์ · รวมไม่เกิน 500 MB · ใช้ตามขีดจำกัดบัญชี
+lib-ime-updates-text-up-to-10-files-1-gb-max-account-limit-applies = สูงสุด 10 ไฟล์ · รวมไม่เกิน 1 GB · ใช้ตามขีดจำกัดบัญชี
 lib-ime-updates-text-view-original = ดูข้อความต้นฉบับ
 lib-ime-updates-text-wait-for-readable-current-message-history = รอให้ประวัติข้อความปัจจุบันพร้อมอ่านก่อน
 lib-mention-switch-ping-the-original-author = แจ้งเตือนผู้ส่งเดิม
@@ -1053,6 +1060,7 @@ markdown-confirm-external-link-only-the-start-fits = ส่งเฉพาะส
 markdown-confirm-external-link-this-destination-opens-in-your-default-browser = ปลายทางนี้จะเปิดในเบราว์เซอร์เริ่มต้นของคุณ
 markdown-show-emoji-copy-emoji = คัดลอกอิโมจิ
 markdown-show-run-channel-unavailable-or-unsupported-in-this-session = ช่องไม่พร้อมใช้งานหรือยังไม่รองรับในเซสชันนี้
+deep-link-not-a-chat = ลิงก์นี้ไม่ใช่ช่องหรือข้อความของ Discord
 markdown-show-run-load-channel = โหลดช่อง
 markdown-show-run-open-channel = เปิดช่อง
 markdown-show-run-open-user-profile = เปิดโปรไฟล์ผู้ใช้
@@ -1133,6 +1141,12 @@ polls-card-vote = โหวต
 polls-card-end-confirm = ปิดโพลนี้สำหรับทุกคนหรือไม่?
 polls-card-end-now = ปิดตอนนี้
 polls-card-end-poll = ปิดโพล
+# Context: voters
+polls-voters-view = ดูผู้โหวต
+# Context: voters
+polls-voters-loading = กำลังโหลดผู้โหวต…
+# Context: voters
+polls-voters-none = ยังไม่มีใครโหวตตัวเลือกนี้
 polls-creator-title = สร้างโพล
 polls-creator-question = คำถาม
 polls-creator-question-hint = คุณต้องการถามคำถามอะไร?
@@ -1296,7 +1310,7 @@ reactions-show-users-loading-reactions = กำลังโหลดปฏิก
 reactions-show-users-nobody-currently-has-this-reaction = ยังไม่มีใครกดปฏิกิริยานี้
 reactions-show-users-reactions = ปฏิกิริยา
 reactions-show-users-retry = ลองใหม่
-reactions-show-users-showing-the-first-1-000-reactions = แสดงปฏิกิริยา 1,000 รายการแรก
+reactions-show-users-too-long = รายการนี้ยาวเกินกว่าจะแสดงทั้งหมด
 reading-chat-reading-settings-animate-gifs = เล่นภาพเคลื่อนไหว GIF
 reading-chat-reading-settings-animate-wheel-movement-and-jumps-between-messages = ทำให้การเลื่อนลูกกลิ้งเมาส์และการกระโดดไปยังข้อความนุ่มนวลขึ้น
 reading-chat-reading-settings-ask-before-opening-external-links-discord-links-always-open-directly = ถามก่อนเปิดลิงก์ภายนอก ลิงก์ของ Discord จะเปิดโดยตรงเสมอ
@@ -1307,6 +1321,12 @@ reading-chat-reading-settings-hide-blocked-messages = ซ่อนข้อค�
 reading-chat-reading-settings-hide-blocked-messages-description = ซ่อนผู้เขียนที่ถูกบล็อกออกจากแถวแชตบนอุปกรณ์นี้ ข้อความยังคงอยู่บน Discord และไม่เปลี่ยนสถานะการอ่าน
 reading-chat-reading-settings-hide-ignored-messages = ซ่อนข้อความของผู้ใช้ที่ถูกเพิกเฉยด้วย
 reading-chat-reading-settings-hide-ignored-messages-description = รวมผู้เขียนที่ถูกเพิกเฉยในตัวกรองบนเครื่อง ข้อความที่ไม่ทราบสถานะความสัมพันธ์จะไม่ถูกซ่อน
+# Context: chat_reading_settings
+reading-chat-reading-settings-keep-edit-history = เก็บประวัติการแก้ไขข้อความ
+# Context: chat_reading_settings
+reading-chat-reading-settings-keep-edit-history-description = จดจำข้อความเวอร์ชันก่อนหน้าเมื่อมีการแก้ไขระหว่างเปิด Didcord ไว้ในเซสชันนี้เท่านั้น ไม่บันทึกลงดิสก์
+# Context: chat_reading_settings
+reading-chat-reading-settings-clear-edit-history = ล้างประวัติการแก้ไข
 reading-chat-reading-settings-links = ลิงก์
 reading-chat-reading-settings-messages-and-media = ข้อความและสื่อ
 reading-chat-reading-settings-mouse-wheel-and-trackpad-movement-100-is-the-default = ความเร็วในการเลื่อนลูกกลิ้งเมาส์และแทร็กแพด ค่าเริ่มต้นคือ 100%
@@ -1315,6 +1335,10 @@ reading-chat-reading-settings-scrolling = การเลื่อนหน้�
 reading-chat-reading-settings-scrolling-speed = ความเร็วในการเลื่อน
 reading-chat-reading-settings-smooth-scrolling = การเลื่อนแบบนุ่มนวล
 reading-chat-reading-settings-compact-message-spacing = โหมดข้อความกระชับ
+# Context: chat_reading_settings
+reading-chat-reading-settings-show-avatars-in-compact-mode = แสดงรูปโปรไฟล์ในโหมดกระชับ
+# Context: chat_reading_settings
+reading-chat-reading-settings-show-avatars-in-compact-mode-description = แสดงรูปโปรไฟล์ขนาดเล็กข้างชื่อผู้ใช้เมื่อเปิดโหมดข้อความกระชับ
 reading-chat-reading-settings-tighter-gaps-between-message-groups = แสดงชื่อข้างข้อความโดยไม่มีรูปโปรไฟล์ พร้อมลดระยะห่างระหว่างข้อความและเส้นแบ่ง
 reading-chat-reading-settings-visible-chat-gifs-play-automatically = เล่นไฟล์ GIF ที่มองเห็นในแชตโดยอัตโนมัติ
 reading-layout-settings-channel-and-conversation-list-width-in-wide-windows = ความกว้างของรายการช่องและการสนทนาเมื่อหน้าต่างกว้าง
@@ -1322,6 +1346,10 @@ reading-layout-settings-keep-the-server-member-list-open = เปิดราย
 reading-layout-settings-keep-the-member-list-open-in-direct-messages = เปิดรายชื่อสมาชิกในข้อความส่วนตัวและกลุ่มค้างไว้เมื่อหน้าต่างกว้างเพียงพอ
 reading-layout-settings-layout = เลย์เอาต์
 reading-layout-settings-reset-layout = รีเซ็ตเลย์เอาต์
+reading-layout-settings-server-icons-left-of-the-channel-list = แถบไอคอนเซิร์ฟเวอร์ทางซ้ายของรายชื่อช่อง สามารถใช้คีย์ลัดสลับแถบเซิร์ฟเวอร์ได้เช่นกัน
+# Context: layout_settings
+reading-layout-settings-show-server-list = แสดงรายชื่อเซิร์ฟเวอร์
+# Context: layout_settings
 reading-layout-settings-show-people-in-servers = แสดงรายชื่อผู้คนในเซิร์ฟเวอร์
 reading-layout-settings-show-people-in-direct-messages = แสดงรายชื่อผู้คนในข้อความส่วนตัว
 reading-layout-settings-sidebar-width = ความกว้างแถบด้านข้าง
@@ -2116,6 +2144,16 @@ timeline-message-actions-copy-message-id = คัดลอก ID ข้อคว
 timeline-message-actions-copy-message-link = คัดลอกลิงก์ข้อความ
 timeline-message-actions-create-thread = สร้างเธรด…
 timeline-message-actions-delete-message = ลบข้อความ…
+# Context: message_actions
+timeline-message-actions-remove-all-embeds = ลบการฝังทั้งหมด
+# Context: message_actions
+timeline-message-actions-remove-embeds-title = แน่ใจหรือไม่?
+# Context: message_actions
+timeline-message-actions-remove-embeds-body = การดำเนินการนี้จะลบการฝังทั้งหมดในข้อความนี้สำหรับทุกคน
+# Context: message_actions
+timeline-message-actions-remove-embeds-shift-note = กด Shift ค้างไว้เมื่อลบการฝังเพื่อข้ามการยืนยันนี้
+# Context: message_actions
+timeline-message-actions-remove-embeds-unavailable = ไม่สามารถลบการฝังได้ในขณะนี้
 timeline-message-actions-edit-message = แก้ไขข้อความ
 timeline-message-actions-extensions = ส่วนขยาย
 extensions-ui-menu-group-user = ผู้ใช้
@@ -2138,6 +2176,8 @@ timeline-show-with-scroll-deleted-message-had-no-text = [ข้อความ�
 timeline-show-with-scroll-dismiss-message = ปิดข้อความ
 timeline-show-with-scroll-display-limited-copy-message-for-the-full-text = จำกัดการแสดงผล · คัดลอกข้อความเพื่ออ่านเนื้อหาเต็ม
 timeline-show-with-scroll-edited = (แก้ไขแล้ว)
+# Context: show_with_scroll
+timeline-edit-history-view = ดูประวัติการแก้ไข
 timeline-show-with-scroll-forwarded = ↪ ส่งต่อแล้ว
 timeline-show-with-scroll-history-is-not-available-yet-use-reload-to-try-again = ประวัติข้อความยังไม่พร้อมใช้งาน กด โหลดใหม่ เพื่อลองอีกครั้ง
 timeline-show-with-scroll-loading-messages = กำลังโหลดข้อความ…
@@ -2160,6 +2200,8 @@ toasts-show-dismiss = ปิด
 updates-update-banner-dismiss-update = ซ่อนการแจ้งอัปเดต
 updates-update-settings-copy-system-and-client-environment-details-formatted-for-github-issue = คัดลอกรายละเอียดระบบและสภาพแวดล้อมไคลเอนต์ในรูปแบบสำหรับแจ้งปัญหาบน GitHub
 updates-update-settings-could-not-load-or-save-update-preferences-changes-may-not = ไม่สามารถโหลดหรือบันทึกการตั้งค่าการอัปเดตได้ การเปลี่ยนแปลงอาจไม่คงอยู่หลังรีสตาร์ต
+# Context: update_settings
+updates-update-settings-macos-translocated-copy = macOS กำลังรันสำเนาชั่วคราวของ Didcord ไม่ใช่ชุดในโฟลเดอร์ Applications กรุณาปิด Didcord แล้วใช้ Finder ย้าย Didcord.app ต้นฉบับไปไว้ใน Applications จากนั้นเปิด Didcord จาก Applications การย้ายระหว่างแอปทำงานหรือผ่าน Terminal จะไม่ล้าง App Translocation
 updates-update-settings-download-update = ดาวน์โหลดอัปเดต
 updates-update-settings-download-updates-in-the-background-restart-when-you-are-ready = ดาวน์โหลดอัปเดตในเบื้องหลังแล้วรีสตาร์ตเมื่อพร้อม Didcord ยังคงตรวจสอบเมื่อเริ่มโปรแกรมและเป็นระยะแม้ปิดตัวเลือกนี้
 updates-update-settings-early-builds-with-the-newest-changes-nightly-releases-can-be = บิลด์ทดสอบล่วงหน้าพร้อมความเปลี่ยนแปลงล่าสุด รุ่น Nightly อาจเสถียรน้อยกว่า
@@ -2189,6 +2231,7 @@ user-menu-contents-add-friend-nickname = เพิ่มชื่อเล่น
 user-menu-contents-add-note = เพิ่มโน้ต
 user-menu-contents-block = บล็อก
 user-menu-contents-close-dm = ปิดแชตส่วนตัว
+user-menu-contents-remove-from-group = ลบออกจากกลุ่ม
 user-menu-contents-edit-friend-nickname = แก้ไขชื่อเล่นเพื่อน
 user-menu-contents-mention = กล่าวถึง (@mention)
 user-menu-contents-mute-conversation = ปิดเสียงการสนทนา
@@ -2373,6 +2416,8 @@ timeline-open-thread = เปิดเธรด “{ $thread }”
 timeline-threads = เธรด
 timeline-command-used = ใช้คำสั่ง
 timeline-command-a-command = คำสั่ง
+timeline-command-thinking = { $name } กำลังคิด…
+timeline-command-did-not-respond = แอปพลิเคชันไม่ตอบกลับ
 timeline-deleted-message-actions-for = การจัดการข้อความที่ถูกลบสำหรับ { $user }
 timeline-message-actions-for = การจัดการข้อความสำหรับ { $user }
 emoji-picker-popup-gifs = GIFs
@@ -2911,3 +2956,101 @@ native-login-more-web = เข้าสู่ระบบผ่านเว็�
 native-login-web-detail = เปิดหน้าเข้าสู่ระบบของ Discord ในหน้าต่างชั่วคราว จำเป็นสำหรับคีย์ความปลอดภัยและพาสคีย์
 # Context: native_login
 native-login-web-open = เปิดหน้าเข้าสู่ระบบของ Discord
+
+member-platform-desktop = เดสก์ท็อป
+member-platform-mobile = มือถือ
+member-platform-web = เว็บเบราว์เซอร์
+member-platform-vr = อุปกรณ์ VR
+
+jump-to-first-message = ไปยังข้อความแรก
+post-menu-context-edit-tags = แก้ไขแท็ก
+account-menu-presence-dnd-ended = สิ้นสุดโหมดห้ามรบกวนแล้ว
+account-menu-presence-duration-1-hour = 1 ชั่วโมง
+account-menu-presence-duration-15-minutes = 15 นาที
+account-menu-presence-duration-24-hours = 24 ชั่วโมง
+account-menu-presence-duration-3-days = 3 วัน
+account-menu-presence-duration-8-hours = 8 ชั่วโมง
+account-menu-presence-duration-forever = ตลอดไป
+account-menu-presence-until = จนถึง { $time }
+account-menu-presence-until-tomorrow = จนถึงพรุ่งนี้เวลา { $time }
+account-menu-presence-until-date = จนถึง { $date } เวลา { $time }
+
+voice-viewer-names-watching = กำลังดู: { $names }
+voice-viewer-names-watching-more = กำลังดู: { $names } และอีก { $count } คน
+voice-viewer-names-count = ผู้ชม { $count } คน
+voice-viewer-names-unknown-viewer = ผู้ชมไม่ทราบชื่อ
+
+# Native Inbox
+inbox-title = กล่องข้อความ
+inbox-empty = ไม่มีรายการ
+inbox-open-mention = เปิดการกล่าวถึง
+inbox-open-conversation = เปิดการสนทนา
+inbox-preview-unavailable = ไม่มีตัวอย่างข้อความ
+inbox-unavailable = รายการในกล่องข้อความไม่พร้อมใช้งานแล้ว
+inbox-read-failed = ไม่สามารถยืนยันการทำเครื่องหมายว่าอ่านแล้วได้ สถานะยังไม่อ่านอาจล้าสมัย
+inbox-mentions = การกล่าวถึง
+inbox-mention-count =
+    { $count ->
+       *[other] { $count } การกล่าวถึง
+    }
+inbox-unreads = ยังไม่อ่าน
+inbox-mark-visible-read = ทำเครื่องหมายที่มองเห็นว่าอ่านแล้ว
+
+# Spoiler Media Blur
+attachments-spoiler-label = สปอยล์
+attachments-reveal-spoiler-hint = คลิกเพื่อแสดงสปอยล์
+reading-chat-reading-settings-blur-spoiler-media = เบลอสื่อสปอยล์
+reading-chat-reading-settings-blur-spoiler-media-description = แสดงรูปภาพและวิดีโอสปอยล์เป็นตัวอย่างเบลอแทนปุ่มเปิดดู
+
+# Folded Media & Link Previews
+reading-chat-reading-settings-show-link-previews = แสดงตัวอย่างลิงก์
+reading-chat-reading-settings-show-link-previews-description = แสดงการ์ดสำหรับหน้าที่ลิงก์ เมื่อปิด ลิงก์ที่มีตัวอย่างจะพับเป็นแถวและโหลดเฉพาะเมื่อคุณเปิดดู
+reading-chat-reading-settings-show-linked-media = แสดงสื่อที่โพสต์เป็นลิงก์
+reading-chat-reading-settings-show-linked-media-description = แสดงรูปภาพ GIF วิดีโอ และเสียงที่โพสต์เป็นลิงก์ เมื่อปิดจะไม่ดาวน์โหลดจนกว่าคุณจะเปิดดู
+reading-chat-reading-settings-show-attachment-media = แสดงรูปภาพและวิดีโอที่อัปโหลด
+reading-chat-reading-settings-show-attachment-media-description = แสดงรูปภาพและวิดีโอที่อัปโหลดไปยัง Discord เมื่อปิดจะแสดงเป็นการ์ดไฟล์และไม่ดาวน์โหลดจนกว่าจะเปิดดู
+folded-media-show-preview = แสดงตัวอย่าง
+folded-media-link-preview = ตัวอย่างลิงก์
+
+# Spotify Listen Along & Playback Controls
+settings-activity-spotify-group = การเล่น Spotify
+settings-activity-spotify-listen-along = ฟังไปด้วยกันและการควบคุมการเล่น
+settings-activity-spotify-listen-along-description = เมื่อเปิด การ์ด Spotify ของเพื่อนจะมีปุ่มฟังไปด้วยกันเพื่อเริ่มเล่นเพลงเดียวกันตามเวลาจริง และการ์ด Spotify ของคุณเองจะมีปุ่มเล่น หยุด ข้าม และย้อนกลับ ต้องใช้ Spotify Premium และอุปกรณ์ที่เปิดใช้งานอยู่ Didcord เก็บโทเค็น Spotify ไว้ในหน่วยความจำของเซสชันนี้เท่านั้นและส่งไปยัง api.spotify.com เท่านั้น
+spotify-listen-along = ฟังไปด้วยกัน
+spotify-stop-listening-along = หยุดฟังไปด้วยกัน
+spotify-play = เล่น
+spotify-pause = หยุดชั่วคราว
+spotify-next-track = เพลงถัดไป
+spotify-previous-track = เพลงก่อนหน้า
+spotify-notice-started = กำลังฟังไปด้วยกัน การเล่นจะติดตามการเปลี่ยนเพลงของเพื่อน
+spotify-notice-stopped = หยุดฟังไปด้วยกันแล้ว
+spotify-notice-premium-required = ต้องใช้ Spotify Premium และสิทธิ์ควบคุมการเล่น โปรดตรวจสอบบัญชี Spotify ที่เชื่อมไว้ในตั้งค่า Discord
+spotify-notice-no-active-device = ไม่พบอุปกรณ์ Spotify ที่ใช้งานอยู่ เปิด Spotify บนมือถือ คอมพิวเตอร์ หรือลำโพงแล้วลองใหม่
+spotify-notice-expired = สิทธิ์เข้าถึง Spotify หมดอายุ ลองใหม่อีกครั้งสักครู่
+spotify-notice-rate-limited = Spotify จำกัดอัตราคำขอ โปรดรอสักครู่แล้วลองใหม่
+spotify-notice-unavailable = ไม่พบบัญชี Spotify ที่เชื่อมไว้สำหรับการควบคุมการเล่น
+spotify-notice-failed = ไม่สามารถเริ่มหรือดำเนินการเล่น Spotify ต่อได้
+
+# Server Boost Goal
+boost-goal = เป้าหมายการบูสต์
+boost-goal-count = { $boosts }/{ $goal } บูสต์
+boost-goal-complete = เป้าหมายการบูสต์ครบแล้ว 🎉
+
+# Owner Crown Badges
+owner-badge-server = เจ้าของเซิร์ฟเวอร์
+owner-badge-group-dm = เจ้าของกลุ่มแชต
+
+settings-silent-typing = พิมพ์แบบเงียบ
+settings-silent-typing-enabled = ซ่อนสถานะกำลังพิมพ์ของฉัน
+settings-silent-typing-enabled-description = อุปกรณ์นี้จะหยุดส่งสถานะกำลังพิมพ์ตามที่ตั้งค่าด้านล่าง สถานะกำลังพิมพ์จากคนอื่นยังคงแสดงตามปกติ และไม่ส่งเนื้อหาข้อความหรือการตั้งค่าบัญชีออกไป
+settings-silent-typing-default-hidden = ซ่อนไว้ยกเว้นตำแหน่งที่ระบุ
+settings-silent-typing-default-hidden-description = เปิด: ซ่อนสถานะกำลังพิมพ์ทุกที่ยกเว้นช่องและเซิร์ฟเวอร์ที่ระบุ ปิด: แสดงสถานะกำลังพิมพ์ทุกที่ยกเว้นช่องและเซิร์ฟเวอร์ที่ระบุ
+settings-silent-typing-locations-description = รหัสช่องหรือเซิร์ฟเวอร์คั่นด้วยจุลภาค สูงสุด 64 รหัสที่ไม่ซ้ำกัน หากแก้ไขไม่ถูกต้อง ซ้ำ หรือเกินกำหนด จะคงรายการเดิมไว้
+settings-silent-typing-locations-hint = 123456789012345678, 987654321098765432
+settings-silent-typing-locations-rejected = การแก้ไขถูกปฏิเสธ รายการตำแหน่งเดิมยังคงใช้งานอยู่ กรุณาแก้ไขรหัสแล้วลองอีกครั้ง
+settings-name-display = การแสดงชื่อ
+settings-prefer-friend-nickname = ใช้ชื่อเล่นเพื่อนก่อน
+settings-prefer-friend-nickname-description = เมื่อคุณตั้งชื่อเล่นส่วนตัวให้เพื่อนที่ยืนยันแล้ว ให้แสดงชื่อเล่นนั้นแทนชื่อเล่นในเซิร์ฟเวอร์ ส่วนอื่นยังคงแสดงตามปกติ
+
+channel-permissions-role-fallback = บทบาท { $id }
+channel-permissions-member-fallback = สมาชิก { $id }

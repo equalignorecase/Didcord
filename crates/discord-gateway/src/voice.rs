@@ -66,6 +66,8 @@ pub(super) struct Calls {
 	superseded: Option<(Id, u64, Option<Id>)>,
 	stream: Option<StreamAttempt>,
 	watch: Option<WatchAttempt>,
+	/// Bounded FIFO of stream keys stopped by this device; each echoed STREAM_DELETE consumes one.
+	stopped_watches: Vec<String>,
 	// Optional metadata, retained until READY_SUPPLEMENTAL or reset within the roster budget.
 	// Overflow leaves participants using the existing user-ID fallback.
 	pub(super) users: BTreeMap<Id, User>,
@@ -100,6 +102,7 @@ impl Calls {
 		self.superseded = None;
 		self.stream = None;
 		self.watch = None;
+		self.stopped_watches.clear();
 		self.users.clear();
 	}
 	pub(super) fn invalidate(&mut self, channel: Id) {
@@ -593,8 +596,15 @@ impl Calls {
 				{
 					return Ok(None);
 				}
-				// Viewers leave with the same opcode; later events for the key are ignored.
+				// Viewers leave with the same opcode; remember each stop so its echoed
+				// STREAM_DELETE cannot end an immediate rewatch of the same stream key.
 				let key = self.watch.take().map(|watch| watch.key);
+				if let Some(key) = &key {
+					if self.stopped_watches.len() >= 8 {
+						self.stopped_watches.remove(0);
+					}
+					self.stopped_watches.push(key.clone());
+				}
 				Ok(Some(Frame::Text(
 					json!({"op":19,"d":{"stream_key":key}}).to_string().into(),
 				)))
@@ -735,6 +745,12 @@ impl Calls {
 				self.emit_watch(screen::Event::Deleted { reason }, emit)?;
 				self.watch = None;
 			}
+			"STREAM_UPDATE" => {
+				// The roster only feeds the viewer list; a malformed refresh is ignored.
+				if let Ok(update) = decode::<stream::Update>(data) {
+					self.emit_watch(viewers(update.viewers), emit)?;
+				}
+			}
 			_ => {}
 		}
 		Ok(())
@@ -748,6 +764,38 @@ impl Calls {
 		let Ok(key) = decode::<stream::Key>(data) else {
 			return Ok(());
 		};
+		if kind == "STREAM_DELETE" {
+			let terminal = decode::<stream::Deleted>(data)
+				.ok()
+				.and_then(|deleted| deleted.reason)
+				.is_some_and(|reason| {
+					matches!(
+						reason.as_str(),
+						"stream_ended"
+							| "stream_full" | "unauthorized"
+							| "safety_guidelines_violated"
+							| "session_terminated"
+					)
+				});
+			let stopped = !terminal
+				&& self
+					.stopped_watches
+					.iter()
+					.position(|stopped| stopped == &key.stream_key)
+					.is_some_and(|index| {
+						self.stopped_watches.remove(index);
+						key.target().is_some_and(|(_, channel, _)| {
+							self.active.is_some_and(|(active, _)| active == channel)
+						})
+					});
+			if terminal {
+				self.stopped_watches
+					.retain(|stopped| stopped != &key.stream_key);
+			}
+			if stopped {
+				return Ok(());
+			}
+		}
 		// A stream in this call names its owner even when this device neither streams nor
 		// watches it; private calls give no `self_stream` on their participants. A creation
 		// needs the joined call, while a deletion also clears the retained membership of a
@@ -866,9 +914,9 @@ impl Calls {
 				)?;
 			}
 			"STREAM_UPDATE" => {
-				// Only the count drives the viewer cue; a malformed refresh is ignored.
+				// The roster drives the viewer cue and list; a malformed refresh is ignored.
 				if let Ok(update) = decode::<stream::Update>(data) {
-					self.emit_stream(screen::Event::Viewers(update.viewers), emit)?;
+					self.emit_stream(viewers(update.viewers), emit)?;
 				}
 			}
 			"STREAM_DELETE" => {
@@ -1205,6 +1253,12 @@ fn participant(state: &VoiceStateDto) -> Participant {
 /// Maps Discord's STREAM_DELETE `reason` to a user-facing message. Unknown values still
 /// tell the user Discord ended it, so a silent stop is never mistaken for a local one. With
 /// `DIDCORD_VOICE_DIAGNOSTICS=1` the bounded raw value also reaches stderr for reports.
+fn viewers(viewers: stream::Viewers) -> screen::Event {
+	screen::Event::Viewers(screen::Viewers {
+		count: viewers.count,
+		ids: viewers.ids,
+	})
+}
 fn deletion_reason(raw: Option<&str>) -> Option<&'static str> {
 	let raw = raw?;
 	if raw.len() > 64 {
@@ -2661,7 +2715,18 @@ mod tests {
 				..
 			})
 		));
-		for key in ["guild:10:20:2", "guild:10:20:1"] {
+		calls
+			.stream_packet(
+				Command::WatchStream {
+					channel: Id(20),
+					request: 7,
+					stream_request: 5,
+					streamer: Id(2),
+				},
+				Some(Id(1)),
+			)
+			.unwrap();
+		for key in ["guild:10:20:3", "guild:10:20:2", "guild:10:20:1"] {
 			calls
 				.dispatch(
 					"STREAM_UPDATE",
@@ -2672,13 +2737,23 @@ mod tests {
 				)
 				.unwrap();
 		}
+		// The watched stream and the own stream each get their roster, routed to their attempt.
+		assert!(matches!(
+			events.lock().unwrap().remove(3),
+			Event::Voice(voice::Event::Watch {
+				stream_request: 5,
+				streamer: Id(2),
+				event: screen::Event::Viewers(viewers),
+				..
+			}) if viewers.count == 2 && viewers.ids == [Id(4), Id(5)]
+		));
 		assert!(matches!(
 			events.lock().unwrap().remove(3),
 			Event::Voice(voice::Event::Stream {
 				stream_request: 8,
-				event: screen::Event::Viewers(2),
+				event: screen::Event::Viewers(viewers),
 				..
-			})
+			}) if viewers.count == 2
 		));
 		assert_eq!(
 			events.lock().unwrap().len(),

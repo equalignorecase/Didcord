@@ -1474,6 +1474,9 @@ mod tests {
 				id: Id(10),
 				name: "Synthetic".into(),
 				icon: None,
+				premium_tier: None,
+				premium_subscription_count: None,
+				premium_progress_bar_enabled: None,
 				emojis: None,
 				stickers: None,
 			}],
@@ -1492,6 +1495,7 @@ mod tests {
 				member_list_id: None,
 				tags: None,
 				message_count: None,
+				owner: None,
 			}],
 			voice: State {
 				roster: vec![RosterEntry {
@@ -1804,6 +1808,9 @@ mod tests {
 					id: Id(10),
 					name: "Synthetic".into(),
 					icon: None,
+					premium_tier: None,
+					premium_subscription_count: None,
+					premium_progress_bar_enabled: None,
 					emojis: None,
 				}],
 				channels: [20, 21]
@@ -1823,6 +1830,7 @@ mod tests {
 						member_list_id: None,
 						tags: None,
 						message_count: None,
+						owner: None,
 					})
 					.collect(),
 				..ClientState::default()
@@ -2086,6 +2094,9 @@ mod tests {
 					id: Id(10),
 					name: "Synthetic".into(),
 					icon: None,
+					premium_tier: None,
+					premium_subscription_count: None,
+					premium_progress_bar_enabled: None,
 					emojis: None,
 				}],
 				channels: [20, 21]
@@ -2105,6 +2116,7 @@ mod tests {
 						member_list_id: None,
 						tags: None,
 						message_count: None,
+						owner: None,
 					})
 					.collect(),
 				..ClientState::default()
@@ -2251,6 +2263,7 @@ mod tests {
 				member_list_id: None,
 				tags: None,
 				message_count: None,
+				owner: None,
 			}],
 			..ClientState::default()
 		}
@@ -2544,6 +2557,7 @@ mod tests {
 					member_list_id: None,
 					tags: None,
 					message_count: None,
+					owner: None,
 				}],
 				..ClientState::default()
 			};

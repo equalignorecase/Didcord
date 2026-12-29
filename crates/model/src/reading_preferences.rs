@@ -1,3 +1,37 @@
+/// How concealed spoiler images and videos appear in chat before the reader reveals them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpoilerMediaStyle {
+	/// Classic Discord style: show spoilered images and videos inline as blurred previews.
+	#[default]
+	Blur,
+	/// Hide spoilered media behind a reveal button without fetching previews.
+	Button,
+}
+
+/// Which chat media and link previews draw by themselves. A hidden kind folds into a row the
+/// reader opens one at a time; nothing it would show is downloaded before then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct LinkMediaPreferences {
+	/// Cards describing a linked page: title, description and thumbnail.
+	pub link_previews: bool,
+	/// Images, GIFs and videos posted as links.
+	pub linked_media: bool,
+	/// Images and videos uploaded to Discord.
+	pub attachment_media: bool,
+}
+
+impl Default for LinkMediaPreferences {
+	fn default() -> Self {
+		Self {
+			link_previews: true,
+			linked_media: true,
+			attachment_media: true,
+		}
+	}
+}
+
 /// Fixed-size, application-wide reading settings; independent of Discord accounts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReadingPreferences {
@@ -5,6 +39,8 @@ pub struct ReadingPreferences {
 	/// Server rail width; bounded so 40px tiles remain usable.
 	pub rail_width: u16,
 	pub sidebar_width: u16,
+	/// Expression picker popout width, dragged from its left edge like Discord.
+	pub picker_width: u16,
 	/// Member list and search result pane width.
 	pub member_width: u16,
 	/// Member list in servers; direct and group messages keep their own choice.
@@ -12,6 +48,7 @@ pub struct ReadingPreferences {
 	pub show_members_dms: bool,
 	/// Message spacing: 0 compact, 1 comfortable, 2 spacious.
 	pub message_density: u8,
+	pub show_avatars_in_compact: bool,
 	/// Message text size, independent of control and layout zoom.
 	pub message_text_percent: u16,
 	/// Explicit opt-in; double-clicks do not react by default.
@@ -30,10 +67,12 @@ impl Default for ReadingPreferences {
 			zoom_percent: 100,
 			rail_width: 64,
 			sidebar_width: 236,
+			picker_width: 424,
 			member_width: 240,
 			show_members: true,
 			show_members_dms: true,
 			message_density: 1,
+			show_avatars_in_compact: false,
 			message_text_percent: 100,
 			double_click_reaction_enabled: false,
 			double_click_reaction: 0,
@@ -47,6 +86,7 @@ impl Default for ReadingPreferences {
 }
 impl ReadingPreferences {
 	pub const DOUBLE_CLICK_REACTIONS: [&'static str; 6] = ["❤️", "👍", "😂", "🎉", "😮", "😢"];
+	pub const PICKER_WIDTH_RANGE: std::ops::RangeInclusive<u16> = 424..=u16::MAX;
 
 	pub fn double_click_emoji(self) -> &'static str {
 		Self::DOUBLE_CLICK_REACTIONS
@@ -59,6 +99,7 @@ impl ReadingPreferences {
 		(50..=150).contains(&self.zoom_percent)
 			&& (48..=96).contains(&self.rail_width)
 			&& (190..=360).contains(&self.sidebar_width)
+			&& Self::PICKER_WIDTH_RANGE.contains(&self.picker_width)
 			&& (180..=360).contains(&self.member_width)
 			&& self.message_density <= 2
 			&& (80..=140).contains(&self.message_text_percent)
@@ -85,10 +126,12 @@ mod tests {
 						zoom_percent,
 						rail_width: 64,
 						sidebar_width,
+						picker_width: 424,
 						member_width: 240,
 						show_members,
 						show_members_dms: show_members,
 						message_density: 1,
+						show_avatars_in_compact: false,
 						message_text_percent: 100,
 						double_click_reaction_enabled: false,
 						double_click_reaction: 0,

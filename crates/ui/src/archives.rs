@@ -343,7 +343,7 @@ fn thread_card(
 						ui.add(
 							egui::Label::new(crate::role_names::galley(
 								ui,
-								state.message_author_name(starter),
+								state.message_render_name(starter),
 								egui::FontId::new(12.5, crate::design::medium_family(ui.ctx())),
 								state.message_author_colors(starter),
 								colors.raised,
@@ -405,6 +405,7 @@ mod tests {
 			tags: None,
 			message_count: None,
 			icon: None,
+			owner: None,
 		}
 	}
 	fn archive_state(kind: u8) -> State {
@@ -538,6 +539,9 @@ mod tests {
 					name: "Synthetic".into(),
 					icon: None,
 					emojis: None,
+					premium_tier: None,
+					premium_subscription_count: None,
+					premium_progress_bar_enabled: None,
 				}],
 				channels: vec![channel(7, 15, None)],
 				..State::default()

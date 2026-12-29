@@ -36,7 +36,7 @@ pub fn attachment_spoiler(a: &model::Attachment) -> bool {
 		|| a.filename.starts_with("SPOILER_")
 		|| a.description.as_deref().is_some_and(|s| s.contains("||"))
 }
-fn link(
+pub(crate) fn link(
 	ui: &mut egui::Ui,
 	label: &str,
 	url: Option<&str>,
@@ -147,6 +147,62 @@ pub fn standalone_media_links(message: &Message) -> bool {
 		})
 }
 
+fn proxied_name(proxy: &str) -> &str {
+	let path = proxy.split(['?', '#']).next().unwrap_or(proxy);
+	let name = path.rsplit('/').next().unwrap_or(path);
+	name.split_once("%3F")
+		.or_else(|| name.split_once("%3f"))
+		.map_or(name, |(base, _)| base)
+}
+
+fn is_poll_result(embed: &Embed) -> bool {
+	embed.kind == "poll_result"
+}
+
+pub(crate) fn video_attachment(embed: &Embed) -> Option<model::Attachment> {
+	if is_poll_result(embed) || inline_image(embed).is_some() {
+		return None;
+	}
+	let video = embed.video.as_ref()?;
+	let proxy = video.proxy_url.as_deref().filter(|proxy| {
+		proxied_name(proxy)
+			.rsplit_once('.')
+			.is_some_and(|(_, extension)| {
+				["mp4", "mov", "m4v", "webm", "mkv"]
+					.iter()
+					.any(|kind| extension.eq_ignore_ascii_case(kind))
+			})
+	})?;
+	let mut hasher = DefaultHasher::new();
+	proxy.hash(&mut hasher);
+	let filename = video
+		.url
+		.as_deref()
+		.unwrap_or(proxy)
+		.split(['?', '#'])
+		.next()
+		.and_then(|path| path.rsplit('/').next())
+		.filter(|name| !name.is_empty())
+		.map_or_else(
+			|| "video".to_owned(),
+			|name| name.chars().take(128).collect(),
+		);
+	Some(model::Attachment {
+		id: model::Id(hasher.finish()),
+		filename,
+		description: None,
+		content_type: None,
+		size: 0,
+		media: model::EmbedMedia {
+			url: embed.url.clone().or_else(|| video.url.clone()),
+			..video.clone()
+		},
+		spoiler: false,
+		duration_ms: None,
+		waveform: Vec::new(),
+	})
+}
+
 fn inline_image(embed: &Embed) -> Option<&model::EmbedMedia> {
 	matches!(embed.kind.as_str(), "image" | "gifv")
 		.then(|| {
@@ -165,7 +221,7 @@ fn inline_image(embed: &Embed) -> Option<&model::EmbedMedia> {
 
 /// A link that resolves to a hosted clip arrives as a video embed without a poster
 /// image. Discord draws the clip itself there, so the card shows its frames instead of
-/// an empty page; playback still opens in the browser through the card's video line.
+/// an empty page; without a proxied file to play, playback opens in the browser.
 fn clip_media(embed: &Embed) -> Option<&model::EmbedMedia> {
 	let clip = embed.video.as_ref()?;
 	(embed.image.is_none()
@@ -176,7 +232,8 @@ fn clip_media(embed: &Embed) -> Option<&model::EmbedMedia> {
 
 // Discord link previews carry additional images as same-URL embed entries.
 // Only consume continuations without independent content (or with repeated metadata).
-fn gallery_len(embeds: &[Embed]) -> usize {
+// `split_kinds` keeps cards and linked images apart, see [`split_kinds`].
+fn gallery_len(embeds: &[Embed], split_kinds: bool) -> usize {
 	let Some(first) = embeds.first() else {
 		return 0;
 	};
@@ -192,6 +249,7 @@ fn gallery_len(embeds: &[Embed]) -> usize {
 		.iter()
 		.take_while(|e| {
 			eligible(e)
+				&& (!split_kinds || fold_kind(e) == fold_kind(first))
 				&& e.url == first.url
 				&& (e.title.is_none() || e.title == first.title)
 				&& (e.description.is_none() || e.description == first.description)
@@ -203,6 +261,118 @@ fn gallery_len(embeds: &[Embed]) -> usize {
 				&& (e.fields.is_empty() || e.fields == first.fields)
 		})
 		.count()
+}
+
+/// Whether the reader hides only one of page cards and linked media. A gallery mixing both then
+/// splits so each member follows its own switch; otherwise it stays whole.
+fn split_kinds(ctx: &egui::Context) -> bool {
+	use crate::folded_media::{Kind, hidden};
+	hidden(ctx, Kind::LinkPreview) != hidden(ctx, Kind::LinkedMedia)
+}
+
+/// Each drawn embed group, with its position: one card or one gallery.
+fn groups(embeds: &[Embed], split_kinds: bool) -> impl Iterator<Item = (usize, &[Embed])> + '_ {
+	let mut index = 0;
+	std::iter::from_fn(move || {
+		(index < embeds.len()).then(|| {
+			let start = index;
+			index += gallery_len(&embeds[start..], split_kinds);
+			(start, &embeds[start..index])
+		})
+	})
+}
+
+/// Media posted as a link: the image, GIF, video or audio the card draws is the content itself,
+/// including a SoundCloud track Didcord streams. Other embeds, including hosted players such as
+/// YouTube that draw a thumbnail, preview a linked page.
+fn linked_media(embed: &Embed) -> bool {
+	inline_image(embed).is_some()
+		|| clip_media(embed).is_some()
+		|| video_attachment(embed).is_some()
+}
+
+fn fold_kind(embed: &Embed) -> crate::folded_media::Kind {
+	if linked_media(embed) {
+		crate::folded_media::Kind::LinkedMedia
+	} else {
+		crate::folded_media::Kind::LinkPreview
+	}
+}
+
+/// Whether linked media of `message` is folded, so the links naming it stay in its text.
+pub(crate) fn linked_media_folded(ctx: &egui::Context, message: &Message) -> bool {
+	!message.embeds_suppressed
+		&& groups(&message.embeds, split_kinds(ctx)).any(|(index, group)| {
+			// A whole gallery folds as its first member, which may be a page card.
+			group.iter().any(linked_media)
+				&& crate::folded_media::folded(ctx, fold_kind(&group[0]), message.id, || {
+					crate::folded_media::Item::embeds(index, group)
+				})
+		})
+}
+
+/// Where a folded embed leads: its page, or else the media file itself.
+fn folded_target(embed: &Embed) -> Option<&str> {
+	embed
+		.url
+		.as_deref()
+		.or_else(|| inline_image(embed)?.url.as_deref())
+		.or_else(|| embed.video.as_ref()?.url.as_deref())
+}
+
+/// A folded embed: what it names and where it leads, with the button that draws it. The link
+/// opens through the same confirmation as any other; nothing of the embed is downloaded.
+fn folded_row(
+	ui: &mut egui::Ui,
+	message: &Message,
+	(index, group): (usize, &[Embed]),
+	opening: &mut Option<String>,
+) {
+	let embed = &group[0];
+	let target = folded_target(embed);
+	let host = target.and_then(crate::folded_media::host);
+	let host = host.as_deref();
+	let named = |name: &str| !name.trim().is_empty();
+	// The last path segment, never part of the host: `https://example.org` names no file.
+	let file = target
+		.and_then(|url| url.split_once("://"))
+		.and_then(|(_, rest)| rest.split(['?', '#']).next())
+		.and_then(|rest| rest.split_once('/'))
+		.and_then(|(_, path)| path.rsplit('/').next())
+		.filter(|name| named(name));
+	let label = embed
+		.title
+		.as_deref()
+		.filter(|title| named(title))
+		.or_else(|| {
+			[&embed.provider, &embed.author]
+				.into_iter()
+				.flatten()
+				.map(|author| author.name.as_str())
+				.find(|name| named(name))
+		})
+		.or(file.filter(|_| linked_media(embed)))
+		.or(host)
+		.map_or_else(
+			|| crate::i18n::translate("folded-media-link-preview"),
+			|label| label.chars().take(256).collect(),
+		);
+	ui.horizontal_wrapped(|ui| {
+		link(ui, &label, target, opening, false);
+		if let Some(host) = host.filter(|host| *host != label) {
+			ui.label(
+				RichText::new(host)
+					.small()
+					.color(crate::design::palette(ui).muted),
+			);
+		}
+		crate::folded_media::open_button(
+			ui,
+			message.id,
+			crate::folded_media::Item::embeds(index, group),
+		);
+	});
+	ui.add_space(6.0);
 }
 
 fn gallery_rect(count: usize, index: usize, width: f32) -> egui::Rect {
@@ -555,13 +725,14 @@ pub fn show(
 	images: &mut Avatars,
 	opening: &mut Option<String>,
 	download: &mut DownloadUi,
+	mut video: Option<&mut crate::video::VideoUi>,
 	profile: &mut crate::profiles::ProfileSession,
 	state: &client_core::State,
 	card_surface: crate::design::MessageCardSurface,
 	hide_media_links: bool,
-) -> Option<Gif> {
+) -> (Option<Gif>, Option<egui::Rect>) {
 	if message.embeds_suppressed {
-		return None;
+		return (None, None);
 	}
 	let source = crate::mentions::MentionSource {
 		state,
@@ -569,13 +740,23 @@ pub fn show(
 	};
 	let demo = state.demo;
 	let mut favorite_action = None;
+	let mut first_card_rect: Option<egui::Rect> = None;
 	let mut index = 0;
+	let split_kinds = split_kinds(ui.ctx());
 	while index < message.embeds.len() {
-		let count = gallery_len(&message.embeds[index..]);
+		let count = gallery_len(&message.embeds[index..], split_kinds);
 		let group = &message.embeds[index..index + count];
 		let embed = &group[0];
-		// Poll results render as a dedicated card next to their system row.
-		if embed.kind == "poll_result" {
+		if is_poll_result(embed) {
+			index += count;
+			continue;
+		}
+		if crate::folded_media::folded(ui.ctx(), fold_kind(embed), message.id, || {
+			crate::folded_media::Item::embeds(index, group)
+		}) {
+			ui.push_id(("embed", index), |ui| {
+				folded_row(ui, message, (index, group), opening);
+			});
 			index += count;
 			continue;
 		}
@@ -588,6 +769,9 @@ pub fn show(
 		ui.push_id(("embed", index), |ui| {
 			if count > 1 && inline_image(embed).is_some() {
 				gallery(ui, group, images, message.id, download, demo);
+				if first_card_rect.is_none() {
+					first_card_rect = Some(ui.min_rect());
+				}
 				if let Some(url) = &source_url {
 					link(
 						ui,
@@ -616,6 +800,9 @@ pub fn show(
 					),
 					demo,
 				);
+				if first_card_rect.is_none() {
+					first_card_rect = Some(painted.rect);
+				}
 				let response =
 					ui.interact(painted.rect, painted.id.with("media"), egui::Sense::click());
 				response.widget_info(|| {
@@ -677,11 +864,14 @@ pub fn show(
 						.auto_shrink([false, true])
 						.show(ui, |ui| {
 							let part = 1 + index as u16 * 64;
-							let large = large_thumbnail(embed).filter(|_| count == 1);
-							let thumbnail = embed
-								.thumbnail
-								.as_ref()
-								.filter(|_| large.is_none() && ui.available_width() >= 300.0);
+							let playable =
+								video_attachment(embed).filter(|_| count == 1 && video.is_some());
+							let large =
+								large_thumbnail(embed).filter(|_| count == 1 && playable.is_none());
+							let thumbnail = embed.thumbnail.as_ref().filter(|_| {
+								playable.is_none()
+									&& large.is_none() && ui.available_width() >= 300.0
+							});
 							let body_width = (ui.available_width()
 								- if thumbnail.is_some() { 96.0 } else { 0.0 })
 							.max(1.0);
@@ -864,6 +1054,18 @@ pub fn show(
 							}
 							if count > 1 {
 								gallery(ui, group, images, message.id, download, demo);
+							} else if let (Some(attachment), Some(video)) =
+								(&playable, video.as_deref_mut())
+							{
+								video.show(
+									ui,
+									message,
+									attachment,
+									crate::video::VideoOrigin::Embed,
+									download,
+									opening,
+									demo,
+								);
 							} else if let Some(image) = embed.image.as_ref().or(large) {
 								image_preview(
 									ui,
@@ -880,8 +1082,9 @@ pub fn show(
 							} else if let Some(clip) = clip_media(embed) {
 								clip_preview(ui, clip, images, demo);
 							}
-							if thumbnail.is_none()
-								&& large.is_none() && let Some(image) = &embed.thumbnail
+							if playable.is_none()
+								&& thumbnail.is_none() && large.is_none()
+								&& let Some(image) = &embed.thumbnail
 							{
 								image_preview(
 									ui,
@@ -893,8 +1096,9 @@ pub fn show(
 									demo,
 								);
 							}
-							if embed.video.is_some()
-								|| matches!(embed.kind.as_str(), "video" | "gifv")
+							if playable.is_none()
+								&& (embed.video.is_some()
+									|| matches!(embed.kind.as_str(), "video" | "gifv"))
 							{
 								ui.small(crate::i18n::translate(
 									"embeds-show-video-preview-playback-opens-in-your-browser",
@@ -1000,6 +1204,9 @@ pub fn show(
 							}
 						});
 				});
+			if first_card_rect.is_none() {
+				first_card_rect = Some(frame.response.rect);
+			}
 			ui.painter().line_segment(
 				[
 					frame.response.rect.left_top() + egui::vec2(1.5, 5.0),
@@ -1011,16 +1218,19 @@ pub fn show(
 		});
 		index += count;
 	}
-	favorite_action
+	(favorite_action, first_card_rect)
 }
 pub fn estimated_height(embeds: &[Embed]) -> f32 {
 	let mut height = 0.0;
 	let mut index = 0;
 	while index < embeds.len() {
-		let count = gallery_len(&embeds[index..]);
+		let count = gallery_len(&embeds[index..], false);
 		let e = &embeds[index];
+		let video = video_attachment(e).filter(|_| count == 1);
 		let image_height = if count > 1 {
 			gallery_rect(count, count - 1, 456.0).bottom()
+		} else if let Some(video) = &video {
+			crate::video::estimated_height(video, 456.0)
 		} else if e.image.is_some() || large_thumbnail(e).is_some() || clip_media(e).is_some() {
 			200.0
 		} else {
@@ -1070,7 +1280,8 @@ pub fn estimated_height(embeds: &[Embed]) -> f32 {
 				lines = 1.0;
 			}
 			let text = 24.0 + lines * 20.0 + 6.0;
-			let thumb = if e.thumbnail.is_some() && large_thumbnail(e).is_none() {
+			let thumb = if e.thumbnail.is_some() && large_thumbnail(e).is_none() && video.is_none()
+			{
 				114.0
 			} else {
 				0.0
@@ -1154,6 +1365,7 @@ mod tests {
 				&mut Avatars::default(),
 				&mut opening,
 				&mut DownloadUi::default(),
+				None,
 				&mut crate::profiles::ProfileSession::default(),
 				&client_core::State::default(),
 				crate::design::MessageCardSurface::Conversation,
@@ -1216,6 +1428,7 @@ mod tests {
 						&mut Avatars::default(),
 						&mut opening,
 						&mut DownloadUi::default(),
+						None,
 						&mut crate::profiles::ProfileSession::default(),
 						&client_core::State::default(),
 						crate::design::MessageCardSurface::Conversation,
@@ -1266,6 +1479,7 @@ mod tests {
 					&mut images,
 					&mut None,
 					&mut DownloadUi::default(),
+					None,
 					&mut crate::profiles::ProfileSession::default(),
 					&client_core::State::default(),
 					crate::design::MessageCardSurface::Conversation,
@@ -1416,6 +1630,7 @@ mod tests {
 								&mut images,
 								&mut opening,
 								&mut DownloadUi::default(),
+								None,
 								&mut crate::profiles::ProfileSession::default(),
 								&client_core::State::default(),
 								crate::design::MessageCardSurface::Conversation,
@@ -1507,11 +1722,13 @@ mod tests {
 									&mut images,
 									&mut opening,
 									&mut download,
+									None,
 									&mut profile,
 									&client_core::State::default(),
 									crate::design::MessageCardSurface::Conversation,
 									hide_media_links,
 								)
+								.0
 								.is_none()
 							);
 						},
@@ -1615,10 +1832,10 @@ mod tests {
 	fn gallery_groups_only_related_images_and_preserves_independent_content() {
 		let mut embeds = gallery_embeds(3);
 		embeds[0].title = Some("Gallery title".into());
-		assert_eq!(gallery_len(&embeds), 3);
+		assert_eq!(gallery_len(&embeds, false), 3);
 		assert!(estimated_height(&embeds) < 3.0 * 300.0);
 		embeds[1].title = embeds[0].title.clone();
-		assert_eq!(gallery_len(&embeds), 3);
+		assert_eq!(gallery_len(&embeds, false), 3);
 		for variant in 0..7 {
 			let mut separate = embeds.clone();
 			match variant {
@@ -1632,11 +1849,11 @@ mod tests {
 				5 => separate[1].video = Some(Default::default()),
 				_ => separate[1].kind = "gifv".into(),
 			}
-			assert_eq!(gallery_len(&separate), 1, "variant {variant}");
+			assert_eq!(gallery_len(&separate, false), 1, "variant {variant}");
 		}
-		assert_eq!(gallery_len(&[]), 0);
+		assert_eq!(gallery_len(&[], false), 0);
 		assert_eq!(
-			gallery_len(&gallery_embeds(model::MAX_EMBEDS)),
+			gallery_len(&gallery_embeds(model::MAX_EMBEDS), false),
 			model::MAX_EMBEDS
 		);
 	}

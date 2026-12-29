@@ -6,6 +6,8 @@ use crate::{
 };
 use opus2::{Channels, Decoder};
 
+const MAX_CONSECUTIVE_DECODE_ERRORS: u8 = 8;
+
 struct Speaker {
 	user: u64,
 	ssrc: u32,
@@ -15,6 +17,8 @@ struct Speaker {
 	offset: usize,
 	length: usize,
 	activity: u8,
+	gain: crate::limiter::Ramp,
+	decode_errors: u8,
 }
 #[derive(Default)]
 pub(crate) struct Mixer {
@@ -51,6 +55,8 @@ impl Mixer {
 			offset: 0,
 			length: 0,
 			activity: 0,
+			gain: crate::limiter::Ramp::default(),
+			decode_errors: 0,
 		});
 		Ok(())
 	}
@@ -80,6 +86,8 @@ impl Mixer {
 			speaker.offset = 0;
 			speaker.length = 0;
 			speaker.activity = 0;
+			speaker.gain.reset();
+			speaker.decode_errors = 0;
 		}
 	}
 	pub fn take_loss_events(&mut self) -> u64 {
@@ -104,13 +112,13 @@ impl Mixer {
 		let mut active = false;
 		let mut heard = false;
 		for speaker in &mut self.speakers {
-			let gain = f32::from(
+			let gain = crate::limiter::gain(
 				volumes
 					.iter()
 					.take(64)
 					.find(|(user, _)| *user == speaker.user)
-					.map_or(100, |(_, percent)| (*percent).min(200)),
-			) / 100.0;
+					.map_or(100, |(_, percent)| *percent),
+			);
 			let mut energy = 0.0;
 			let mut filled = 0;
 			let mut decoded = 0;
@@ -139,24 +147,41 @@ impl Mixer {
 					} else {
 						speaker.pcm.len()
 					};
-					let Ok(length) =
-						speaker
-							.decoder
-							.decode_float(opus, &mut speaker.pcm[..limit], decode_fec)
-					else {
-						continue;
+					let length = match speaker.decoder.decode_float(
+						opus,
+						&mut speaker.pcm[..limit],
+						decode_fec,
+					) {
+						Ok(length) if length <= limit => {
+							speaker.decode_errors = 0;
+							length
+						}
+						_ => {
+							speaker.decode_errors = speaker.decode_errors.saturating_add(1);
+							if speaker.decode_errors >= MAX_CONSECUTIVE_DECODE_ERRORS {
+								speaker.decode_errors = 0;
+								speaker.pcm.fill(0.0);
+								speaker.offset = 0;
+								speaker.length = 0;
+								if let Ok(fresh) = Decoder::new(48_000, Channels::Mono) {
+									speaker.decoder = fresh;
+								}
+							}
+							continue;
+						}
 					};
 					speaker.offset = 0;
 					speaker.length = length;
 					heard |= !concealed && opus != davey::OPUS_SILENCE_PACKET;
 				}
 				let count = (output.len() - filled).min(speaker.length - speaker.offset);
-				for (mixed, sample) in output[filled..filled + count]
+				for (index, (mixed, sample)) in output[filled..filled + count]
 					.iter_mut()
 					.zip(&speaker.pcm[speaker.offset..speaker.offset + count])
+					.enumerate()
 				{
 					if sample.is_finite() {
-						*mixed += sample * gain;
+						*mixed += sample * speaker.gain.at(gain, filled + index);
 						energy += sample * sample;
 					}
 				}
@@ -164,12 +189,10 @@ impl Mixer {
 				filled += count;
 				active |= count != 0;
 			}
+			speaker.gain.finish(gain);
 			speaker.activity = crate::activity::hold(energy, speaker.activity);
 		}
-		// ponytail: hard limiting bounds simultaneous speakers; add a soft limiter if clipping is audible.
-		output
-			.iter_mut()
-			.for_each(|sample| *sample = sample.clamp(-1.0, 1.0));
+		// Boosted or simultaneous speakers may exceed full scale; the transport limiter bounds it.
 		(active.then_some(output), heard)
 	}
 }
@@ -211,7 +234,7 @@ mod tests {
 		assert!(a.iter().any(|s| s.abs() > 0.01));
 		assert!(b.iter().any(|s| s.abs() > 0.01));
 		for i in 0..960 {
-			assert!((mixed[i] - (a[i] + b[i]).clamp(-1.0, 1.0)).abs() < 0.0001);
+			assert!((mixed[i] - (a[i] + b[i])).abs() < 0.0001);
 		}
 		together.remove(1);
 		assert_eq!(together.user(11), None);
@@ -230,37 +253,33 @@ mod tests {
 			for (volumes, expected) in [
 				(vec![], 0.3),
 				(vec![(1, 0)], 0.2),
-				(vec![(1, 50), (2, 200)], 0.45),
-				(vec![(1, 200), (2, 0)], 0.2),
+				(vec![(1, 50), (2, 200)], 0.40468),
+				(vec![(1, 200), (2, 0)], 0.19953),
 				(vec![(1, 0), (2, 0)], 0.0),
 				(vec![(99, 0)], 0.3),
-				(vec![(1, u16::MAX)], 0.4),
+				(vec![(1, u16::MAX)], 0.39953),
 			] {
-				for speaker in &mut mixer.speakers {
-					speaker.pcm.fill(speaker.user as f32 * 0.1);
-					speaker.offset = 0;
-					speaker.length = 960;
+				// A volume change glides over one frame instead of stepping, then holds.
+				for ramp in [true, false] {
+					for speaker in &mut mixer.speakers {
+						speaker.pcm.fill(speaker.user as f32 * 0.1);
+						speaker.offset = 0;
+						speaker.length = 960;
+					}
+					let frame = mixer.pop_with_volumes(&volumes).0.unwrap();
+					assert!((frame[959] - expected).abs() < 0.0001);
+					if ramp {
+						assert!(
+							frame
+								.windows(2)
+								.all(|pair| (pair[1] - pair[0]).abs() < 0.001)
+						);
+					} else {
+						assert!(frame.iter().all(|s| (*s - expected).abs() < 0.0001));
+					}
+					assert_eq!(mixer.speaking().count(), 2);
 				}
-				let frame = mixer.pop_with_volumes(&volumes).0.unwrap();
-				assert!(
-					frame
-						.iter()
-						.all(|sample| (*sample - expected).abs() < 0.0001)
-				);
-				assert_eq!(mixer.speaking().count(), 2);
 			}
-			for speaker in &mut mixer.speakers {
-				speaker.pcm.fill(0.8);
-				speaker.offset = 0;
-			}
-			assert!(
-				mixer
-					.pop_with_volumes(&[(1, 200)])
-					.0
-					.unwrap()
-					.iter()
-					.all(|s| *s == 1.0)
-			);
 		}
 	}
 	#[test]

@@ -3,6 +3,17 @@ use egui::containers::panel::PanelState;
 use model::ReadingPreferences;
 
 impl MessagingUi {
+	/// Shows or hides the server rail, from the setting, its shortcut or Reset layout.
+	pub(super) fn set_server_list_hidden(&mut self, hidden: bool) {
+		self.hide_server_list = hidden;
+	}
+
+	/// Whether the rail is hidden this frame. The folder settings dialog is drawn with the rail,
+	/// so an open one keeps the rail until it closes; the rail then hides by itself.
+	pub(super) fn server_list_hidden(&self) -> bool {
+		self.hide_server_list && !self.folder_editor_open()
+	}
+
 	pub fn apply_reading_preferences(&mut self, ctx: &egui::Context, value: ReadingPreferences) {
 		if !value.is_valid() {
 			return;
@@ -78,6 +89,7 @@ impl MessagingUi {
 			"reading-layout-settings-layout",
 			"reading-layout-settings-reset-layout",
 		);
+		let mut show_servers = !self.hide_server_list;
 		design::card(ui, |ui| {
 			self.zoom_row(ui, &mut value);
 			ui.add_space(10.0);
@@ -121,12 +133,24 @@ impl MessagingUi {
 				Some("reading-layout-settings-keep-the-member-list-open-in-direct-messages"),
 				&mut value.show_members_dms,
 			);
+			design::card_divider(ui);
+			design::switch(
+				ui,
+				"reading-layout-settings-show-server-list",
+				Some("reading-layout-settings-server-icons-left-of-the-channel-list"),
+				&mut show_servers,
+			);
 		});
+		if show_servers == self.hide_server_list {
+			self.set_server_list_hidden(!show_servers);
+		}
 		if reset {
+			self.set_server_list_hidden(false);
 			let defaults = ReadingPreferences::default();
 			value.zoom_percent = defaults.zoom_percent;
 			value.rail_width = defaults.rail_width;
 			value.sidebar_width = defaults.sidebar_width;
+			value.picker_width = defaults.picker_width;
 			value.member_width = defaults.member_width;
 			value.show_members = defaults.show_members;
 			value.show_members_dms = defaults.show_members_dms;
@@ -163,6 +187,42 @@ impl MessagingUi {
 				&mut value.hide_media_links,
 			);
 			design::card_divider(ui);
+			let mut blur_spoilers = self.spoiler_media_style == model::SpoilerMediaStyle::Blur;
+			if design::switch(
+				ui,
+				"reading-chat-reading-settings-blur-spoiler-media",
+				Some("reading-chat-reading-settings-blur-spoiler-media-description"),
+				&mut blur_spoilers,
+			)
+			.changed()
+			{
+				self.spoiler_media_style = if blur_spoilers {
+					model::SpoilerMediaStyle::Blur
+				} else {
+					model::SpoilerMediaStyle::Button
+				};
+			}
+			for (key, description, value) in [
+				(
+					"reading-chat-reading-settings-show-link-previews",
+					"reading-chat-reading-settings-show-link-previews-description",
+					&mut self.link_media.link_previews,
+				),
+				(
+					"reading-chat-reading-settings-show-linked-media",
+					"reading-chat-reading-settings-show-linked-media-description",
+					&mut self.link_media.linked_media,
+				),
+				(
+					"reading-chat-reading-settings-show-attachment-media",
+					"reading-chat-reading-settings-show-attachment-media-description",
+					&mut self.link_media.attachment_media,
+				),
+			] {
+				design::card_divider(ui);
+				design::switch(ui, key, Some(description), value);
+			}
+			design::card_divider(ui);
 			design::switch(
 				ui,
 				"reading-chat-reading-settings-hide-blocked-messages",
@@ -177,6 +237,23 @@ impl MessagingUi {
 					Some("reading-chat-reading-settings-hide-ignored-messages-description"),
 					&mut self.hide_ignored_messages,
 				);
+			});
+			design::card_divider(ui);
+			design::switch(
+				ui,
+				"reading-chat-reading-settings-keep-edit-history",
+				Some("reading-chat-reading-settings-keep-edit-history-description"),
+				&mut self.keep_edit_history,
+			);
+			ui.add_enabled_ui(self.keep_edit_history, |ui| {
+				if design::text_action(
+					ui,
+					&crate::i18n::translate("reading-chat-reading-settings-clear-edit-history"),
+				)
+				.clicked()
+				{
+					self.clear_edit_history_requested = true;
+				}
 			});
 			design::card_divider(ui);
 			design::row(ui, "reading-chat-message-density", None, |ui| {
@@ -198,6 +275,15 @@ impl MessagingUi {
 							);
 						}
 					});
+			});
+			design::card_divider(ui);
+			ui.add_enabled_ui(value.message_density == 0, |ui| {
+				design::switch(
+					ui,
+					"reading-chat-reading-settings-show-avatars-in-compact-mode",
+					Some("reading-chat-reading-settings-show-avatars-in-compact-mode-description"),
+					&mut value.show_avatars_in_compact,
+				);
 			});
 			ui.add_space(8.0);
 			design::slider_row(
@@ -279,9 +365,13 @@ impl MessagingUi {
 			value.animate_gifs = defaults.animate_gifs;
 			value.hide_media_links = defaults.hide_media_links;
 			value.message_density = defaults.message_density;
+			value.show_avatars_in_compact = defaults.show_avatars_in_compact;
 			value.message_text_percent = defaults.message_text_percent;
 			self.hide_blocked_messages = false;
 			self.hide_ignored_messages = false;
+			self.keep_edit_history = false;
+			self.spoiler_media_style = model::SpoilerMediaStyle::default();
+			self.link_media = model::LinkMediaPreferences::default();
 			value.double_click_reaction_enabled = defaults.double_click_reaction_enabled;
 			value.double_click_reaction = defaults.double_click_reaction;
 			value.confirm_external_links = defaults.confirm_external_links;
@@ -379,7 +469,7 @@ mod tests {
 				egui::RawInput {
 					screen_rect: Some(egui::Rect::from_min_size(
 						egui::Pos2::ZERO,
-						egui::vec2(480.0, 1400.0),
+						egui::vec2(480.0, 2600.0),
 					)),
 					events,
 					..Default::default()
@@ -400,11 +490,13 @@ mod tests {
 		let custom = ReadingPreferences {
 			zoom_percent: 125,
 			rail_width: 64,
+			picker_width: 424,
 			sidebar_width: 300,
 			member_width: 240,
 			message_text_percent: 100,
 			show_members: false,
 			show_members_dms: false,
+			show_avatars_in_compact: false,
 			message_density: 0,
 			double_click_reaction_enabled: false,
 			double_click_reaction: 0,
@@ -464,6 +556,8 @@ mod tests {
 			);
 		}
 		assert!(!view.reading_preferences.smooth_scrolling);
+		// Reset layout also brings back a hidden server list.
+		view.hide_server_list = true;
 		for _ in 0..2 {
 			for label in ["Reset layout", "Reset chat"] {
 				let found = frame(&mut view, vec![]);
@@ -489,6 +583,7 @@ mod tests {
 				}
 			}
 			assert_eq!(view.reading_preferences, ReadingPreferences::default());
+			assert!(!view.hide_server_list);
 			assert!(
 				std::mem::take(&mut view.reading_save_requested),
 				"Even an already-default reset overrides a pending startup load"
