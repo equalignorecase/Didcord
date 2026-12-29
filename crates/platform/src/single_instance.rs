@@ -602,7 +602,7 @@ mod linux {
 			std::fs::remove_file(&path).unwrap();
 			let (_newer, _) = claim(&path, None).unwrap().unwrap();
 			current.remove();
-			assert!(claim(&path).is_none());
+			assert!(claim(&path, None).is_none());
 			std::fs::remove_dir_all(&root).unwrap();
 		}
 	}
