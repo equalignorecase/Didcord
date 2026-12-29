@@ -57,7 +57,7 @@ jobs:
           input_run = os.environ.get('INPUT_RUN', '').strip()
           workflow_run_id = os.environ.get('WORKFLOW_RUN_ID', '').strip()
           required_jobs = {
-              'native (macos-latest)',
+              'native (macos-15)',
               'native (windows-latest)',
               'native (windows-11-arm)',
           }
@@ -152,7 +152,7 @@ jobs:
   macos:
     needs: source
     if: needs.source.outputs.ready == 'true'
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 15
     steps:
       # Packaging scripts come from the workflow commit so older source runs still work.
