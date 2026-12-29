@@ -2955,3 +2955,19 @@ voice-viewer-names-watching = กำลังดู: { $names }
 voice-viewer-names-watching-more = กำลังดู: { $names } และอีก { $count } คน
 voice-viewer-names-count = ผู้ชม { $count } คน
 voice-viewer-names-unknown-viewer = ผู้ชมไม่ทราบชื่อ
+
+# Native Inbox
+inbox-title = กล่องข้อความ
+inbox-empty = ไม่มีรายการ
+inbox-open-mention = เปิดการกล่าวถึง
+inbox-open-conversation = เปิดการสนทนา
+inbox-preview-unavailable = ไม่มีตัวอย่างข้อความ
+inbox-unavailable = รายการในกล่องข้อความไม่พร้อมใช้งานแล้ว
+inbox-read-failed = ไม่สามารถยืนยันการทำเครื่องหมายว่าอ่านแล้วได้ สถานะยังไม่อ่านอาจล้าสมัย
+inbox-mentions = การกล่าวถึง
+inbox-mention-count =
+    { $count ->
+       *[other] { $count } การกล่าวถึง
+    }
+inbox-unreads = ยังไม่อ่าน
+inbox-mark-visible-read = ทำเครื่องหมายที่มองเห็นว่าอ่านแล้ว

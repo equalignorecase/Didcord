@@ -5351,3 +5351,20 @@ voice-viewer-names-count =
        *[other] { $count } viewers
     }
 voice-viewer-names-unknown-viewer = Unknown viewer
+
+# Native Inbox
+inbox-title = Inbox
+inbox-empty = Nothing to show.
+inbox-open-mention = Open observed mention
+inbox-open-conversation = Open conversation
+inbox-preview-unavailable = No message preview available
+inbox-unavailable = Inbox item no longer available.
+inbox-read-failed = Could not confirm the read action. Unread markers may be out of date.
+inbox-mentions = Mentions
+inbox-mention-count =
+    { $count ->
+        [one] { $count } mention
+       *[other] { $count } mentions
+    }
+inbox-unreads = Unreads
+inbox-mark-visible-read = Mark visible as read

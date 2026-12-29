@@ -103,9 +103,10 @@ impl ForumUi {
 			&mut Staged<'_>,
 			&mut crate::avatars::Avatars,
 		),
-		(menu, view): (
+		(menu, view, inbox_open): (
 			&mut crate::channel_menu::ChannelMenu,
 			crate::shortcuts::ShortcutView<'_>,
+			bool,
 		),
 	) {
 		if self.forum != Some(forum) {
@@ -127,6 +128,7 @@ impl ForumUi {
 			self.draft = None;
 		}
 		if self.draft.is_some()
+			&& !inbox_open
 			&& ui
 				.ctx()
 				.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
