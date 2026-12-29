@@ -408,6 +408,9 @@ pub struct MessagingUi {
 	pub hide_title_bar: bool,
 	pub hide_window_decorations: bool,
 	pub custom_title_bar: bool,
+	/// Hides the server icon column left of the channel list. Stored inverted on disk as
+	/// `show_server_list`, so a default `MessagingUi` shows the rail.
+	pub hide_server_list: bool,
 	pub custom_font: fonts::Settings,
 	/// Which GPU renders the window; the running adapter only changes on restart.
 	pub gpu_preference: model::GpuPreference,
@@ -2245,6 +2248,9 @@ impl MessagingUi {
 				));
 				ui.horizontal_centered(|ui| {
 					if let Some(guild) = self.guild {
+						if self.server_list_hidden() {
+							self.home_button(ui, state, commands, on_banner);
+						}
 						self.server_menu.header(ui, state, guild, title, on_banner);
 						return;
 					}
@@ -5283,6 +5289,23 @@ impl MessagingUi {
 			&& !self.switcher.is_open()
 			&& !self.ime_active
 			&& self.keybind_capture.is_none()
+			&& ctx.input(|input| {
+				input.focused
+					&& !input
+						.events
+						.iter()
+						.any(|event| matches!(event, egui::Event::Ime(_)))
+			}) && ctx.input_mut(|input| {
+			self.keybinds
+				.chords(model::KeybindAction::ToggleServerList)
+				.any(|chord| crate::keybinds::pressed(input, chord))
+		}) {
+			self.set_server_list_hidden(!self.hide_server_list);
+		}
+		if !settings_open
+			&& !self.switcher.is_open()
+			&& !self.ime_active
+			&& self.keybind_capture.is_none()
 			&& state.active_voice_channel().is_some()
 			&& ctx.input(|input| {
 				input.focused
@@ -5376,6 +5399,7 @@ impl MessagingUi {
 		}
 		// Server rail and channel list share one resizable column so the account card can
 		// span both, like Discord's bottom-left user pill.
+		let hidden = self.server_list_hidden();
 		let rail = f32::from(self.reading_preferences.rail_width);
 		let sidebar_max = self.prepare_reading_sidebar(ui, "navigation", rail);
 		// See-through chrome paints each section once; a shared column coat would stack under
@@ -5425,16 +5449,20 @@ impl MessagingUi {
 							}),
 					)
 					.show(ui, |ui| self.account_card(ui, state, &mut commands));
-				self.notification_rail(
-					ui,
-					state,
-					&mut commands,
-					f32::from(self.reading_preferences.rail_width),
-				);
+				if hidden {
+					self.request_guild_folders(state, &mut commands);
+				} else {
+					self.notification_rail(
+						ui,
+						state,
+						&mut commands,
+						f32::from(self.reading_preferences.rail_width),
+					);
+				}
 				// The lists sit on their own rounded surface beside the rail, above the card.
 				let lists = ui.available_rect_before_wrap();
 				// A window image continues the lists into the card strip, so only it stays square.
-				let rounded = !design::has_window_background(ui);
+				let rounded = !hidden && !design::has_window_background(ui);
 				ui.painter().rect_filled(
 					lists,
 					if rounded {

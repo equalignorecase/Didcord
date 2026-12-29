@@ -1335,6 +1335,10 @@ reading-layout-settings-keep-the-server-member-list-open = เปิดราย
 reading-layout-settings-keep-the-member-list-open-in-direct-messages = เปิดรายชื่อสมาชิกในข้อความส่วนตัวและกลุ่มค้างไว้เมื่อหน้าต่างกว้างเพียงพอ
 reading-layout-settings-layout = เลย์เอาต์
 reading-layout-settings-reset-layout = รีเซ็ตเลย์เอาต์
+reading-layout-settings-server-icons-left-of-the-channel-list = แถบไอคอนเซิร์ฟเวอร์ทางซ้ายของรายชื่อช่อง สามารถใช้คีย์ลัดสลับแถบเซิร์ฟเวอร์ได้เช่นกัน
+# Context: layout_settings
+reading-layout-settings-show-server-list = แสดงรายชื่อเซิร์ฟเวอร์
+# Context: layout_settings
 reading-layout-settings-show-people-in-servers = แสดงรายชื่อผู้คนในเซิร์ฟเวอร์
 reading-layout-settings-show-people-in-direct-messages = แสดงรายชื่อผู้คนในข้อความส่วนตัว
 reading-layout-settings-sidebar-width = ความกว้างแถบด้านข้าง

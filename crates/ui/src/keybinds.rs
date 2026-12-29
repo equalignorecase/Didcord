@@ -15,6 +15,7 @@ const NAVIGATION: &[KeybindAction] = &[
 	KeybindAction::OpenSettings,
 	KeybindAction::SwitchConversation,
 	KeybindAction::SearchConversation,
+	KeybindAction::ToggleServerList,
 	KeybindAction::CloseOverlay,
 ];
 const MESSAGES: &[KeybindAction] = &[

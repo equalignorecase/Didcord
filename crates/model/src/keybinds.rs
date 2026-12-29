@@ -72,15 +72,17 @@ pub enum KeybindAction {
 	ToggleMute,
 	ToggleDeafen,
 	ToggleSoundboard,
+	ToggleServerList,
 	CopyIssueDiagnostics,
 }
 
 impl KeybindAction {
-	pub const ALL: [Self; 21] = [
+	pub const ALL: [Self; 22] = [
 		Self::ShowShortcuts,
 		Self::OpenSettings,
 		Self::SwitchConversation,
 		Self::SearchConversation,
+		Self::ToggleServerList,
 		Self::CloseOverlay,
 		Self::SendMessage,
 		Self::InsertNewLine,
@@ -106,6 +108,7 @@ impl KeybindAction {
 			Self::OpenSettings => "Open Settings",
 			Self::SwitchConversation => "Switch Conversation",
 			Self::SearchConversation => "Search Current Conversation",
+			Self::ToggleServerList => "Toggle Server List",
 			Self::CloseOverlay => "Close Settings or Dialog",
 			Self::SendMessage => "Send Message",
 			Self::InsertNewLine => "Insert New Line",
@@ -130,7 +133,10 @@ impl KeybindAction {
 	pub const fn is_optional(self) -> bool {
 		matches!(
 			self,
-			Self::PushToMute | Self::OpenSettings | Self::CopyIssueDiagnostics
+			Self::PushToMute
+				| Self::OpenSettings
+				| Self::CopyIssueDiagnostics
+				| Self::ToggleServerList
 		)
 	}
 
@@ -156,6 +162,8 @@ pub struct Keybinds {
 	pub open_settings: KeyChord,
 	pub switch_conversation: KeyChord,
 	pub search_conversation: KeyChord,
+	#[serde(default = "unset_chord")]
+	pub toggle_server_list: KeyChord,
 	pub close_overlay: KeyChord,
 	pub send_message: KeyChord,
 	pub insert_new_line: KeyChord,
@@ -233,6 +241,14 @@ impl Default for Keybinds {
 			open_settings: KeyChord::new("Comma", PRIMARY),
 			switch_conversation: KeyChord::new("K", PRIMARY),
 			search_conversation: KeyChord::new("F", PRIMARY),
+			toggle_server_list: KeyChord::new(
+				"S",
+				if cfg!(target_os = "macos") {
+					PRIMARY | ALT
+				} else {
+					PRIMARY | SHIFT
+				},
+			),
 			close_overlay: KeyChord::new("Escape", 0),
 			send_message: KeyChord::new("Enter", 0),
 			insert_new_line: KeyChord::new("Enter", SHIFT),
@@ -266,6 +282,13 @@ impl Keybinds {
 				.is_some();
 			self.open_settings = if taken { KeyChord::new("", 0) } else { chord };
 		}
+		if self.toggle_server_list == unset_chord() {
+			let chord = Self::default().toggle_server_list;
+			let taken = self
+				.conflict(&chord, Some(KeybindAction::ToggleServerList), None)
+				.is_some();
+			self.toggle_server_list = if taken { KeyChord::new("", 0) } else { chord };
+		}
 	}
 
 	pub fn chord(&self, action: KeybindAction) -> &KeyChord {
@@ -274,6 +297,7 @@ impl Keybinds {
 			KeybindAction::OpenSettings => &self.open_settings,
 			KeybindAction::SwitchConversation => &self.switch_conversation,
 			KeybindAction::SearchConversation => &self.search_conversation,
+			KeybindAction::ToggleServerList => &self.toggle_server_list,
 			KeybindAction::CloseOverlay => &self.close_overlay,
 			KeybindAction::SendMessage => &self.send_message,
 			KeybindAction::InsertNewLine => &self.insert_new_line,
@@ -300,6 +324,7 @@ impl Keybinds {
 			KeybindAction::OpenSettings => &mut self.open_settings,
 			KeybindAction::SwitchConversation => &mut self.switch_conversation,
 			KeybindAction::SearchConversation => &mut self.search_conversation,
+			KeybindAction::ToggleServerList => &mut self.toggle_server_list,
 			KeybindAction::CloseOverlay => &mut self.close_overlay,
 			KeybindAction::SendMessage => &mut self.send_message,
 			KeybindAction::InsertNewLine => &mut self.insert_new_line,
