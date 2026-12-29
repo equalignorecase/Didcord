@@ -697,6 +697,9 @@ mod tests {
 				id: Id(id),
 				name: "Synthetic guild".into(),
 				icon: None,
+				premium_tier: None,
+				premium_subscription_count: None,
+				premium_progress_bar_enabled: None,
 				emojis: None,
 			})
 			.collect();

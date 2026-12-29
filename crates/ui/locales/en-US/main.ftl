@@ -5427,3 +5427,8 @@ spotify-notice-expired = Your Spotify access expired. Try again in a moment.
 spotify-notice-rate-limited = Spotify is rate limiting these requests. Wait a moment, then try again.
 spotify-notice-unavailable = No linked Spotify account is available for playback control.
 spotify-notice-failed = Spotify playback could not start or continue.
+
+# Server Boost Goal
+boost-goal = Boost Goal
+boost-goal-count = { $boosts }/{ $goal } Boosts
+boost-goal-complete = Boost Goal 🎉

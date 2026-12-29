@@ -1589,6 +1589,9 @@ mod tests {
 					id: Id(9),
 					name: "Synthetic".into(),
 					icon: None,
+					premium_tier: None,
+					premium_subscription_count: None,
+					premium_progress_bar_enabled: None,
 				}],
 				..State::default()
 			};
@@ -1816,6 +1819,9 @@ mod tests {
 					id: Id(9),
 					name: "Synthetic".into(),
 					icon: None,
+					premium_tier: None,
+					premium_subscription_count: None,
+					premium_progress_bar_enabled: None,
 				}],
 				channels: vec![channel(2), channel(3)],
 				selected: Some(Id(2)),

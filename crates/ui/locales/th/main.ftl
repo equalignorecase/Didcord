@@ -3030,3 +3030,8 @@ spotify-notice-expired = สิทธิ์เข้าถึง Spotify หม�
 spotify-notice-rate-limited = Spotify จำกัดอัตราคำขอ โปรดรอสักครู่แล้วลองใหม่
 spotify-notice-unavailable = ไม่พบบัญชี Spotify ที่เชื่อมไว้สำหรับการควบคุมการเล่น
 spotify-notice-failed = ไม่สามารถเริ่มหรือดำเนินการเล่น Spotify ต่อได้
+
+# Server Boost Goal
+boost-goal = เป้าหมายการบูสต์
+boost-goal-count = { $boosts }/{ $goal } บูสต์
+boost-goal-complete = เป้าหมายการบูสต์ครบแล้ว 🎉
