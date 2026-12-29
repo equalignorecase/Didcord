@@ -389,6 +389,8 @@ pub struct MessagingUi {
 	pub hide_ignored_messages: bool,
 	/// Keep prior versions of edited messages in session RAM only (device preference).
 	pub keep_edit_history: bool,
+	/// How concealed spoiler images and videos appear in chat before the reader reveals them.
+	pub spoiler_media_style: model::SpoilerMediaStyle,
 	/// Set by the Chat settings page's clear button; consumed against the live state.
 	pub clear_edit_history_requested: bool,
 	pub show_hidden_channels: bool,
@@ -1354,6 +1356,7 @@ impl MessagingUi {
 			hide_blocked_messages: self.hide_blocked_messages,
 			hide_ignored_messages: self.hide_ignored_messages,
 			keep_edit_history: self.keep_edit_history,
+			spoiler_media_style: self.spoiler_media_style,
 			startup_enabled: self.startup_enabled,
 			startup_minimized: self.startup_minimized,
 			startup_available: self.startup_available,
@@ -5984,6 +5987,7 @@ impl MessagingUi {
 						self.timeline.hide_media_links = self.reading_preferences.hide_media_links;
 						self.timeline.hide_blocked_messages = self.hide_blocked_messages;
 						self.timeline.hide_ignored_messages = self.hide_ignored_messages;
+						self.timeline.spoiler_media_style = self.spoiler_media_style;
 						self.timeline.message_density =
 							match self.reading_preferences.message_density {
 								0 => 1,

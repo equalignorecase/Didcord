@@ -2995,3 +2995,9 @@ inbox-mention-count =
     }
 inbox-unreads = ยังไม่อ่าน
 inbox-mark-visible-read = ทำเครื่องหมายที่มองเห็นว่าอ่านแล้ว
+
+# Spoiler Media Blur
+attachments-spoiler-label = สปอยล์
+attachments-reveal-spoiler-hint = คลิกเพื่อแสดงสปอยล์
+reading-chat-reading-settings-blur-spoiler-media = เบลอสื่อสปอยล์
+reading-chat-reading-settings-blur-spoiler-media-description = แสดงรูปภาพและวิดีโอสปอยล์เป็นตัวอย่างเบลอแทนปุ่มเปิดดู

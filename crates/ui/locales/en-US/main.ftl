@@ -5392,3 +5392,9 @@ inbox-mention-count =
     }
 inbox-unreads = Unreads
 inbox-mark-visible-read = Mark visible as read
+
+# Spoiler Media Blur
+attachments-spoiler-label = Spoiler
+attachments-reveal-spoiler-hint = Click to reveal spoiler
+reading-chat-reading-settings-blur-spoiler-media = Blur spoiler media
+reading-chat-reading-settings-blur-spoiler-media-description = Show spoilered images and videos as blurred previews instead of a reveal button.

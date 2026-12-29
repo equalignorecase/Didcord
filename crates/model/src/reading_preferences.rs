@@ -1,3 +1,14 @@
+/// How concealed spoiler images and videos appear in chat before the reader reveals them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpoilerMediaStyle {
+	/// Classic Discord style: show spoilered images and videos inline as blurred previews.
+	#[default]
+	Blur,
+	/// Hide spoilered media behind a reveal button without fetching previews.
+	Button,
+}
+
 /// Fixed-size, application-wide reading settings; independent of Discord accounts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReadingPreferences {

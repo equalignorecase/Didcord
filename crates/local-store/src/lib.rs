@@ -113,6 +113,8 @@ pub struct AppPreferences {
 	pub hide_ignored_messages: bool,
 	/// Keep prior versions of edited messages in session RAM only.
 	pub keep_edit_history: bool,
+	/// How concealed spoiler images and videos appear in chat; older preferences use blurred previews.
+	pub spoiler_media_style: model::SpoilerMediaStyle,
 	/// Request a conversation's page while the pointer rests on it. Off unless the owner turns
 	/// it on: the official client makes no such requests. A saved value is kept as it is.
 	pub preload_on_hover: bool,
@@ -200,6 +202,7 @@ impl Default for AppPreferences {
 			hide_blocked_messages: false,
 			hide_ignored_messages: false,
 			keep_edit_history: false,
+			spoiler_media_style: model::SpoilerMediaStyle::default(),
 			preload_on_hover: false,
 			auto_idle: true,
 			hide_title_bar: false,
@@ -2620,6 +2623,7 @@ mod tests {
 			},
 			hide_blocked_messages: true,
 			hide_ignored_messages: true,
+			spoiler_media_style: model::SpoilerMediaStyle::Button,
 			voice_noise_suppression: true,
 			voice_processing: Some(model::voice_settings::VoiceProcessing::from_legacy(true)),
 			voice_muted: true,
