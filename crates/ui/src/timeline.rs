@@ -67,6 +67,8 @@ pub struct TimelineView {
 	pub(super) edit_started: bool,
 	pub(super) reply_started: bool,
 	pub(super) quick_delete: Option<(Id, Id)>,
+	pub(super) clear_embeds: Option<(Id, Id)>,
+	pub(super) clear_embeds_direct: Option<(Id, Id)>,
 	pub(super) channel_reference: Option<Id>,
 	pub(super) channel_reference_load: Option<Id>,
 	pub(super) pending_channel_reference: Option<Id>,
@@ -1946,7 +1948,7 @@ fn message_actions(
 			crate::extensions_ui::MessageTarget,
 		)>,
 	),
-	actions: (bool, bool, bool, bool),
+	actions: (bool, bool, bool, bool, bool),
 	selection: (
 		Option<&mut Option<Id>>,
 		Option<&mut Option<Id>>,
@@ -1954,6 +1956,7 @@ fn message_actions(
 	),
 	editing: (&mut Option<(Id, Id, String)>, &mut bool),
 	deleting: &mut Option<(Id, Id)>,
+	clearing: (&mut Option<(Id, Id)>, &mut Option<(Id, Id)>),
 	pin: (bool, bool, &mut Option<(Id, Id, bool)>),
 	thread: (bool, &mut Option<(Id, Id)>),
 	forward: (bool, &mut Option<Id>),
@@ -1964,7 +1967,8 @@ fn message_actions(
 ) {
 	let (mark_read, mark_unread, reply) = selection;
 	let (editing, edit_started) = editing;
-	let (own, can_reply, can_edit, can_delete) = actions;
+	let (own, can_reply, can_edit, can_delete, can_clear_embeds) = actions;
+	let (clear_embeds, clear_embeds_direct) = clearing;
 	let (can_pin, pinned, pin_request) = pin;
 	let (can_thread, thread_request) = thread;
 	popup.show(|ui| {
@@ -2123,6 +2127,23 @@ fn message_actions(
 		{
 			*editing = Some((message.channel, message.id, message.content.clone()));
 			*edit_started = true;
+			ui.close();
+		}
+		if own
+			&& can_clear_embeds
+			&& !message.embeds.is_empty()
+			&& !message.embeds_suppressed
+			&& ui
+				.add(egui::Button::new(crate::i18n::translate(
+					"timeline-message-actions-remove-all-embeds",
+				)))
+				.clicked()
+		{
+			if ui.input(|i| i.modifiers.shift) {
+				*clear_embeds_direct = Some((message.channel, message.id));
+			} else {
+				*clear_embeds = Some((message.channel, message.id));
+			}
 			ui.close();
 		}
 		if (own || can_delete)
@@ -4320,7 +4341,7 @@ impl TimelineView {
 												{
 													self.request_reply_target(poll);
 												}
-												if let Some(gif) = crate::embeds::show(
+												let (gif, first_card_rect) = crate::embeds::show(
 													ui,
 													message,
 													&mut self.formatted,
@@ -4331,7 +4352,8 @@ impl TimelineView {
 													state,
 													crate::design::MessageCardSurface::Conversation,
 													self.hide_media_links,
-												) {
+												);
+												if let Some(gif) = gif {
 													self.gif_favorite = Some(gif);
 												}
 												surface.exclude(egui::Rect::from_min_max(
@@ -4341,6 +4363,85 @@ impl TimelineView {
 														ui.min_rect().bottom(),
 													),
 												));
+												let own = state
+													.user
+													.as_ref()
+													.is_some_and(|u| u.id == message.author.id);
+												if own
+													&& state.can_clear_embeds(
+														message.channel,
+														message.id,
+													)
+													&& !message.embeds.is_empty()
+													&& !message.embeds_suppressed
+												{
+													let block = egui::Rect::from_min_max(
+														egui::pos2(ui.max_rect().left(), embed_top),
+														egui::pos2(
+															ui.max_rect().right(),
+															ui.cursor().bottom(),
+														),
+													);
+													let inline_media = message
+														.embeds
+														.first()
+														.is_some_and(|embed| {
+															matches!(
+																embed.kind.as_str(),
+																"image" | "gifv"
+															) && (embed.image.is_some()
+																|| embed.thumbnail.is_some()
+																|| (embed.kind == "gifv"
+																	&& embed.video.is_some()))
+														});
+													let cap = if inline_media {
+														crate::avatars::media::MEDIA_MAX_WIDTH
+													} else {
+														480.0
+													};
+													let card_right = first_card_rect.map_or_else(
+														|| block.left() + block.width().min(cap),
+														|rect| rect.right(),
+													);
+													let close_rect = egui::Rect::from_min_size(
+														egui::pos2(card_right, block.top() - 4.0),
+														egui::vec2(24.0, 24.0),
+													);
+													let hovered = ui.rect_contains_pointer(
+														block.union(close_rect),
+													);
+													if hovered {
+														surface.exclude(close_rect);
+														let mut close_ui = ui.new_child(
+															egui::UiBuilder::new()
+																.id_salt((
+																	"embed-close",
+																	message.id,
+																))
+																.max_rect(close_rect),
+														);
+														let clicked = crate::icons::button(
+															&mut close_ui,
+															crate::icons::Icon::Close,
+															24.0,
+															"timeline-message-actions-remove-all-embeds",
+														)
+														.clicked();
+														if clicked {
+															if ui.input(|i| i.modifiers.shift) {
+																self.clear_embeds_direct = Some((
+																	message.channel,
+																	message.id,
+																));
+															} else {
+																self.clear_embeds = Some((
+																	message.channel,
+																	message.id,
+																));
+															}
+														}
+													}
+												}
 											}
 											if before != (text, media) {
 												if text == 0 && !media {
@@ -5220,6 +5321,8 @@ impl TimelineView {
 							{
 								popup = popup.at_pointer_fixed();
 							}
+							let can_clear_embeds =
+								!message.unsupported && state.can_clear_embeds(message.channel, id);
 							message_actions(
 								popup,
 								(
@@ -5228,7 +5331,7 @@ impl TimelineView {
 									&self.extension_actions,
 									&mut self.extension_request,
 								),
-								(own, can_reply, can_edit, can_delete),
+								(own, can_reply, can_edit, can_delete, can_clear_embeds),
 								(
 									can_mark_read.then_some(&mut self.mark_read),
 									can_mark_unread.then_some(&mut self.mark_unread),
@@ -5236,6 +5339,7 @@ impl TimelineView {
 								),
 								(editing, &mut self.edit_started),
 								deleting,
+								(&mut self.clear_embeds, &mut self.clear_embeds_direct),
 								(
 									can_pin,
 									state.is_pinned(message.channel, id),
@@ -7039,10 +7143,11 @@ mod tests {
 						message_actions(
 							egui::Popup::menu(&menu),
 							(&message, None, &[], &mut None),
-							(own, true, true, can_delete),
+							(own, true, true, can_delete, clear_available),
 							(None, None, &mut reply),
 							(&mut editing, &mut edit_started),
 							&mut deleting,
+							(&mut clear_embeds, &mut clear_embeds_direct),
 							(false, false, &mut None),
 							(own, &mut thread_request),
 							(false, &mut None),

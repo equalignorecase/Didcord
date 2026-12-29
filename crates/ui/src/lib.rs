@@ -632,6 +632,7 @@ pub struct MessagingUi {
 	composer_edit: Option<(Id, Id)>,
 	edit_sent: Option<SubmittedEdit>,
 	deleting: Option<(Id, Id)>,
+	clearing_embeds: Option<(Id, Id)>,
 	ime_active: bool,
 	/// A composer picker pick returns focus to the draft next frame, once its click is over.
 	refocus_composer: bool,
@@ -6001,6 +6002,14 @@ impl MessagingUi {
 						{
 							commands.push(command);
 						}
+						if let Some(pair) = self.timeline.clear_embeds.take() {
+							self.clearing_embeds = Some(pair);
+						}
+						if let Some((channel, message)) = self.timeline.clear_embeds_direct.take()
+							&& let Some(command) = state.prepare_clear_embeds(channel, message)
+						{
+							commands.push(command);
+						}
 						if let Some(id) = self.timeline.remove_preserved.take() {
 							state.discard_preserved_deleted(id);
 						}
@@ -6517,6 +6526,43 @@ impl MessagingUi {
 					self.deleting = None;
 				}
 				Some(dialog::Choice::Cancelled) => self.deleting = None,
+				None => {}
+			}
+		}
+		if self.clearing_embeds.is_some_and(|(channel, message)| {
+			state.selected != Some(channel) || state.timeline.get(message).is_none()
+		}) {
+			self.clearing_embeds = None;
+		}
+		if let Some((channel, message)) = self.clearing_embeds {
+			let allowed = state.can_clear_embeds(channel, message);
+			let confirm = dialog::Confirm::new(
+				"remove-all-embeds",
+				"timeline-message-actions-remove-embeds-title",
+				"timeline-message-actions-remove-embeds-body",
+			)
+			.danger()
+			.confirm_label("timeline-message-actions-remove-all-embeds")
+			.enabled(allowed);
+			let confirm = if allowed {
+				confirm.note(
+					dialog::Level::Info,
+					"timeline-message-actions-remove-embeds-shift-note",
+				)
+			} else {
+				confirm.note(
+					dialog::Level::Warning,
+					"timeline-message-actions-remove-embeds-unavailable",
+				)
+			};
+			match confirm.show(&ctx) {
+				Some(dialog::Choice::Confirmed) => {
+					if let Some(command) = state.prepare_clear_embeds(channel, message) {
+						commands.push(command);
+					}
+					self.clearing_embeds = None;
+				}
+				Some(dialog::Choice::Cancelled) => self.clearing_embeds = None,
 				None => {}
 			}
 		}

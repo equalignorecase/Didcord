@@ -1916,7 +1916,9 @@ impl SearchUi {
 										state,
 										crate::design::MessageCardSurface::Opaque,
 										false,
-									) {
+									)
+									.0
+								{
 									media.download.gif_favorite_request = Some(gif);
 								}
 							}

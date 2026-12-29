@@ -2116,6 +2116,16 @@ timeline-message-actions-copy-message-id = คัดลอก ID ข้อคว
 timeline-message-actions-copy-message-link = คัดลอกลิงก์ข้อความ
 timeline-message-actions-create-thread = สร้างเธรด…
 timeline-message-actions-delete-message = ลบข้อความ…
+# Context: message_actions
+timeline-message-actions-remove-all-embeds = ลบการฝังทั้งหมด
+# Context: message_actions
+timeline-message-actions-remove-embeds-title = แน่ใจหรือไม่?
+# Context: message_actions
+timeline-message-actions-remove-embeds-body = การดำเนินการนี้จะลบการฝังทั้งหมดในข้อความนี้สำหรับทุกคน
+# Context: message_actions
+timeline-message-actions-remove-embeds-shift-note = กด Shift ค้างไว้เมื่อลบการฝังเพื่อข้ามการยืนยันนี้
+# Context: message_actions
+timeline-message-actions-remove-embeds-unavailable = ไม่สามารถลบการฝังได้ในขณะนี้
 timeline-message-actions-edit-message = แก้ไขข้อความ
 timeline-message-actions-extensions = ส่วนขยาย
 extensions-ui-menu-group-user = ผู้ใช้
