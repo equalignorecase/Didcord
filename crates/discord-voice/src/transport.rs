@@ -868,7 +868,9 @@ async fn run_inner(
 					   let length=match result {Ok(length)=>length,Err(error) if transient_receive(&error)=>continue,Err(_)=>return Err("Voice UDP receive failed")};
 					   if length>MAX_PACKET {continue;}
 					   if discovering {
-						   let (address,port)=discovery(&packet[..length],ssrc)?;
+						   // Media or a stale reply can beat discovery on this socket.
+						   // Keep waiting under the original deadline.
+						   let Ok((address,port))=discovery(&packet[..length],ssrc) else {continue;};
 						   json_send(&mut ws,json!({"op":1,"d":{"protocol":"udp","data":{"address":address.to_string(),"port":port,"mode":MODE},"codecs":if video_capable{vec![json!({"name":"opus","type":"audio","priority":1000,"payload_type":120}),json!({"name":"H264","type":"video","priority":1000,"payload_type":101,"rtx_payload_type":102,"encode":camera.is_some(),"decode":decoder.is_some()})]}else{vec![json!({"name":"opus","type":"audio","priority":1000,"payload_type":120})]}}})).await?;
 						   discovering=false;continue;
 					   }
@@ -1893,7 +1895,7 @@ async fn run_stream_inner(
 				let length=match result {Ok(length)=>length,Err(error) if transient_receive(&error)=>continue,Err(_)=>return Err("Stream UDP receive failed")};
 				let received_at=Instant::now().into_std();
 				if discovering {
-					let (address,port)=discovery(&packet[..length],audio_ssrc)?;
+					let Ok((address,port))=discovery(&packet[..length],audio_ssrc) else {continue;};
 					json_send(&mut ws,json!({"op":1,"d":{"protocol":"udp","data":{"address":address.to_string(),"port":port,"mode":MODE},"codecs":stream_codecs(video.is_some(),decoder.is_some(),hevc,av1)}})).await?;
 					discovering=false;
 					continue;

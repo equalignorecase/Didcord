@@ -2915,3 +2915,8 @@ native-login-more-web = เข้าสู่ระบบผ่านเว็�
 native-login-web-detail = เปิดหน้าเข้าสู่ระบบของ Discord ในหน้าต่างชั่วคราว จำเป็นสำหรับคีย์ความปลอดภัยและพาสคีย์
 # Context: native_login
 native-login-web-open = เปิดหน้าเข้าสู่ระบบของ Discord
+
+member-platform-desktop = เดสก์ท็อป
+member-platform-mobile = มือถือ
+member-platform-web = เว็บเบราว์เซอร์
+member-platform-vr = อุปกรณ์ VR

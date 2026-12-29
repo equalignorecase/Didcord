@@ -125,8 +125,10 @@ pub struct Assets {
 	pub small_text: Option<String>,
 }
 
+/// Discord's limits are in characters (a 128-character Thai/CJK title is 384 bytes). The frame
+/// and activity byte bounds still cap what a client can make Didcord hold.
 fn text_valid(value: &str, limit: usize) -> bool {
-	value.len() <= limit && !value.chars().any(char::is_control)
+	value.chars().count() <= limit && !value.chars().any(char::is_control)
 }
 
 fn unverified(id: &Id) -> bool {
@@ -630,7 +632,7 @@ mod tests {
 				json!({"type":1}),
 				json!({"type":4}),
 				json!({"details":"x".repeat(129)}),
-				json!({"state":"é".repeat(65)}),
+				json!({"state":"é".repeat(129)}),
 				json!({"details":"bad\ntext"}),
 				json!({"timestamps":[]}),
 				json!({"assets":[]}),
