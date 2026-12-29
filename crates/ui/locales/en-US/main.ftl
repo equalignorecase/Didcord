@@ -5325,3 +5325,12 @@ account-menu-presence-duration-forever = Forever
 account-menu-presence-until = Until { $time }
 account-menu-presence-until-tomorrow = Until tomorrow at { $time }
 account-menu-presence-until-date = Until { $date } at { $time }
+
+voice-viewer-names-watching = Watching: { $names }
+voice-viewer-names-watching-more = Watching: { $names } and { $count } more
+voice-viewer-names-count =
+    { $count ->
+        [one] { $count } viewer
+       *[other] { $count } viewers
+    }
+voice-viewer-names-unknown-viewer = Unknown viewer

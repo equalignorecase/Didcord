@@ -2933,3 +2933,8 @@ account-menu-presence-duration-forever = ตลอดไป
 account-menu-presence-until = จนถึง { $time }
 account-menu-presence-until-tomorrow = จนถึงพรุ่งนี้เวลา { $time }
 account-menu-presence-until-date = จนถึง { $date } เวลา { $time }
+
+voice-viewer-names-watching = กำลังดู: { $names }
+voice-viewer-names-watching-more = กำลังดู: { $names } และอีก { $count } คน
+voice-viewer-names-count = ผู้ชม { $count } คน
+voice-viewer-names-unknown-viewer = ผู้ชมไม่ทราบชื่อ
