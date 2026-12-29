@@ -2,7 +2,7 @@
 use model::Attachment;
 use std::{
 	fs::{self, File, OpenOptions},
-	io::Write,
+	io::{Seek, SeekFrom, Write},
 	path::{Path, PathBuf},
 	sync::{
 		Arc, Mutex,
@@ -12,9 +12,13 @@ use std::{
 };
 use tokio::sync::{Notify, watch};
 
-const MAX_BYTES: u64 = 100 * 1024 * 1024;
+const MAX_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_EMBED_BYTES: u64 = 16 * 1024 * 1024;
 const DOWNLOAD_EDGE: u32 = 2048;
+const DOWNLOAD_ATTEMPTS: u32 = 3;
+const RETRY_DELAY: Duration = Duration::from_millis(150);
+const RESUME_ATTEMPTS: u32 = 3;
+const TRANSFER_IDLE: Duration = Duration::from_secs(30);
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Status {
 	#[default]
@@ -496,6 +500,14 @@ impl<'a> Partial<'a> {
 			cleanup_failed,
 		})
 	}
+	fn restart(&mut self) -> Result<(), &'static str> {
+		let file = self.file.as_mut().expect("partial file");
+		file.set_len(0)
+			.map_err(|_| "Could not write attachment; check available disk space")?;
+		file.seek(SeekFrom::Start(0))
+			.map_err(|_| "Could not write attachment; check available disk space")?;
+		Ok(())
+	}
 	fn commit(
 		mut self,
 		destination: &Path,
@@ -544,6 +556,69 @@ impl Drop for Partial<'_> {
 /// supersedes metadata size; otherwise metadata size is used. Chunks are streamed through a
 /// temporary `.partial` sibling file and committed atomically once the exact expected byte
 /// count is verified.
+fn identity(headers: &wreq::header::HeaderMap) -> bool {
+	!headers
+		.get(wreq::header::CONTENT_ENCODING)
+		.is_some_and(|encoding| encoding != "identity")
+}
+
+fn resumed_range(headers: &wreq::header::HeaderMap, start: u64, total: u64) -> bool {
+	headers
+		.get(wreq::header::CONTENT_RANGE)
+		.and_then(|value| value.to_str().ok())
+		.is_some_and(|value| {
+			let Some((range, whole)) = value
+				.strip_prefix("bytes ")
+				.and_then(|rest| rest.split_once('/'))
+			else {
+				return false;
+			};
+			let Some((first, last)) = range.split_once('-') else {
+				return false;
+			};
+			first.parse::<u64>() == Ok(start)
+				&& last.parse::<u64>().ok() == total.checked_sub(1)
+				&& whole.parse::<u64>() == Ok(total)
+		})
+}
+
+async fn request(
+	client: &wreq::Client,
+	url: &url::Url,
+	range: Option<(u64, u64)>,
+	cancelled: &AtomicBool,
+	wake_cancel: &Notify,
+) -> Result<wreq::Response, &'static str> {
+	for attempt in 0..DOWNLOAD_ATTEMPTS {
+		if cancelled.load(Ordering::Acquire) {
+			return Err("Cancelled");
+		}
+		let mut outgoing =
+			client_core::fingerprint::discord_request(client.get(url.as_str()), url.as_str())
+				.header(wreq::header::ACCEPT_ENCODING, "identity");
+		if let Some((start, total)) = range {
+			outgoing = outgoing.header(wreq::header::RANGE, format!("bytes={start}-{}", total - 1));
+		}
+		let sent = tokio::select! {
+			biased;
+			_ = wake_cancel.notified() => return Err("Cancelled"),
+			response = outgoing.send() => response,
+		};
+		match sent {
+			Ok(response) => return Ok(response),
+			Err(_) if attempt + 1 < DOWNLOAD_ATTEMPTS => {
+				tokio::select! {
+					biased;
+					_ = wake_cancel.notified() => return Err("Cancelled"),
+					_ = tokio::time::sleep(RETRY_DELAY) => {}
+				}
+			}
+			Err(_) => return Err("Attachment download failed"),
+		}
+	}
+	Err("Attachment download failed")
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn download(
 	client: &wreq::Client,
@@ -556,7 +631,7 @@ async fn download(
 	publish: &impl Fn(Status),
 ) -> Result<(), &'static str> {
 	if expected > MAX_BYTES {
-		return Err("Attachment must be nonempty and at most 100 MiB");
+		return Err("Attachment must be nonempty and at most 1 GiB");
 	}
 	let metadata = fs::symlink_metadata(destination);
 	let existed = match metadata {
@@ -568,11 +643,7 @@ async fn download(
 	if cancelled.load(Ordering::Acquire) {
 		return Err("Cancelled");
 	}
-	let response = tokio::select! {
-		biased;
-		_ = wake_cancel.notified() => return Err("Cancelled"),
-		response = client_core::fingerprint::discord_request(client.get(url.as_str()), url.as_str()).header(wreq::header::ACCEPT_ENCODING, "identity").send() => response.map_err(|_| "Attachment download failed")?,
-	};
+	let response = request(client, &url, None, cancelled, wake_cancel).await?;
 	if response.status() != wreq::StatusCode::OK {
 		return Err("Attachment unavailable; reload the conversation and try again");
 	}
@@ -608,7 +679,7 @@ async fn download(
 			.ok_or("Embedded image needs a nonempty Content-Length of at most 16 MiB")?
 	} else if let Some(length) = response.content_length() {
 		if length == 0 || length > MAX_BYTES {
-			return Err("Attachment must be nonempty and at most 100 MiB");
+			return Err("Attachment must be nonempty and at most 1 GiB");
 		}
 		length
 	} else {
@@ -618,60 +689,143 @@ async fn download(
 	let cleanup_failed = AtomicBool::new(false);
 	let mut partial = Partial::create(destination, &cleanup_failed)?;
 	let result = async move {
-		let mut response_body = std::pin::pin!(response.bytes_stream());
+		let mut current = response;
 		let mut received = 0u64;
 		let mut repaint = Instant::now();
+		let mut resumes = RESUME_ATTEMPTS;
 		publish(Status::Downloading {
 			received,
 			total: expected,
 		});
 		loop {
-			if cancelled.load(Ordering::Acquire) {
-				return Err("Cancelled");
-			}
-			let chunk = tokio::select! {
-				biased;
-				_ = wake_cancel.notified() => return Err("Cancelled"),
-				chunk = futures_util::StreamExt::next(&mut response_body) => {
-					chunk.transpose().map_err(|_| "Attachment transfer interrupted")?
-				}
-			};
-			let Some(chunk) = chunk else {
-				break;
-			};
-			received = received
-				.checked_add(chunk.len() as u64)
-				.ok_or("Attachment exceeds download limit")?;
-			if received > expected || received > MAX_BYTES {
-				return Err("Attachment exceeds download limit");
-			}
-			// wreq supplies transport chunks; split disk writes without retaining a file buffer.
-			for block in chunk.chunks(32 * 1024) {
+			let mut response_body = std::pin::pin!(current.bytes_stream());
+			let mut failure = None;
+			loop {
 				if cancelled.load(Ordering::Acquire) {
 					return Err("Cancelled");
 				}
-				partial
-					.file
-					.as_mut()
-					.expect("partial file")
-					.write_all(block)
-					.map_err(|_| "Could not write attachment; check available disk space")?;
+				let chunk = tokio::select! {
+					biased;
+					_ = wake_cancel.notified() => return Err("Cancelled"),
+					_ = tokio::time::sleep(TRANSFER_IDLE) => Err("Attachment transfer interrupted"),
+					chunk = futures_util::StreamExt::next(&mut response_body) => {
+						chunk.transpose().map_err(|_| "Attachment transfer interrupted")
+					}
+				};
+				let chunk = match chunk {
+					Ok(Some(chunk)) => chunk,
+					Ok(None) => break,
+					Err(error) => {
+						failure = Some(error);
+						break;
+					}
+				};
+				received = received
+					.checked_add(chunk.len() as u64)
+					.ok_or("Attachment exceeds download limit")?;
+				if received > expected || received > MAX_BYTES {
+					return Err("Attachment exceeds download limit");
+				}
+				// wreq supplies transport chunks; split disk writes without retaining a file buffer.
+				for block in chunk.chunks(32 * 1024) {
+					if cancelled.load(Ordering::Acquire) {
+						return Err("Cancelled");
+					}
+					partial
+						.file
+						.as_mut()
+						.expect("partial file")
+						.write_all(block)
+						.map_err(|_| "Could not write attachment; check available disk space")?;
+				}
+				if repaint.elapsed() >= Duration::from_millis(100) {
+					publish(Status::Downloading {
+						received,
+						total: expected,
+					});
+					repaint = Instant::now();
+				}
 			}
-			if repaint.elapsed() >= Duration::from_millis(100) {
-				publish(Status::Downloading {
-					received,
-					total: expected,
-				});
-				repaint = Instant::now();
+			if failure.is_none() && received == expected {
+				if cancelled.load(Ordering::Acquire) {
+					return Err("Cancelled");
+				}
+				return partial.commit(destination, existed, cancelled);
 			}
+			let transfer_error = failure.unwrap_or("Attachment transfer incomplete");
+			if resumes == 0 {
+				return Err(transfer_error);
+			}
+			resumes -= 1;
+			tokio::select! {
+				biased;
+				_ = wake_cancel.notified() => return Err("Cancelled"),
+				_ = tokio::time::sleep(RETRY_DELAY) => {}
+			}
+			if cancelled.load(Ordering::Acquire) {
+				return Err("Cancelled");
+			}
+			// Continue the partial file by range when the server honors it; a
+			// server that ignores the range (or answers unusably) restarts the
+			// transfer from the first byte instead of appending a mismatched body.
+			let ranged = received > 0;
+			match request(
+				client,
+				&url,
+				ranged.then_some((received, expected)),
+				cancelled,
+				wake_cancel,
+			)
+			.await
+			{
+				Ok(next)
+					if ranged
+						&& next.status() == wreq::StatusCode::PARTIAL_CONTENT
+						&& identity(next.headers())
+						&& next
+							.content_length()
+							.is_none_or(|length| length == expected - received)
+						&& resumed_range(next.headers(), received, expected) =>
+				{
+					current = next;
+				}
+				Ok(next) if next.status() == wreq::StatusCode::OK && identity(next.headers()) => {
+					if ranged {
+						partial.restart()?;
+						received = 0;
+					}
+					current = next;
+				}
+				Ok(_) => {
+					if !ranged {
+						return Err(transfer_error);
+					}
+					partial.restart()?;
+					received = 0;
+					current = match request(client, &url, None, cancelled, wake_cancel).await {
+						Ok(next)
+							if next.status() == wreq::StatusCode::OK
+								&& identity(next.headers()) =>
+						{
+							next
+						}
+						Ok(_) => {
+							return Err(
+								"Attachment unavailable; reload the conversation and try again",
+							);
+						}
+						Err("Cancelled") => return Err("Cancelled"),
+						Err(_) => return Err(transfer_error),
+					};
+				}
+				Err("Cancelled") => return Err("Cancelled"),
+				Err(_) => return Err(transfer_error),
+			}
+			publish(Status::Downloading {
+				received,
+				total: expected,
+			});
 		}
-		if received != expected {
-			return Err("Attachment transfer incomplete");
-		}
-		if cancelled.load(Ordering::Acquire) {
-			return Err("Cancelled");
-		}
-		partial.commit(destination, existed, cancelled)
 	}
 	.await;
 	if cleanup_failed.load(Ordering::Acquire) {
@@ -1430,7 +1584,7 @@ mod tests {
 				&|_| {},
 			)
 			.await,
-			Err("Attachment must be nonempty and at most 100 MiB")
+			Err("Attachment must be nonempty and at most 1 GiB")
 		);
 		task.await.unwrap();
 		assert!(!destination.exists());
@@ -1469,7 +1623,7 @@ mod tests {
 				&|_| {},
 			)
 			.await,
-			Err("Attachment must be nonempty and at most 100 MiB")
+			Err("Attachment must be nonempty and at most 1 GiB")
 		);
 		server.await.unwrap();
 		assert!(!destination.exists());
