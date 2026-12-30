@@ -16,7 +16,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-latest, windows-11-arm, ubuntu-latest]
+        # apple-metal needs the macOS 26 SDK to compile its Swift bridge.
+        os: [macos-26, windows-latest, windows-11-arm, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7.0.1
