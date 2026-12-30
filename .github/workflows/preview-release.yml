@@ -150,7 +150,8 @@ jobs:
   macos:
     needs: source
     if: needs.source.outputs.ready == 'true'
-    runs-on: macos-15
+    # CI already built the ARM64 app. Packaging never runs it, so use the Intel pool.
+    runs-on: macos-15-intel
     timeout-minutes: 15
     steps:
       # Packaging scripts come from the workflow commit so older source runs still work.
