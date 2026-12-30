@@ -56,11 +56,11 @@ jobs:
           event_name = os.environ['EVENT_NAME']
           input_run = os.environ.get('INPUT_RUN', '').strip()
           workflow_run_id = os.environ.get('WORKFLOW_RUN_ID', '').strip()
-          required_jobs = {
-              'native (macos-15)',
-              'native (windows-latest)',
-              'native (windows-11-arm)',
-          }
+          required_jobs = (
+              ('native (macos-26)', 'native (macos-15)'),
+              ('native (windows-latest)',),
+              ('native (windows-11-arm)',),
+          )
 
           def gh_json(endpoint):
               out = subprocess.check_output(['gh', 'api', endpoint], text=True)
@@ -77,13 +77,11 @@ jobs:
 
           def native_jobs_ok(run_id):
               jobs = gh_json(f'repos/{repo}/actions/runs/{run_id}/jobs?per_page=100').get('jobs', [])
-              by_name = {j.get('name'): j for j in jobs}
-              return all(
-                  name in by_name
-                  and by_name[name].get('status') == 'completed'
-                  and by_name[name].get('conclusion') == 'success'
-                  for name in required_jobs
-              )
+              passed = {
+                  job.get('name') for job in jobs
+                  if job.get('status') == 'completed' and job.get('conclusion') == 'success'
+              }
+              return all(passed.intersection(names) for names in required_jobs)
 
           def write_output(ready, run_id='', sha='', version='', tag='', prerelease='true', title=''):
               with open(os.environ['GITHUB_OUTPUT'], 'a') as output:

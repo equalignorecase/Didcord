@@ -20,6 +20,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7.0.1
+      - name: Select Xcode with the macOS 26 SDK
+        if: runner.os == 'macOS'
+        run: |
+          sudo xcode-select --switch /Applications/Xcode_26.3.app/Contents/Developer
+          xcrun --sdk macosx --show-sdk-version
       # Steps in one parallel group must not share a Cargo target directory.
       - parallel:
           - name: Mac signing regression (offline)

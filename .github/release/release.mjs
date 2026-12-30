@@ -18,7 +18,8 @@ if (plan) assert.equal(channel, plan.channel, 'Release channel changed');
 const tapRepo = 'equalignorecase/homebrew-didcord';
 const caskPath = 'Casks/didcord.rb';
 const tapToken = process.env.HOMEBREW_TAP_TOKEN;
-if (plan) assert(tapToken, 'HOMEBREW_TAP_TOKEN is required to publish the Homebrew cask');
+const publishToHomebrew = plan !== null && channel === 'production';
+if (publishToHomebrew) assert(tapToken, 'HOMEBREW_TAP_TOKEN is required to publish the Homebrew cask');
 
 function checkTapAccess() {
   const push = execFileSync('gh', ['api', `repos/${tapRepo}`, '--jq', '.permissions.push'], {
@@ -37,7 +38,7 @@ function releaseExists() {
   }
 }
 const resumed = plan !== null && releaseExists();
-if (plan && !resumed) checkTapAccess();
+if (publishToHomebrew && !resumed) checkTapAccess();
 
 // The cask lives in its own tap repository so users do not clone this one. The tap file is the
 // single source of truth; releases only rewrite its version and checksum.
@@ -122,7 +123,7 @@ if (mode === 'plan') {
   if (channel === 'nightly') {
     // Nightlies do not create stable tags or version commits that consume production changes.
     if (!resumed) {
-      writeFileSync('target/release-notes.md', plan.notes);
+      writeFileSync('target/release-notes.md', `${plan.notes.trimEnd()}\n\nMac packages are ad-hoc signed and are not notarized.\n`);
       const assets = readdirSync('release-assets')
         .map(name => `release-assets/${name}`);
       execFileSync('gh', ['release', 'create', plan.gitTag, ...assets,
@@ -133,5 +134,5 @@ if (mode === 'plan') {
     execFileSync('gh', ['release', 'edit', plan.gitTag, '--draft=false', '--prerelease', '--latest=false'],
     { stdio: 'inherit' });
   }
-  publishCask();
+  if (publishToHomebrew) publishCask();
 }

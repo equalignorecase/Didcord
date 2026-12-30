@@ -1,9 +1,9 @@
 // Offline release smoke; never invokes semantic-release publishing or Apple services.
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { delimiter, join } from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { load } from 'js-yaml';
 import { analyzeCommits } from '@semantic-release/commit-analyzer';
 import { generateNotes } from '@semantic-release/release-notes-generator';
@@ -84,6 +84,44 @@ for (const job of Object.values(workflow.jobs)) {
 execFileSync('bash', ['-n', 'packaging/macos/sign-release.sh']);
 execFileSync('bash', ['-n', 'packaging/macos/create-dmg.sh']);
 execFileSync('bash', ['packaging/macos/test_sign_release.sh'], { stdio: 'inherit' });
+
+const publishFixture = mkdtempSync(join(tmpdir(), 'didcord-nightly-publish-'));
+try {
+  const target = join(publishFixture, 'target');
+  mkdirSync(target);
+  mkdirSync(join(publishFixture, 'release-assets'));
+  const plan = {
+    channel: 'nightly', stableVersion: '1.2.3', version: '1.2.3-nightly.1.1',
+    gitHead: 'abcdef1', gitTag: 'v1.2.3-nightly.1.1', notes: 'Synthetic release notes.',
+  };
+  const publish = channel => {
+    writeFileSync(join(target, 'release-plan.json'), JSON.stringify({ ...plan, channel }));
+    return spawnSync(process.execPath, [join(checkout, '.github/release/release.mjs'), 'publish'], {
+      cwd: publishFixture, encoding: 'utf8', env: {
+        ...process.env, PATH: [publishFixture, process.env.PATH].join(delimiter),
+        RELEASE_CHANNEL: channel, GITHUB_REF_NAME: 'main', HOMEBREW_TAP_TOKEN: '',
+      },
+    });
+  };
+  writeFileSync(join(publishFixture, 'gh'), `#!/bin/sh
+case "$1 $2" in
+  "release view") exit 1 ;;
+  "release create"|"release edit") echo "$1 $2" >> gh.log ;;
+  *) exit 99 ;;
+esac
+`, { mode: 0o700 });
+
+  const nightly = publish('nightly');
+  assert.equal(nightly.status, 0, nightly.stderr);
+  assert.equal(readFileSync(join(publishFixture, 'gh.log'), 'utf8'), 'release create\nrelease edit\n');
+
+  const production = publish('production');
+  assert.equal(production.status, 1, production.stderr);
+  assert.match(production.stderr, /HOMEBREW_TAP_TOKEN is required/);
+} finally {
+  rmSync(publishFixture, { recursive: true, force: true });
+}
+
 execFileSync(process.env.PYTHON || 'python3', ['-c', `
 import glob, os, pathlib, shutil, subprocess, tempfile, tomllib
 root = pathlib.Path.cwd()
