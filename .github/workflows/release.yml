@@ -48,7 +48,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: bun .github/release/release.mjs plan
       - name: Require signing and Homebrew credentials before building
-        if: steps.version.outputs.release == 'true'
+        if: steps.version.outputs.release == 'true' && env.RELEASE_CHANNEL == 'production'
         env:
           MACOS_CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -131,7 +131,7 @@ jobs:
           mkdir release-assets
           echo "ASSET=didcord-$TAG-$RUNNER_OS-$RUNNER_ARCH" >> "$GITHUB_ENV"
       - name: Sign, notarize and verify Mac app
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && env.RELEASE_CHANNEL == 'production'
         env:
           MACOS_CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -202,12 +202,12 @@ jobs:
       - name: Commit versions and publish semantic release with notes and assets
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          HOMEBREW_TAP_TOKEN: ${{ inputs.channel == 'production' && secrets.HOMEBREW_TAP_TOKEN || '' }}
         run: bun .github/release/release.mjs publish
 
   repositories:
     needs: [prepare, build, linux, publish]
-    if: needs.prepare.outputs.release == 'true'
+    if: needs.prepare.outputs.release == 'true' && inputs.channel == 'production'
     permissions:
       contents: read
       pages: write
