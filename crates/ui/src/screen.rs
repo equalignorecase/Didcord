@@ -2,7 +2,8 @@
 use client_core::{
 	State,
 	screen::{
-		Resolution, Settings, Source, SourceId, offered_frame_rates, offered_resolutions, picture,
+		QualityLimit, Resolution, Settings, Source, SourceId, offered_frame_rates,
+		offered_resolutions, picture,
 	},
 	voice::Phase,
 };
@@ -44,6 +45,7 @@ pub struct ScreenUi {
 	pub preview_paused: bool,
 	/// Discord's latest viewers of the live share; desktop-owned.
 	pub viewers: Option<client_core::screen::Viewers>,
+	limit: QualityLimit,
 	resolution: Resolution,
 	/// Selection the current resolution was chosen for. `None` until sources arrive.
 	quality_for: Option<SourceId>,
@@ -69,6 +71,7 @@ impl Default for ScreenUi {
 			preview: None,
 			preview_paused: false,
 			viewers: None,
+			limit: QualityLimit::new(0, Some(0)),
 			resolution: Resolution::Source,
 			quality_for: None,
 			fps: 30,
@@ -143,9 +146,24 @@ impl ScreenUi {
 			.is_some_and(|source| source.id.sized_after_pick())
 	}
 
+	fn set_limit(&mut self, limit: QualityLimit) {
+		self.limit = limit;
+	}
+
+	fn resolutions(&self) -> impl Iterator<Item = Resolution> + use<> {
+		let (width, height, _) = self.geometry();
+		let limit = self.limit;
+		offered_resolutions(width, height, self.sized_after_pick())
+			.filter(move |resolution| limit.allows(*resolution))
+	}
+
+	fn frame_rates(&self) -> impl Iterator<Item = u32> + use<> {
+		let limit = self.limit;
+		offered_frame_rates(self.geometry().2).filter(move |fps| limit.allows_fps(*fps))
+	}
+
 	fn align_quality(&mut self) {
-		let (width, height, refresh) = self.geometry();
-		let offered: Vec<_> = offered_resolutions(width, height, self.sized_after_pick()).collect();
+		let offered: Vec<_> = self.resolutions().collect();
 		if offered.is_empty() {
 			return;
 		}
@@ -156,7 +174,7 @@ impl ScreenUi {
 		if !offered.contains(&self.resolution) {
 			self.resolution = preferred_resolution(&offered);
 		}
-		let rates: Vec<_> = offered_frame_rates(refresh).collect();
+		let rates: Vec<_> = self.frame_rates().collect();
 		if !rates.contains(&self.fps) {
 			self.fps = rates
 				.into_iter()
@@ -185,6 +203,14 @@ impl ScreenUi {
 		settings.valid().then_some(settings)
 	}
 	pub(super) fn show(&mut self, ctx: &egui::Context, state: &State) {
+		let guild = state.voice.active.as_ref().and_then(|call| call.guild);
+		let boost_level = guild.map(|id| {
+			state
+				.guild(id)
+				.and_then(|guild| guild.premium_tier)
+				.unwrap_or(0)
+		});
+		self.set_limit(QualityLimit::new(state.premium_type, boost_level));
 		let current = state
 			.voice
 			.active
@@ -256,7 +282,7 @@ impl ScreenUi {
 		}
 	}
 
-	/// Source list, then the capture options Discord exposes without an entitlement.
+	/// Source list, then the capture options that the plan and the server include.
 	fn body(&mut self, ui: &mut egui::Ui, state: &State) {
 		let colors = crate::design::palette(ui);
 		ui.horizontal(|ui| {
@@ -290,7 +316,6 @@ impl ScreenUi {
 			.max_height(196.0)
 			.show(ui, |ui| self.source_list(ui));
 		self.align_quality();
-		let (width, height, refresh) = self.geometry();
 		ui.add_space(14.0);
 		ui.label(crate::design::eyebrow(
 			ui,
@@ -300,7 +325,7 @@ impl ScreenUi {
 		ui.add_space(6.0);
 		ui.horizontal_wrapped(|ui| {
 			ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-			for resolution in offered_resolutions(width, height, self.sized_after_pick()) {
+			for resolution in self.resolutions() {
 				let label = match resolution {
 					Resolution::Source => "screen-body-source".to_owned(),
 					Resolution::Preset { height, .. } => format!("{height}p"),
@@ -319,7 +344,7 @@ impl ScreenUi {
 		ui.add_space(6.0);
 		ui.horizontal_wrapped(|ui| {
 			ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-			for fps in offered_frame_rates(refresh) {
+			for fps in self.frame_rates() {
 				if segment(ui, &format!("{fps} fps"), self.fps == fps).clicked() {
 					self.fps = fps;
 				}
@@ -329,7 +354,7 @@ impl ScreenUi {
 		ui.add(
 			egui::Label::new(
 				egui::RichText::new(crate::i18n::translate(
-					"screen-body-quality-selection-does-not-require-nitro",
+					"screen-body-quality-follows-your-plan",
 				))
 				.size(12.0)
 				.color(colors.muted),
@@ -661,8 +686,54 @@ mod tests {
 	}
 
 	#[test]
+	fn quality_stays_within_the_plan_and_the_server_boosts() {
+		let display = Source {
+			id: SourceId::Display(1),
+			name: "Display".into(),
+			width: 3840,
+			height: 2160,
+			refresh_hz: 165,
+		};
+		let picker = |premium_type, boost_level| ScreenUi {
+			selected: Some(display.id),
+			quality_for: Some(display.id),
+			sources: vec![display.clone()],
+			limit: QualityLimit::new(premium_type, boost_level),
+			resolution: Resolution::Source,
+			fps: 120,
+			..Default::default()
+		};
+		let (base, level_1, level_2) = ((720, 30), (720, 60), (1080, 60));
+		for (premium_type, limits) in [
+			(0, [base, base, level_1, level_2, level_2]),
+			(1, [(1080, 60); 5]),
+			(2, [(2160, 60); 5]),
+			(3, [level_2, base, level_1, level_2, level_2]),
+		] {
+			for (boost_level, (height, fps)) in [None, Some(0), Some(1), Some(2), Some(3)]
+				.into_iter()
+				.zip(limits)
+			{
+				let case = (premium_type, boost_level);
+				let mut picker = picker(premium_type, boost_level);
+				let best = picker.resolutions().last().unwrap();
+				assert_eq!(
+					picture(best, 3840, 2160, false).unwrap().1,
+					height,
+					"{case:?}"
+				);
+				picker.align_quality();
+				let kept = picker.settings().unwrap();
+				assert!(kept.height <= height, "{case:?}");
+				assert_eq!(kept.fps, fps, "{case:?}");
+			}
+		}
+	}
+
+	#[test]
 	fn system_picker_offers_every_choice_and_starts_with_the_bound() {
 		let mut picker = ScreenUi {
+			limit: QualityLimit::new(2, None),
 			selected: Some(SourceId::Portal),
 			sources: vec![Source {
 				id: SourceId::Portal,

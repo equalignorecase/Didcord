@@ -12,6 +12,8 @@ use std::{
 };
 use webkit6::{gio, glib, prelude::*};
 
+pub use super::LoginFailureDetail;
+
 const LIFETIME: Duration = Duration::from_secs(600);
 const QUERY_INTERVAL: Duration = Duration::from_millis(100);
 const HANDLER: &str = "didcordLogin";
@@ -20,6 +22,8 @@ struct Handoff {
 	opened: Instant,
 	closed: Cell<bool>,
 	crashed: Cell<bool>,
+	termination: Cell<Option<LoginFailureDetail>>,
+	window_closed: Cell<bool>,
 	pending: Cell<bool>,
 	querying: Cell<bool>,
 	delivered: Cell<bool>,
@@ -62,6 +66,41 @@ impl Handoff {
 		self.pending.set(false);
 		self.token.borrow_mut().take();
 	}
+
+	fn terminated(&self, reason: webkit6::WebProcessTerminationReason) {
+		if self.closed.get() {
+			return;
+		}
+		match reason {
+			webkit6::WebProcessTerminationReason::Crashed => {
+				self.crashed.set(true);
+				self.termination.set(Some(LoginFailureDetail::Crashed));
+			}
+			webkit6::WebProcessTerminationReason::ExceededMemoryLimit => {
+				self.crashed.set(true);
+				self.termination.set(Some(LoginFailureDetail::MemoryLimit));
+			}
+			webkit6::WebProcessTerminationReason::TerminatedByApi => {}
+			_ => {
+				self.crashed.set(true);
+				self.termination
+					.set(Some(LoginFailureDetail::UnexpectedEnd));
+			}
+		}
+		self.close();
+	}
+
+	fn failure_detail(&self) -> Option<LoginFailureDetail> {
+		self.termination.get().or_else(|| {
+			if self.window_closed.get() {
+				Some(LoginFailureDetail::Closed)
+			} else if self.opened.elapsed() > LIFETIME {
+				Some(LoginFailureDetail::TimedOut)
+			} else {
+				None
+			}
+		})
+	}
 }
 
 pub struct LoginView {
@@ -82,9 +121,11 @@ impl LoginView {
 		parent: Arc<winit::window::Window>,
 		wake: impl Fn() + Send + Sync + 'static,
 	) -> Result<Self, Failure> {
+		// WebKit caches its application ID on first use; set it before loading or creating
+		// any WebKit objects so Flatpak 1.16+ accepts the sandboxed web process name.
+		crate::ensure_gtk_application_id();
 		gtk4::init().map_err(|_| Failure::ProtocolAt("Linux login window unavailable"))?;
 		crate::ensure_webkit_locale().map_err(Failure::ProtocolAt)?;
-		crate::ensure_gtk_application_id();
 		let mut random = [0_u8; 32];
 		getrandom::fill(&mut random).map_err(|_| Failure::Protocol)?;
 		let capability = random
@@ -109,6 +150,8 @@ impl LoginView {
 			opened,
 			closed: Cell::new(false),
 			crashed: Cell::new(false),
+			termination: Cell::new(None),
+			window_closed: Cell::new(false),
 			pending: Cell::new(false),
 			querying: Cell::new(false),
 			delivered: Cell::new(false),
@@ -285,6 +328,7 @@ impl LoginView {
 		let notify = wake.clone();
 		window.connect_close_request(move |_| {
 			if let Some(state) = weak_state.upgrade() {
+				state.window_closed.set(true);
 				state.close();
 			}
 			close_cancel.cancel();
@@ -297,10 +341,9 @@ impl LoginView {
 		});
 		let weak_state = Rc::downgrade(&state);
 		let notify = wake.clone();
-		view.connect_web_process_terminated(move |_, _| {
+		view.connect_web_process_terminated(move |_, reason| {
 			if let Some(state) = weak_state.upgrade() {
-				state.crashed.set(true);
-				state.close();
+				state.terminated(reason);
 			}
 			notify();
 		});
@@ -336,6 +379,16 @@ impl LoginView {
 	/// The WebKit web process ended on its own (crash or kill) rather than by timeout or close.
 	pub fn crashed(&self) -> bool {
 		self.state.crashed.get()
+	}
+
+	/// Redacted reason for the sign-in report when the window ends without a token.
+	pub fn failure_detail(&self) -> Option<LoginFailureDetail> {
+		self.state.failure_detail()
+	}
+
+	/// Stable English wording of [`Self::failure_detail`] for the copied diagnostic report.
+	pub fn failure_report(&self) -> Option<&'static str> {
+		self.state.failure_detail().map(LoginFailureDetail::report)
 	}
 
 	pub fn resize(&self, _parent: &winit::window::Window) {}
@@ -437,6 +490,22 @@ fn discord_api_uri(value: &str) -> bool {
 mod tests {
 	use super::*;
 
+	fn handoff(opened: Instant) -> Handoff {
+		Handoff {
+			opened,
+			closed: Cell::new(false),
+			crashed: Cell::new(false),
+			termination: Cell::new(None),
+			window_closed: Cell::new(false),
+			pending: Cell::new(false),
+			querying: Cell::new(false),
+			delivered: Cell::new(false),
+			last_query: Cell::new(opened),
+			token: RefCell::new(None),
+			capability: "a".repeat(64) + ":",
+		}
+	}
+
 	#[test]
 	fn discord_api_uri_requires_the_exact_https_api_origin() {
 		for uri in [
@@ -461,17 +530,7 @@ mod tests {
 	#[test]
 	fn handoff_is_scoped_bounded_single_use_and_closed_before_late_results() {
 		let opened = Instant::now();
-		let mut state = Handoff {
-			opened,
-			closed: Cell::new(false),
-			crashed: Cell::new(false),
-			pending: Cell::new(false),
-			querying: Cell::new(false),
-			delivered: Cell::new(false),
-			last_query: Cell::new(opened),
-			token: RefCell::new(None),
-			capability: "a".repeat(64) + ":",
-		};
+		let mut state = handoff(opened);
 		let valid = state.capability.clone() + &"T".repeat(2048);
 		assert_eq!(valid.len(), 2113);
 		assert!(!state.accept("https://evil.test/", &valid));
@@ -506,5 +565,34 @@ mod tests {
 		assert!(state.token.borrow().is_none());
 		assert!(!state.pending.get());
 		assert!(!state.accept("https://discord.com/login", &valid));
+	}
+
+	#[test]
+	fn web_process_termination_reports_a_redacted_cause_and_ignores_closing_teardown() {
+		let opened = Instant::now();
+		let state = handoff(opened);
+		state.terminated(webkit6::WebProcessTerminationReason::ExceededMemoryLimit);
+		assert!(state.crashed.get());
+		assert_eq!(
+			state.failure_detail(),
+			Some(LoginFailureDetail::MemoryLimit)
+		);
+		assert_eq!(
+			state.failure_detail().map(LoginFailureDetail::report),
+			Some("WebKit web process exceeded its memory limit")
+		);
+
+		let closed = handoff(opened);
+		closed.window_closed.set(true);
+		closed.close();
+		closed.terminated(webkit6::WebProcessTerminationReason::TerminatedByApi);
+		assert!(!closed.crashed.get());
+		assert_eq!(closed.failure_detail(), Some(LoginFailureDetail::Closed));
+
+		let timed_out = handoff(opened - LIFETIME - Duration::from_secs(1));
+		assert_eq!(
+			timed_out.failure_detail(),
+			Some(LoginFailureDetail::TimedOut)
+		);
 	}
 }

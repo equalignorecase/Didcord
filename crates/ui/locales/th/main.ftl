@@ -38,6 +38,11 @@ main-sign-in-status-saved-login-found = พบการเข้าสู่ร�
 main-sign-in-status-saved-login-invalid = การเข้าสู่ระบบที่บันทึกไว้ไม่ถูกต้อง โปรดเข้าสู่ระบบด้วย Discord อีกครั้ง
 main-sign-in-status-saved-login-unavailable = ไม่สามารถใช้ข้อมูลการเข้าสู่ระบบที่บันทึกไว้ได้ เข้าสู่ระบบด้วย Discord
 main-sign-in-status-copy-failure-details = คัดลอกรายละเอียดข้อผิดพลาด
+main-sign-in-login-window-crashed = โปรเซสเว็บ WebKit ขัดข้อง
+main-sign-in-login-window-memory-limit = โปรเซสเว็บ WebKit ใช้หน่วยความจำเกินขีดจำกัด
+main-sign-in-login-window-unexpected-end = โปรเซสเว็บ WebKit หยุดทำงานโดยไม่คาดคิด
+main-sign-in-login-window-closed = หน้าต่างเข้าสู่ระบบถูกปิดก่อนเข้าสู่ระบบเสร็จสิ้น
+main-sign-in-login-window-timed-out = หน้าต่างเข้าสู่ระบบหมดเวลาก่อนเข้าสู่ระบบเสร็จสิ้น
 main-sign-in-preview-explore-the-offline-preview = สำรวจพรีวิวแบบออฟไลน์
 main-sign-in-preview-sample-conversations-no-discord-connection = ตัวอย่างบทสนทนา ไม่มีการเชื่อมต่อ Discord
 main-sign-in-rate-limited-detail = Discord กำลังจำกัดอัตราการเข้าสู่ระบบนี้ โปรดรอก่อนลองใหม่อีกครั้ง การพยายามก่อนเวลาอาจทำให้ต้องรอนานขึ้น
@@ -1372,7 +1377,7 @@ screen-body-quality = ความละเอียด
 screen-body-source = แหล่งภาพ
 screen-preview-paused-title = สตรีมของคุณยังคงทำงานอยู่!
 screen-preview-paused-body = เราหยุดพรีวิวนี้ไว้ชั่วคราวเพื่อประหยัดทรัพยากรเครื่องของคุณ
-screen-body-quality-selection-does-not-require-nitro = การเลือกความละเอียดไม่จำเป็นต้องมี Nitro
+screen-body-quality-follows-your-plan = ความละเอียดที่เลือกได้ขึ้นอยู่กับบัญชีของคุณ และขึ้นอยู่กับระดับบูสต์เมื่ออยู่ในเซิร์ฟเวอร์
 screen-body-refresh = รีเฟรช
 screen-body-screen-or-window = หน้าจอหรือหน้าต่าง
 screen-body-send-what-your-mac-plays-along-with-the-screen-didcord = ส่งเสียงที่ Mac ของคุณเล่นอยู่ไปพร้อมกับหน้าจอ โดยเว้นเสียงสายโทรของ Didcord เองไว้
@@ -3054,3 +3059,6 @@ settings-prefer-friend-nickname-description = เมื่อคุณตั้�
 
 channel-permissions-role-fallback = บทบาท { $id }
 channel-permissions-member-fallback = สมาชิก { $id }
+
+voice-panel-elapsed-since-join = { $time } นับตั้งแต่คุณเข้าร่วม
+voice-panel-elapsed-since-start = { $time } นับตั้งแต่เริ่มสาย

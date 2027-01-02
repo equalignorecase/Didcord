@@ -6239,6 +6239,12 @@ impl Desktop {
 				self.connect(secret, LoginSource::Fresh, ctx);
 			} else if login.expired() {
 				let crashed = login.crashed();
+				// Store the Fluent key so the banner localizes; the copied report keeps the stable
+				// English wording from `failure_report`.
+				let detail = login
+					.failure_detail()
+					.map(|detail| sign_in::login_failure_detail_key(detail).to_owned());
+				let report = login.failure_report().map(Into::into);
 				self.login = None;
 				self.state.auth = AuthState::Challenged;
 				self.state.status = if crashed {
@@ -6246,6 +6252,8 @@ impl Desktop {
 				} else {
 					"Login timed out or token handoff unavailable; no session accepted"
 				};
+				self.state.failure_detail = detail.map(Into::into);
+				self.state.failure_report = report;
 			}
 		}
 		// Network and store workers request repaint only when their outcomes change.

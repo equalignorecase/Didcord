@@ -5617,7 +5617,7 @@ impl MessagingUi {
 		let layered = design::layered_sections(ui);
 		let navigation = egui::Panel::left("navigation")
 			.resizable(true)
-			.show_separator_line(!design::has_window_background(ui))
+			.show_separator_line(false)
 			.default_size(rail + f32::from(self.reading_preferences.sidebar_width).min(sidebar_max))
 			.size_range(rail + 190.0..=rail + sidebar_max)
 			.frame(
