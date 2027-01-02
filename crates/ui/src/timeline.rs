@@ -517,12 +517,18 @@ pub(crate) fn group_gap(message_density: u8) -> i8 {
 	}
 }
 
-fn reserved_chrome(ui: &egui::Ui, message: &Message, width: f32) -> f32 {
+fn reserved_chrome(ui: &egui::Ui, state: &State, message: &Message, width: f32) -> f32 {
+	// Match the rendered strip, including its retained preview and inert add pill
+	// while a write or refresh is pending.
+	let show_add = state.gateway_connected
+		&& state.freshness == model::Freshness::Fresh
+		&& state.can_read_history(message.channel)
+		&& state.can_react(message.id, None, true);
 	let reactions = crate::reactions::estimated_height(
 		ui,
-		message.reactions.as_deref(),
+		state.reactions.display(message),
 		(width - 88.0).max(40.0),
-		false,
+		show_add,
 	);
 	let components = 40.0 * (message.components.len().min(5) as f32);
 	let stickers = 160.0 * (message.sticker_items.len().min(4) as f32);
@@ -3099,7 +3105,7 @@ impl TimelineView {
 					if self.message_density == 1 || grouped(prior, m, self.unread_boundary) {
 						estimate = (estimate - GROUPED_ROW_SAVINGS).max(24.0);
 					}
-					estimate += reserved_chrome(ui, m, width);
+					estimate += reserved_chrome(ui, state, m, width);
 					let height = match self.heights.get(&m.id) {
 						Some((old_key, height)) if *old_key == key => *height,
 						Some(_) => {
@@ -5126,6 +5132,18 @@ impl TimelineView {
 						&& retained_toolbar.is_none_or(|(active, _)| active == id);
 					if hovered {
 						self.name_hover = Some(id);
+					}
+					// The add pill tracks the pointer even while a popup (the reaction
+					// tooltip, a menu) is open, unlike the name/toolbar hover above:
+					// the tooltip that opens on the click pass must not blank the pill
+					// beside it on the next pass (#1612). While a popup is open the pill
+					// is inert anyway (the picker owns the pointer), so showing it there
+					// only keeps the painted frame stable.
+					if allow_hover
+						&& (ui.rect_contains_pointer(rect) || toolbar_hover)
+						&& !other_toolbar_hover
+						&& retained_toolbar.is_none_or(|(active, _)| active == id)
+					{
 						self.add_reaction_hover = Some(id);
 					}
 					let pointer_menu = (ui.rect_contains_pointer(rect) || toolbar_hover)
