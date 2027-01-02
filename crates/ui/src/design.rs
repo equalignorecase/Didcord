@@ -2853,6 +2853,8 @@ pub struct Select {
 	id_salt: egui::IdSalt,
 	text: egui::WidgetText,
 	width: Option<f32>,
+	popup_width: Option<f32>,
+	popup_max_width: Option<f32>,
 	height: f32,
 	icon: Option<crate::icons::Icon>,
 }
@@ -2863,6 +2865,8 @@ impl Select {
 			id_salt: egui::IdSalt::new(id_salt),
 			text: egui::WidgetText::default(),
 			width: None,
+			popup_width: None,
+			popup_max_width: None,
 			height: 300.0,
 			icon: None,
 		}
@@ -2873,6 +2877,16 @@ impl Select {
 	}
 	pub fn width(mut self, width: f32) -> Self {
 		self.width = Some(width);
+		self
+	}
+	/// Desired popup width when known up front; expands beyond the button up to `popup_max_width`.
+	pub fn popup_width(mut self, width: f32) -> Self {
+		self.popup_width = Some(width);
+		self
+	}
+	/// Maximum popup width before options truncate onto a single line with an ellipsis.
+	pub fn popup_max_width(mut self, max_width: f32) -> Self {
+		self.popup_max_width = Some(max_width);
 		self
 	}
 	/// Most the option list grows before it scrolls.
@@ -2894,11 +2908,17 @@ impl Select {
 		add_contents: impl FnOnce(&mut egui::Ui) -> R,
 	) -> egui::InnerResponse<Option<R>> {
 		let p = palette(ui);
+		let bounds = ui.ctx().content_rect().shrink(8.0);
 		let width = self
 			.width
 			.unwrap_or(ui.spacing().combo_width)
 			.min(ui.available_width())
 			.max(48.0);
+		let max_popup_width = self
+			.popup_max_width
+			.unwrap_or(420.0)
+			.max(width)
+			.min(bounds.width().max(width));
 		let id = ui.make_persistent_id(self.id_salt);
 		let (rect, _) =
 			ui.allocate_exact_size(egui::vec2(width, SELECT_HEIGHT), egui::Sense::hover());
@@ -2907,7 +2927,8 @@ impl Select {
 		response.widget_info(|| {
 			egui::WidgetInfo::labeled(egui::Role::ComboBox, ui.is_enabled(), &label)
 		});
-		let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
+		let popup_id = egui::Popup::default_response_id(&response);
+		let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
 		if ui.is_rect_visible(rect) {
 			let stroke = if !ui.is_enabled() {
 				Stroke::new(1.0, p.border.gamma_multiply(0.6))
@@ -2960,8 +2981,27 @@ impl Select {
 				if open { p.text_strong } else { p.muted },
 			);
 		}
+		#[derive(Clone, Copy)]
+		struct PopupFit {
+			width: f32,
+			resize: bool,
+		}
+		let fit_id = popup_id.with("select-popup-fit");
+		let cached_fit = if self.popup_width.is_some() {
+			None
+		} else {
+			ui.ctx().data(|d| d.get_temp::<PopupFit>(fit_id))
+		};
+		let target_popup_width = self
+			.popup_width
+			.or_else(|| cached_fit.map(|fit| fit.width))
+			.unwrap_or(width)
+			.clamp(width, max_popup_width);
+		let force_sizing_pass = cached_fit.is_some_and(|fit| fit.resize);
+		let measure_unwrapped = self.popup_width.is_none() && cached_fit.is_none();
 		let inner = egui::Popup::menu(&response)
-			.width(width)
+			.width(target_popup_width)
+			.sizing_pass(force_sizing_pass)
 			.gap(6.0)
 			.frame(
 				egui::Frame::popup(ui.style())
@@ -2971,7 +3011,10 @@ impl Select {
 					.corner_radius(8),
 			)
 			.show(|ui| {
-				ui.set_min_width(width - 12.0);
+				ui.set_min_width((target_popup_width - 12.0).max(0.0));
+				if !measure_unwrapped {
+					ui.set_max_width((target_popup_width - 12.0).max(0.0));
+				}
 				let visuals = ui.visuals_mut();
 				visuals.selection.bg_fill = p.selected;
 				visuals.selection.stroke = Stroke::new(1.0, p.text_strong);
@@ -2991,19 +3034,60 @@ impl Select {
 				visuals.widgets.active.fg_stroke.color = p.text_strong;
 				ui.spacing_mut().button_padding = egui::vec2(10.0, 8.0);
 				ui.spacing_mut().item_spacing.y = 2.0;
-				egui::ScrollArea::vertical()
+				let scroll = egui::ScrollArea::vertical()
 					.max_height(self.height)
 					.auto_shrink([false, true])
 					.show(ui, |ui| {
+						ui.style_mut().wrap_mode = Some(if measure_unwrapped {
+							egui::TextWrapMode::Extend
+						} else {
+							egui::TextWrapMode::Truncate
+						});
+						if measure_unwrapped {
+							ui.ctx().request_repaint();
+						}
 						ui.with_layout(
 							egui::Layout::top_down_justified(egui::Align::LEFT),
 							add_contents,
 						)
 						.inner
-					})
-					.inner
+					});
+				let bar_room = if scroll.content_size.y > self.height {
+					ui.spacing().scroll.bar_width + ui.spacing().scroll.bar_outer_margin
+				} else {
+					0.0
+				};
+				if self.popup_width.is_none() {
+					if measure_unwrapped {
+						let raw_width = scroll.content_size.x + 12.0 + bar_room;
+						let fitted = raw_width.clamp(width, max_popup_width);
+						ui.ctx().data_mut(|d| {
+							d.insert_temp(
+								fit_id,
+								PopupFit {
+									width: fitted,
+									resize: raw_width > max_popup_width + 0.5 || bar_room > 0.0,
+								},
+							);
+						});
+					} else if force_sizing_pass {
+						ui.ctx().data_mut(|d| {
+							d.insert_temp(
+								fit_id,
+								PopupFit {
+									width: target_popup_width,
+									resize: false,
+								},
+							);
+						});
+					}
+				}
+				scroll.inner
 			})
 			.map(|inner| inner.inner);
+		if inner.is_none() {
+			ui.ctx().data_mut(|d| d.remove::<PopupFit>(fit_id));
+		}
 		egui::InnerResponse::new(inner, response)
 	}
 }
@@ -3612,5 +3696,96 @@ mod sign_in_widget_tests {
 			.drop_without_applying_deltas();
 		}
 		set_extension_theme(None);
+	}
+
+	#[test]
+	fn select_popup_expands_for_options_and_truncates_beyond_cap() {
+		fn collect_text(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect, usize)>) {
+			match shape {
+				egui::Shape::Text(text) => {
+					out.push((
+						text.galley.job.text.clone(),
+						text.galley.rect.translate(text.pos.to_vec2()),
+						text.galley.rows.len(),
+					));
+				}
+				egui::Shape::Vec(shapes) => {
+					for inner in shapes {
+						collect_text(inner, out);
+					}
+				}
+				_ => {}
+			}
+		}
+		let medium = "Service Account JSON (recommended)";
+		let huge = "Very long option label ".repeat(15);
+		for option in [medium.to_owned(), huge.clone()] {
+			let ctx = egui::Context::default();
+			apply(&ctx);
+			let mut selected = String::new();
+			let mut draw = |events: Vec<egui::Event>| {
+				let mut trigger = egui::Rect::NOTHING;
+				let output = ctx.run_ui(
+					egui::RawInput {
+						screen_rect: Some(egui::Rect::from_min_size(
+							egui::Pos2::ZERO,
+							egui::vec2(800.0, 600.0),
+						)),
+						events,
+						..Default::default()
+					},
+					|ui| {
+						trigger = Select::from_id_salt("narrow-select")
+							.width(96.0)
+							.selected_text("Pick")
+							.show_ui(ui, |ui| {
+								ui.selectable_value(&mut selected, option.clone(), &option);
+							})
+							.response
+							.rect;
+					},
+				);
+				let mut texts = Vec::new();
+				for shape in &output.shapes {
+					collect_text(&shape.shape, &mut texts);
+				}
+				output.drop_without_applying_deltas();
+				(trigger, texts)
+			};
+			let (trigger, _) = draw(vec![]);
+			let click = trigger.center();
+			draw(vec![
+				egui::Event::PointerMoved(click),
+				egui::Event::PointerButton {
+					pos: click,
+					button: egui::PointerButton::Primary,
+					pressed: true,
+					modifiers: egui::Modifiers::NONE,
+				},
+				egui::Event::PointerButton {
+					pos: click,
+					button: egui::PointerButton::Primary,
+					pressed: false,
+					modifiers: egui::Modifiers::NONE,
+				},
+			]);
+			let mut texts = Vec::new();
+			for _ in 0..3 {
+				(_, texts) = draw(vec![]);
+			}
+			let row = texts
+				.iter()
+				.find(|(text, _, _)| text == &option)
+				.expect("popup must paint the option");
+			assert_eq!(row.2, 1, "popup option must stay on one line: {row:?}");
+			assert!(
+				row.1.width() > trigger.width() || option == huge,
+				"popup must widen beyond the narrow trigger: trigger={trigger:?} row={row:?}"
+			);
+			assert!(
+				row.1.width() <= 420.0,
+				"popup text must stay within the 420px cap: {row:?}"
+			);
+		}
 	}
 }

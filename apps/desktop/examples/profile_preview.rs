@@ -30,6 +30,8 @@ struct Preview {
 	toolbar_hover: Option<(egui::Pos2, bool)>,
 	/// Close settings on the first frame before presenting the conversation.
 	close_settings: bool,
+	/// Inject Tab + Space across opening frames so a choice select opens its popup.
+	open_choice: bool,
 	requested: bool,
 	screenshot: Option<std::sync::mpsc::Receiver<Arc<egui::ColorImage>>>,
 	writer: Option<JoinHandle<Result<(), String>>>,
@@ -52,6 +54,7 @@ fn close_settings_preserves_later_interactive_input() {
 		scroll: None,
 		toolbar_hover: None,
 		close_settings: true,
+		open_choice: false,
 		requested: false,
 		screenshot: None,
 		writer: None,
@@ -101,6 +104,38 @@ impl eframe::App for Preview {
 				} else {
 					egui::Modifiers::NONE
 				}));
+		}
+		if self.open_choice && self.frames == 2 {
+			raw_input.events.push(egui::Event::Key {
+				key: egui::Key::Tab,
+				physical_key: None,
+				pressed: true,
+				repeat: false,
+				modifiers: egui::Modifiers::NONE,
+			});
+			raw_input.events.push(egui::Event::Key {
+				key: egui::Key::Tab,
+				physical_key: None,
+				pressed: false,
+				repeat: false,
+				modifiers: egui::Modifiers::NONE,
+			});
+		}
+		if self.open_choice && self.frames == 3 {
+			raw_input.events.push(egui::Event::Key {
+				key: egui::Key::Space,
+				physical_key: None,
+				pressed: true,
+				repeat: false,
+				modifiers: egui::Modifiers::NONE,
+			});
+			raw_input.events.push(egui::Event::Key {
+				key: egui::Key::Space,
+				physical_key: None,
+				pressed: false,
+				repeat: false,
+				modifiers: egui::Modifiers::NONE,
+			});
 		}
 		if let Some((distance, at)) = self.scroll.filter(|_| (1..=3).contains(&self.frames)) {
 			raw_input.events.push(egui::Event::PointerMoved(at));
@@ -929,6 +964,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 		page = "chat".into();
 	}
 	let name_colors = args.iter().any(|arg| arg == "--name-colors");
+	let open_choice = args.iter().any(|arg| arg == "--open-choice");
 	let close_settings =
 		toolbar_hover.is_some() || name_colors || args.iter().any(|arg| arg == "--close-settings");
 	let forum_tags: Vec<_> = value("--tags=")
@@ -1673,6 +1709,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 				scroll,
 				toolbar_hover,
 				close_settings,
+				open_choice,
 				requested: false,
 				screenshot: None,
 				writer: None,

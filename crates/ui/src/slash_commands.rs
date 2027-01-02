@@ -1069,30 +1069,10 @@ impl Menu {
 							})
 							.size()
 							.x
-							.min(140.0);
-						// Size the value segment for what the control shows: the chosen label
-						// and arrow for choice/boolean/mention controls, the text otherwise.
-						let shown = if !option.choices.is_empty() || option.kind == 5 {
-							option
-								.choices
-								.iter()
-								.find(|choice| value_text(&choice.value) == *value)
-								.map_or_else(
-									|| {
-										if value.is_empty() {
-											"Choose…".chars().count()
-										} else {
-											value.chars().count()
-										}
-									},
-									|choice| choice.name.chars().count(),
-								) + 3
-						} else if matches!(option.kind, 6..=9) {
-							value.chars().count().max("ID or choose…".chars().count()) + 3
-						} else {
-							value.chars().count()
-						};
-						let value_width = (shown as f32 * 7.5 + 30.0).clamp(60.0, 220.0);
+							.min(140.0)
+							.min((width - 80.0).max(40.0));
+						let (value_width, choice_popup_width) =
+							argument_widths(ui, option, value, width);
 						let label_span = label_width + 20.0;
 						let chip_width = (label_span + value_width).min(width);
 						let id =
@@ -1244,7 +1224,16 @@ impl Menu {
 								{
 									self.run = true;
 								}
-								let response = argument(ui, option, value, state, channel, id);
+								let response = argument(
+									ui,
+									option,
+									value,
+									state,
+									channel,
+									id,
+									width,
+									choice_popup_width,
+								);
 								if response.changed() && option.autocomplete {
 									self.autocomplete_dismissed = false;
 									self.autocomplete_navigated = false;
@@ -1690,6 +1679,98 @@ fn value_text(value: &Value) -> String {
 	}
 }
 
+fn text_width(ui: &mut egui::Ui, font: egui::FontId, text: &str) -> f32 {
+	if text.is_empty() {
+		return 0.0;
+	}
+	ui.fonts_mut(|fonts| fonts.layout_no_wrap(text.to_owned(), font, egui::Color32::WHITE))
+		.size()
+		.x
+}
+
+fn argument_widths(
+	ui: &mut egui::Ui,
+	option: &CommandOption,
+	value: &str,
+	row_width: f32,
+) -> (f32, Option<f32>) {
+	let body_font = egui::TextStyle::Body.resolve(ui.style());
+	if !option.choices.is_empty() || option.kind == 5 {
+		let selected_label = option
+			.choices
+			.iter()
+			.find(|choice| value_text(&choice.value) == value)
+			.map_or(value, |choice| choice.name.as_str());
+		let shown_text = if selected_label.is_empty() {
+			crate::i18n::translate("slash-commands-argument-choose")
+		} else {
+			crate::i18n::translate_if_key(selected_label)
+		};
+		// Select reserves 14 px left padding + 8 px gap + 28 px chevron inside `argument`,
+		// and the chip reserves 16 px horizontal padding around `argument`.
+		let chip_value_width =
+			(text_width(ui, body_font.clone(), &shown_text) + 68.0).clamp(60.0, row_width);
+		let mut max_choice_text = text_width(
+			ui,
+			body_font.clone(),
+			&crate::i18n::translate("slash-commands-argument-not-set"),
+		);
+		if option.kind == 5 {
+			for key in [
+				"slash-commands-argument-true",
+				"slash-commands-argument-false",
+			] {
+				max_choice_text = max_choice_text.max(text_width(
+					ui,
+					body_font.clone(),
+					&crate::i18n::translate(key),
+				));
+			}
+		}
+		for choice in &option.choices {
+			max_choice_text = max_choice_text.max(text_width(ui, body_font.clone(), &choice.name));
+		}
+		// Popup frame inner margin (12 px) + item button_padding (20 px) + scrollbar/rounding room (14 px).
+		let popup_limit = row_width.min(420.0);
+		let popup_width = (max_choice_text + 46.0)
+			.max(chip_value_width - 16.0)
+			.min(popup_limit);
+		return (chip_value_width, Some(popup_width));
+	}
+	if matches!(option.kind, 6..=9) {
+		let shown_text = if value.is_empty() {
+			crate::i18n::translate("slash-commands-argument-id-or-choose")
+		} else {
+			value.to_owned()
+		};
+		// Chip margins (16 px) + menu button & spacing (25 px) + caret breathing room (7 px).
+		let width = (text_width(ui, body_font, &shown_text) + 48.0).clamp(60.0, row_width);
+		return (width, None);
+	}
+	if option.kind == 11 {
+		let shown_text = crate::i18n::translate("slash-commands-argument-unavailable");
+		let width = (text_width(ui, body_font, &shown_text) + 20.0).clamp(60.0, row_width);
+		return (width, None);
+	}
+	let input_font = egui::FontId::proportional(14.0);
+	// Chip margins (16 px) + cursor/scroll room (8 px).
+	let width = (text_width(ui, input_font, value) + 24.0).clamp(60.0, row_width);
+	(width, None)
+}
+
+fn choice_row(ui: &mut egui::Ui, value: &mut String, candidate: String, label: &str) {
+	let response = ui.selectable_value(value, candidate, label);
+	if response.hovered() {
+		let font = egui::TextStyle::Body.resolve(ui.style());
+		let needed = text_width(ui, font, label);
+		let inner = (ui.available_width() - ui.spacing().button_padding.x * 2.0).max(0.0);
+		if needed > inner + 0.5 {
+			response.on_hover_text(label);
+		}
+	}
+}
+
+#[allow(clippy::too_many_arguments)]
 fn argument(
 	ui: &mut egui::Ui,
 	option: &CommandOption,
@@ -1697,6 +1778,8 @@ fn argument(
 	state: &State,
 	channel: Id,
 	id: egui::Id,
+	row_width: f32,
+	popup_width: Option<f32>,
 ) -> egui::Response {
 	if !option.choices.is_empty() || option.kind == 5 {
 		let label = option
@@ -1704,35 +1787,43 @@ fn argument(
 			.iter()
 			.find(|choice| value_text(&choice.value) == *value)
 			.map_or(value.as_str(), |choice| choice.name.as_str());
-		crate::design::Select::from_id_salt(id)
+		let mut select = crate::design::Select::from_id_salt(id)
 			.width(ui.available_width())
+			.popup_max_width(row_width.min(420.0))
 			.selected_text(crate::i18n::translate_if_key(
 				&(if label.is_empty() {
 					crate::i18n::translate("slash-commands-argument-choose")
 				} else {
 					label.to_owned()
 				}),
-			))
+			));
+		if let Some(popup_width) = popup_width {
+			select = select.popup_width(popup_width);
+		}
+		select
 			.show_ui(ui, |ui| {
-				ui.selectable_value(
+				choice_row(
+					ui,
 					value,
 					String::new(),
-					crate::i18n::translate("slash-commands-argument-not-set"),
+					&crate::i18n::translate("slash-commands-argument-not-set"),
 				);
 				if option.kind == 5 {
-					ui.selectable_value(
+					choice_row(
+						ui,
 						value,
 						"true".into(),
-						crate::i18n::translate("slash-commands-argument-true"),
+						&crate::i18n::translate("slash-commands-argument-true"),
 					);
-					ui.selectable_value(
+					choice_row(
+						ui,
 						value,
 						"false".into(),
-						crate::i18n::translate("slash-commands-argument-false"),
+						&crate::i18n::translate("slash-commands-argument-false"),
 					);
 				}
 				for choice in &option.choices {
-					ui.selectable_value(value, value_text(&choice.value), &choice.name);
+					choice_row(ui, value, value_text(&choice.value), &choice.name);
 				}
 			})
 			.response
@@ -2311,5 +2402,177 @@ mod tests {
 		assert_eq!(names[0], "rank");
 		assert_eq!(names[1], "rankings");
 		assert_eq!(names.len(), RESULTS);
+	}
+
+	#[test]
+	fn slash_argument_chips_fit_placeholder_and_expand_for_long_values() {
+		fn collect_galleys(shape: &egui::Shape, out: &mut Vec<(String, usize, usize, egui::Rect)>) {
+			match shape {
+				egui::Shape::Text(text) => {
+					let glyphs = text
+						.galley
+						.rows
+						.first()
+						.map_or(0, |row| row.row.glyphs.len());
+					out.push((
+						text.galley.job.text.clone(),
+						text.galley.rows.len(),
+						glyphs,
+						text.galley.rect.translate(text.pos.to_vec2()),
+					));
+				}
+				egui::Shape::Vec(shapes) => {
+					for inner in shapes {
+						collect_galleys(inner, out);
+					}
+				}
+				_ => {}
+			}
+		}
+		crate::i18n::set_current(crate::i18n::Language::English);
+		let ctx = egui::Context::default();
+		design::apply(&ctx);
+		let mut state = test_support::demo_state();
+		let channel = state.selected.unwrap();
+		state.auth = client_core::auth::AuthState::Authenticated;
+		state.gateway_connected = true;
+		let mut permissions = test_support::permission_snapshot(&state);
+		for guild in &mut permissions.guilds {
+			for role in guild.roles.iter_mut().flatten() {
+				role.bits |= model::permissions::USE_APPLICATION_COMMANDS
+					| model::permissions::SEND_MESSAGES;
+			}
+		}
+		state.permissions.replace(permissions).unwrap();
+		let choice_label = "Service Account JSON (recommended)";
+		let long_text = "A synthetic argument value long enough to exceed 220 px cleanly";
+		let command = model::application_commands::Command {
+			id: Id(990),
+			version: Id(1),
+			application_id: Id(991),
+			guild_id: None,
+			kind: 1,
+			name: "auth".into(),
+			description: "Configure auth".into(),
+			options: vec![
+				CommandOption {
+					kind: 3,
+					name: "type".into(),
+					description: "Credential type".into(),
+					choices: vec![model::application_commands::Choice {
+						name: choice_label.into(),
+						value: Value::String("sa".into()),
+					}],
+					..Default::default()
+				},
+				CommandOption {
+					kind: 3,
+					name: "note".into(),
+					description: "Optional note".into(),
+					..Default::default()
+				},
+			],
+			contexts: None,
+			integration_types: None,
+			application_name: "Synthetic App".into(),
+			application_icon: None,
+			default_member_permissions: None,
+			permissions: Default::default(),
+			application_permissions: Default::default(),
+			from_channel: false,
+		};
+		let Some(Command::ApplicationCommands { request, .. }) =
+			state.request_application_commands(channel, true)
+		else {
+			panic!("catalog request");
+		};
+		state.apply_application_commands(channel, request, Ok((vec![command], None)));
+		let mut view = crate::MessagingUi::default();
+		state.drafts.insert(channel, "/auth ".into());
+		view.slash_commands.refresh(&state, channel, "/auth ", true);
+		view.slash_commands.active = Some(Active {
+			id: Id(990),
+			name: "auth".into(),
+			path: Vec::new(),
+			values: vec![
+				("type".into(), String::new()),
+				("note".into(), long_text.into()),
+			],
+		});
+		let mut frame = |events: Vec<egui::Event>| {
+			let mut commands = Vec::new();
+			let output = ctx.run_ui(
+				egui::RawInput {
+					screen_rect: Some(egui::Rect::from_min_size(
+						egui::Pos2::ZERO,
+						egui::vec2(800.0, 720.0),
+					)),
+					events,
+					..Default::default()
+				},
+				|ui| {
+					ui.add_space(560.0);
+					view.composer(ui, &mut state, channel, &ctx, &mut commands);
+				},
+			);
+			let mut galleys = Vec::new();
+			for shape in &output.shapes {
+				collect_galleys(&shape.shape, &mut galleys);
+			}
+			output.drop_without_applying_deltas();
+			galleys
+		};
+		let mut galleys = Vec::new();
+		for _ in 0..2 {
+			galleys = frame(vec![]);
+		}
+		let placeholder = galleys
+			.iter()
+			.find(|(text, _, _, _)| text == "Choose…")
+			.unwrap_or_else(|| panic!("choice chip paints Choose…; galleys={galleys:?}"));
+		assert_eq!(placeholder.1, 1);
+		assert_eq!(
+			placeholder.2,
+			"Choose…".chars().count(),
+			"Choose… placeholder must not truncate: {placeholder:?}"
+		);
+		let note_galley = galleys
+			.iter()
+			.find(|(text, _, _, _)| text == long_text)
+			.expect("long text chip paints typed text");
+		assert!(
+			note_galley.3.width() > 220.0,
+			"long typed text chip must expand beyond the old 220px limit: {note_galley:?}"
+		);
+		let click = placeholder.3.center();
+		frame(vec![
+			egui::Event::PointerMoved(click),
+			egui::Event::PointerButton {
+				pos: click,
+				button: egui::PointerButton::Primary,
+				pressed: true,
+				modifiers: egui::Modifiers::NONE,
+			},
+			egui::Event::PointerButton {
+				pos: click,
+				button: egui::PointerButton::Primary,
+				pressed: false,
+				modifiers: egui::Modifiers::NONE,
+			},
+		]);
+		let galleys = frame(vec![]);
+		let option_row = galleys
+			.iter()
+			.find(|(text, _, _, _)| text == choice_label)
+			.expect("opened choice popup paints the long choice");
+		assert_eq!(
+			option_row.1, 1,
+			"long choice option must stay on one line: {option_row:?}"
+		);
+		assert_eq!(
+			option_row.2,
+			choice_label.chars().count(),
+			"long choice option must fit without truncation: {option_row:?}"
+		);
 	}
 }

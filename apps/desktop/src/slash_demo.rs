@@ -10,7 +10,9 @@ pub fn catalog(guild: Option<Id>) -> Vec<schema::Command> {
 			"options":[
 				{"type":3,"name":"city","description":"City to look up.","required":true,"max_length":100},
 				{"type":3,"name":"units","description":"Temperature units.","choices":[
-					{"name":"Celsius","value":"celsius"},{"name":"Fahrenheit","value":"fahrenheit"}
+					{"name":"Celsius","value":"celsius"},
+					{"name":"Fahrenheit","value":"fahrenheit"},
+					{"name":"Metric — Celsius, km/h & hPa (recommended)","value":"metric"}
 				]},
 				{"type":4,"name":"days","description":"Number of forecast days.","min_value":1,"max_value":7},
 				{"type":5,"name":"detailed","description":"Include a detailed forecast."}
