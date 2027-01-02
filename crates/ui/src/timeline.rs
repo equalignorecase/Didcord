@@ -178,6 +178,7 @@ pub struct TimelineView {
 	pub(super) video: crate::video::VideoUi,
 	pub(super) opening: Option<String>,
 	pub(super) browser_opening: Option<String>,
+	preview_target: Option<(Id, Id)>,
 	/// The translation link whose message text was cut to fit. It applies only while it is
 	/// still the pending `browser_opening`, so any other link that replaces it drops the notice.
 	pub(super) truncated_translation: Option<String>,
@@ -666,6 +667,39 @@ fn timestamp(id: Id) -> time::OffsetDateTime {
 			.expect("snowflake timestamp is in range"),
 	)
 }
+#[derive(Default)]
+pub(crate) struct Coverage {
+	pub readable: bool,
+	pub missing: bool,
+}
+// Unofficial Discord Web message kinds. Only describe the category when
+// the server supplied no readable content. These are not interactive cards.
+fn empty_preview(kind: u8) -> &'static str {
+	match kind {
+		33 => "timeline-preview-integration-added",
+		34 => "timeline-preview-integration-removed",
+		35 => "timeline-preview-referral",
+		40 => "timeline-preview-prompt",
+		41 => "timeline-preview-gift",
+		42 => "timeline-preview-stats",
+		45 => "timeline-preview-voice-invite",
+		47 => "timeline-preview-changelog",
+		48 => "timeline-preview-nitro",
+		49 => "timeline-preview-lobby",
+		50 => "timeline-preview-gift-prompt",
+		51 => "timeline-preview-in-game",
+		52 => "timeline-preview-join-accepted",
+		53 => "timeline-preview-join-declined",
+		54 => "timeline-preview-join-withdrawn",
+		56 => "timeline-preview-wallpaper-set",
+		57 => "timeline-preview-wallpaper-removed",
+		63 => "timeline-preview-emoji-added",
+		64 => "timeline-preview-premium-invite",
+		68 => "timeline-preview-media-mention",
+		69 => "timeline-preview-hub",
+		_ => "timeline-unavailable-content",
+	}
+}
 /// Discord's Nitro boost pink; not part of any theme palette.
 const BOOST: egui::Color32 = egui::Color32::from_rgb(0xff, 0x73, 0xfa);
 /// Gutter glyph and tint for a system message type, mirroring Discord's system rows.
@@ -692,7 +726,7 @@ fn system_icon(kind: u8, colors: &crate::design::Palette) -> (crate::icons::Icon
 		67 => (Icon::Check, colors.positive),
 		25 | 26 | 32 => (Icon::Crown, colors.warning),
 		44 => (Icon::ShoppingCart, colors.accent),
-		46 => (Icon::ChartBar, colors.muted),
+		46 | 69 => (Icon::ChartBar, colors.muted),
 		_ => (Icon::Help, colors.muted),
 	}
 }
@@ -1475,9 +1509,26 @@ fn dm_intro(
 
 /// Main and thread-starter rows share the same opt-in presentation filter. Ignored authors are
 /// included only when the primary blocked filter is enabled, matching the dependent Chat control.
-fn message_visible(state: &State, author: Id, hide_blocked: bool, hide_ignored: bool) -> bool {
-	!(hide_blocked && state.user_blocked(author) == Some(true))
-		&& !(hide_blocked && hide_ignored && state.user_ignored(author) == Some(true))
+fn message_visible(
+	state: &State,
+	message: &Message,
+	hide_blocked: bool,
+	hide_ignored: bool,
+) -> bool {
+	!hide_blocked
+		|| participants(message).all(|author| {
+			state.user_blocked(author) != Some(true)
+				&& (!hide_ignored || state.user_ignored(author) != Some(true))
+		})
+}
+fn participants(message: &Message) -> impl Iterator<Item = Id> + '_ {
+	std::iter::once(message.author.id).chain(
+		message
+			.extra_content
+			.hub
+			.iter()
+			.flat_map(|h| h.participants()),
+	)
 }
 
 /// Loaded and private (ephemeral) messages of the selected conversation in id order. The
@@ -1504,7 +1555,7 @@ fn display_rows<'a>(
 		(Some(_), _) => shared.next(),
 		(None, _) => private.next(),
 	})
-	.filter(move |message| message_visible(state, message.author.id, hide_blocked, hide_ignored))
+	.filter(move |message| message_visible(state, message, hide_blocked, hide_ignored))
 }
 /// A row payload, including retained deleted bodies and private command responses.
 fn display_message(state: &State, id: Id) -> Option<&Message> {
@@ -2593,8 +2644,7 @@ impl TimelineView {
 						})
 						.filter(|message| {
 							state.selected == Some(*channel)
-								&& !(hide_blocked
-									&& state.user_blocked(message.author.id) == Some(true))
+								&& message_visible(state, message, hide_blocked, false)
 								&& message.channel == *channel
 								&& crate::video::holds(message, attachment, origin)
 								&& self.fullscreen_consent(message, attachment, origin)
@@ -2656,6 +2706,21 @@ impl TimelineView {
 	pub(super) fn viewing_latest(&self, channel: Id) -> bool {
 		self.channel == Some(channel) && self.following && self.at_current_latest
 	}
+	/// Revalidate the destination every frame while the confirmation is open.
+	pub(super) fn confirm_preview(&mut self, ctx: &egui::Context, state: &State) {
+		let Some((channel, id)) = self.preview_target else {
+			return;
+		};
+		let mut url = state
+			.channel(channel)
+			.filter(|c| state.can_view(c.id))
+			.and_then(|c| discord_url(c, Some(id)));
+		crate::markdown::confirm_external_link_noting(ctx, &mut url, true, false, true);
+		if url.is_none() {
+			self.preview_target = None;
+		}
+	}
+
 	/// An explicit "Mark unread" starts a new section at the chosen message.
 	pub(super) fn reset_unread_divider(&mut self) {
 		self.unread_boundary = None;
@@ -2977,9 +3042,7 @@ impl TimelineView {
 		let starter = state
 			.thread_starter()
 			.filter(|_| history_complete(state))
-			.filter(|message| {
-				message_visible(state, message.author.id, hide_blocked, hide_ignored)
-			});
+			.filter(|message| message_visible(state, message, hide_blocked, hide_ignored));
 		let starter_id = starter.map(|m| m.id);
 		let has_messages = state.timeline.display_iter().next().is_some();
 		let intro_empty = !has_messages
@@ -3749,7 +3812,7 @@ impl TimelineView {
 									// Reuse only loaded content; never fetch a thread while painting.
 									let blocked = self.hidden_blocked
 										&& state.timeline.get(reply).is_some_and(|original| {
-											state.user_blocked(original.author.id) == Some(true)
+											!message_visible(state, original, true, false)
 										});
 									if blocked {
 										let label = ui.add(
@@ -3981,7 +4044,17 @@ impl TimelineView {
 									}
 								});
 							}
-							let system = message.system_message();
+							let system = message.system_message_with(|id| {
+								crate::mentions::find_user(
+									id,
+									&message.mentions,
+									Some(&crate::mentions::MentionSource {
+										state,
+										channel: message.channel,
+									}),
+								)
+								.cloned()
+							});
 							let author_colors = state.message_author_colors(message);
 							let name_color = author_colors.map_or(colors.text_strong, |role| {
 								crate::design::role_name_color(
@@ -4423,6 +4496,29 @@ impl TimelineView {
 											let is_blur_media = |a: &model::Attachment| {
 												a.is_image() || a.is_video()
 											};
+											let extra_content = &message.extra_content;
+											let mut coverage = Coverage {
+												readable: system.is_some()
+													|| !message.content.trim().is_empty()
+													|| (!extra_content.components_v2
+														&& !message.attachments.is_empty())
+													|| message.poll.is_some()
+													|| !message.sticker_items.is_empty(),
+												missing: (message.unsupported && system.is_none())
+													|| message.kind == 69
+													|| (extra_content.poll
+														&& message.poll.is_none())
+													|| message
+														.poll
+														.as_ref()
+														.is_some_and(|p| p.layout != 1)
+													|| ((extra_content.sticker_items
+														|| extra_content.stickers)
+														&& message.sticker_items.is_empty())
+													|| ((extra_content.components
+														|| extra_content.components_v2)
+														&& message.components.is_empty()),
+											};
 											let embed_concealed =
 												crate::embeds::has_embed_spoilers(message)
 													&& !media;
@@ -4481,6 +4577,7 @@ impl TimelineView {
 													revealed_attachments.clear();
 												}
 											}
+											coverage.readable |= show_reveal_button;
 											if !embed_concealed {
 												let invite_top = ui.cursor().top();
 												crate::invites::show(
@@ -4511,7 +4608,7 @@ impl TimelineView {
 												{
 													self.request_reply_target(poll);
 												}
-												let (gif, first_card_rect) = crate::embeds::show(
+												let (gif, first_card_rect, incomplete) = crate::embeds::show(
 													ui,
 													message,
 													&mut self.formatted,
@@ -4524,6 +4621,9 @@ impl TimelineView {
 													crate::design::MessageCardSurface::Conversation,
 													self.hide_media_links,
 												);
+												coverage.missing |= incomplete;
+												coverage.readable |= first_card_rect.is_some()
+													|| ui.cursor().top() > embed_top;
 												if let Some(gif) = gif {
 													self.gif_favorite = Some(gif);
 												}
@@ -4688,6 +4788,7 @@ impl TimelineView {
 														avatars,
 														&mut self.opening,
 														&mut crate::components::MediaUi {
+															coverage: &mut coverage,
 															component_viewing: &mut self
 																.component_viewing,
 															viewing: &mut self.viewing,
@@ -4760,6 +4861,11 @@ impl TimelineView {
 											}
 
 											for sticker in &message.sticker_items {
+												if !matches!(sticker.format_type, 1..=4) {
+													coverage.missing = true;
+													ui.label(&sticker.name);
+													continue;
+												}
 												let response = ui
 													.push_id(sticker.id, |ui| {
 														crate::stickers::message(
@@ -4783,74 +4889,31 @@ impl TimelineView {
 													self.poll_action = Some((message.id, action));
 												}
 											}
-											let unknown_system = message.unsupported
-												&& message.system_summary().is_none();
-											if unknown_system
-												|| (message.extra_content.poll
-													&& message.poll.is_none()) || ((message
-												.extra_content
-												.sticker_items
-												|| message.extra_content.stickers)
-												&& message.sticker_items.is_empty()) || ((message
-												.extra_content
-												.components
-												|| message.extra_content.components_v2)
-												&& message.components.is_empty())
-											{
-												if unknown_system {
+											if coverage.missing {
+												if !coverage.readable {
 													ui.label(
-														RichText::new(format!(
-															"Unsupported message type {} · Preview unavailable",
-															message.kind
+														RichText::new(crate::i18n::translate(
+															empty_preview(message.kind),
 														))
 														.small()
 														.color(colors.muted),
 													);
 												}
-												for (present, label) in [
-													(
-														message.extra_content.poll
-															&& message.poll.is_none(),
-														"Poll · Preview unavailable",
-													),
-													(
-														(message.extra_content.sticker_items
-															|| message.extra_content.stickers)
-															&& message.sticker_items.is_empty(),
-														"Sticker · Preview unavailable",
-													),
-													(
-														(message.extra_content.components
-															|| message.extra_content.components_v2)
-															&& message.components.is_empty(),
-														"Components · Preview unavailable",
-													),
-												] {
-													if present {
-														ui.label(
-															RichText::new(label)
-																.small()
-																.color(colors.muted),
-														);
-													}
-												}
 												let target = state
-													.channels
-													.iter()
-													.find(|c| {
-														c.id == message.channel
-															&& state.can_view(c.id)
+													.channel(message.channel)
+													.filter(|c| {
+														!message.ephemeral && state.can_view(c.id)
 													})
 													.and_then(|c| discord_url(c, Some(message.id)));
-												let open = ui.add_enabled(
-													target.is_some(),
-													egui::Button::new(crate::i18n::translate(
+												if target.is_some() {
+													let open = ui.button(crate::i18n::translate(
 														"timeline-show-with-scroll-open-in-discord",
-													)),
-												);
-												surface.keep(&open);
-												if open.clicked() {
-													self.browser_opening = target;
+													));
+													surface.keep(&open);
+													if open.clicked() {
+														self.preview_target =
+															Some((message.channel, message.id));
+													}
 												}
 											}
 										});
@@ -4894,13 +4957,17 @@ impl TimelineView {
 														.and_then(|channel| channel.message_count)
 												})
 											});
-										// A blocked author's latest reply stays out of the card
+										// A latest reply with a blocked participant stays out of the card
 										// while the tweak hides their messages.
 										let loaded =
 											preview.as_ref().and_then(|preview| preview.last);
 										let last = loaded.filter(|reply| {
-											!self.hidden_blocked
-												|| state.user_blocked(reply.author.id) != Some(true)
+											message_visible(
+												state,
+												reply,
+												self.hidden_blocked,
+												false,
+											)
 										});
 										// The hidden reply's own ID is no fallback for the
 										// card's activity time either.
@@ -6064,8 +6131,7 @@ impl TimelineView {
 			let allowed = !state.timeline.is_deleted(*message)
 				&& display_message(state, *message).is_some_and(|source| {
 					!source.embeds_suppressed
-						&& !(self.hidden_blocked
-							&& state.user_blocked(source.author.id) == Some(true))
+						&& message_visible(state, source, self.hidden_blocked, false)
 						&& Revealed::fingerprint(source) == *fingerprint
 						&& (!crate::embeds::has_embed_spoilers(source)
 							|| self
@@ -6106,7 +6172,7 @@ impl TimelineView {
 						.find(|message| message.id == message_id)
 				})
 				// A viewer closes with its row when the tweak hides a blocked author.
-				.filter(|m| !(self.hidden_blocked && state.user_blocked(m.author.id) == Some(true)))
+				.filter(|m| message_visible(state, m, self.hidden_blocked, false))
 				.filter(|m| {
 					if let Some(identity) = self.component_viewing {
 						identity
@@ -6379,6 +6445,14 @@ mod tests {
 		assert_eq!(ids(&state, true), vec![Id(3)]);
 		assert_eq!(state.timeline.display_iter().count(), 3);
 		assert_eq!(state.user_blocked(Id(4)), Some(false));
+		let mut reply = text_message(5);
+		reply.author.id = Id(4);
+		reply.kind = 69;
+		reply.extra_content.hub = Some(Box::new(model::HubEvent::Listener(Id(2))));
+		assert!(!message_visible(&state, &reply, true, false));
+		assert!(message_visible(&state, &reply, false, false));
+		reply.extra_content.hub = Some(Box::new(model::HubEvent::Listener(Id(3))));
+		assert!(message_visible(&state, &reply, true, false));
 	}
 
 	#[test]
@@ -6783,11 +6857,15 @@ mod tests {
 
 	#[test]
 	fn embed_lightbox_reuses_viewer_and_closes_when_source_is_hidden_or_changed() {
-		for reason in [0, 1, 2] {
+		for reason in [0, 1, 2, 3] {
 			let mut state = loading_unread_channel(false);
 			state.freshness = model::Freshness::Fresh;
 			state.history_pending = false;
 			let mut message = text_message(20);
+			if reason == 3 {
+				message.kind = 69;
+				message.extra_content.hub = Some(Box::new(model::HubEvent::Listener(Id(701))));
+			}
 			let media = model::EmbedMedia {
 				url: Some("https://cdn.discordapp.com/attachments/1/2/synthetic.png".into()),
 				width: 100,
@@ -6843,6 +6921,24 @@ mod tests {
 				view.embed_viewing.is_some() && view.viewing.is_none(),
 				"an embed replaces the ordinary attachment viewer"
 			);
+			if reason == 3 {
+				view.hide_blocked_messages = true;
+				state.apply(client_core::Envelope {
+					generation: state.generation,
+					event: client_core::Event::UserAction(
+						client_core::user_actions::Event::Relationship {
+							user: Id(701),
+							blocked: true,
+						},
+					),
+				});
+				banner_frame(&ctx, &mut view, &mut state, vec![], false);
+				assert!(view.embed_viewing.is_none());
+				view.pending_viewer = Some((message.id, Id(10)));
+				banner_frame(&ctx, &mut view, &mut state, vec![], false);
+				assert!(view.viewing.is_none());
+				continue;
+			}
 			if reason == 1 {
 				message.embeds_suppressed = true;
 			} else {
@@ -8400,7 +8496,10 @@ mod tests {
 	fn unsupported_message_fallback_only_requests_confirmation() {
 		fn button(shape: &egui::Shape) -> Option<egui::Rect> {
 			match shape {
-				egui::Shape::Text(t) if t.galley.job.text == "Open in Discord" => {
+				egui::Shape::Text(t)
+					if t.galley.job.text
+						== crate::i18n::translate("timeline-show-with-scroll-open-in-discord") =>
+				{
 					Some(t.galley.rect.translate(t.pos.to_vec2()))
 				}
 				egui::Shape::Vec(shapes) => shapes.iter().find_map(button),
@@ -8467,9 +8566,11 @@ mod tests {
 			for _ in 0..3 {
 				render(&mut view, vec![]);
 			}
-			let point = render(&mut view, vec![])
-				.expect("Unsupported message has a fallback")
-				.center();
+			let button = render(&mut view, vec![]);
+			assert_eq!(button.is_some(), allowed);
+			let Some(point) = button.map(|b| b.center()) else {
+				continue;
+			};
 			assert!(view.opening.is_none());
 			for pressed in [true, false] {
 				render(
@@ -8485,14 +8586,25 @@ mod tests {
 					],
 				);
 			}
-			assert_eq!(
-				view.browser_opening,
-				if allowed {
-					discord_url(&channel, Some(Id(42)))
-				} else {
-					None
-				}
+			assert_eq!(view.preview_target, Some((channel.id, Id(42))));
+			let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+				view.confirm_preview(ui.ctx(), &state)
+			});
+			assert!(
+				!output
+					.platform_output
+					.commands
+					.iter()
+					.any(|cmd| matches!(cmd, egui::OutputCommand::OpenUrl(_)))
 			);
+			output.drop_without_applying_deltas();
+			assert!(view.preview_target.is_some());
+			state.channels.clear();
+			let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+				view.confirm_preview(ui.ctx(), &state)
+			});
+			output.drop_without_applying_deltas();
+			assert!(view.preview_target.is_none());
 		}
 	}
 
@@ -8563,6 +8675,7 @@ mod tests {
 			texts
 		};
 		let all = model::ExtraContent {
+			hub: None,
 			poll: true,
 			sticker_items: true,
 			stickers: true,
@@ -8571,7 +8684,11 @@ mod tests {
 		};
 		let mut full_height = None;
 		for extra in [
-			all,
+			model::ExtraContent {
+				components: true,
+				..Default::default()
+			},
+			all.clone(),
 			model::ExtraContent {
 				sticker_items: true,
 				..Default::default()
@@ -8586,7 +8703,30 @@ mod tests {
 			},
 			model::ExtraContent::default(),
 		] {
-			message.extra_content = extra;
+			message.extra_content = extra.clone();
+			if extra.components {
+				message.components = vec![model::Component {
+					kind: 17,
+					components: vec![
+						model::Component {
+							kind: 10,
+							content: Some("Nested text".into()),
+							..Default::default()
+						},
+						model::Component {
+							kind: 240,
+							..Default::default()
+						},
+						model::Component {
+							kind: 241,
+							..Default::default()
+						},
+					],
+					..Default::default()
+				}];
+			} else {
+				message.components.clear();
+			}
 			assert_eq!(layout_key(&message) == plain_key, !extra.any());
 			let mut previous = message.clone();
 			previous.id = Id(41);
@@ -8606,35 +8746,22 @@ mod tests {
 					.iter()
 					.any(|(text, _)| text.trim_end() == "Supported text remains")
 			);
-			for (label, present) in [
-				("Poll · Preview unavailable", extra.poll),
-				(
-					"Sticker · Preview unavailable",
-					extra.sticker_items || extra.stickers,
-				),
-				(
-					"Components · Preview unavailable",
-					extra.components || extra.components_v2,
-				),
-				("Open in Discord", extra.any()),
-			] {
-				assert_eq!(
-					texts.iter().filter(|(text, _)| text == label).count(),
-					usize::from(present),
-					"{label}"
-				);
-			}
-			assert!(
-				!texts
-					.iter()
-					.any(|(text, _)| text == "System content · Preview unavailable")
+			let open = crate::i18n::translate("timeline-show-with-scroll-open-in-discord");
+			assert_eq!(
+				texts.iter().filter(|(text, _)| text == &open).count(),
+				usize::from(extra.any())
 			);
+			let empty = crate::i18n::translate("timeline-unavailable-content");
+			assert!(!texts.iter().any(|(text, _)| text == &empty));
 			assert!(view.opening.is_none());
+			if extra.components {
+				assert!(texts.iter().any(|(text, _)| text.contains("Nested text")));
+			}
 			if extra == all {
 				full_height = Some(view.heights[&message.id].1);
 				let point = texts
 					.iter()
-					.find(|(text, _)| text == "Open in Discord")
+					.find(|(text, _)| text == &open)
 					.unwrap()
 					.1
 					.center();
@@ -8653,11 +8780,8 @@ mod tests {
 						],
 					);
 				}
-				assert_eq!(
-					view.browser_opening,
-					discord_url(&channel, Some(message.id))
-				);
-				view.browser_opening = None;
+				assert_eq!(view.preview_target, Some((channel.id, message.id)));
+				view.preview_target = None;
 			}
 			if !extra.any() {
 				assert!(
@@ -8666,6 +8790,22 @@ mod tests {
 				);
 			}
 		}
+		message.content.clear();
+		message.extra_content.components = true;
+		message.components = vec![model::Component {
+			kind: 13,
+			file: Some(model::ComponentMedia {
+				url: "attachment://missing.png".into(),
+				..Default::default()
+			}),
+			..Default::default()
+		}];
+		state.timeline.clear();
+		state.timeline.insert(message, false, false).unwrap();
+		state.revision += 1;
+		let texts = render(&mut view, &mut state, vec![]);
+		let empty = crate::i18n::translate("timeline-unavailable-content");
+		assert!(texts.iter().any(|(text, _)| text == &empty));
 	}
 
 	#[test]
@@ -11327,7 +11467,7 @@ mod tests {
 				title: Some("||Hidden title||".into()),
 				description: Some("Embed description".into()),
 				image: Some(model::EmbedMedia {
-					url: Some("https://example.com/image.png".into()),
+					url: Some("https://cdn.discordapp.com/attachments/1/2/image.png".into()),
 					width: 320,
 					height: 120,
 					..Default::default()

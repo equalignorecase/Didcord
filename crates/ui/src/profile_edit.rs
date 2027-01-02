@@ -1,5 +1,9 @@
 //! One bounded, session-only draft for the account's global profile.
-use crate::{avatars::Avatars, design, icons};
+use crate::{
+	avatars::Avatars,
+	design, icons,
+	image_crop::{CropAction, CropDialog, CropRequest, CropSource},
+};
 use client_core::{Command, State};
 use model::{Id, ProfileEdit, UserProfile};
 
@@ -81,6 +85,10 @@ pub(super) struct Editor {
 	preview_link: Option<String>,
 	/// Set when the picture button is pressed; the desktop shell opens the native picker.
 	pub avatar_request: Option<(u64, Id, u64)>,
+	/// The chosen picture while it is being framed; the draft changes once it is encoded.
+	crop: Option<CropDialog>,
+	/// Set when the framing is applied; the desktop shell encodes it.
+	pub crop_request: Option<CropRequest>,
 	revision: u64,
 	choosing: bool,
 	pending_picture: Option<egui::TextureHandle>,
@@ -88,23 +96,47 @@ pub(super) struct Editor {
 	saved_picture: Option<(Option<String>, egui::TextureHandle)>,
 }
 impl Editor {
+	fn awaits(&self, request: (u64, Id, u64)) -> bool {
+		self.choosing
+			&& request
+				== (
+					self.generation.unwrap_or_default(),
+					request.1,
+					self.revision,
+				)
+	}
+
 	/// Result of the native picker. Errors are returned so the caller can toast them.
+	pub fn frame_avatar(
+		&mut self,
+		ctx: &egui::Context,
+		request: (u64, Id, u64),
+		result: Result<Option<CropSource>, &'static str>,
+	) -> Result<(), &'static str> {
+		match result {
+			Ok(Some(source)) => {
+				if self.awaits(request) {
+					self.crop = Some(CropDialog::new(ctx, request, source));
+				}
+				Ok(())
+			}
+			Ok(None) => self.accept_avatar(ctx, request, Ok(None)),
+			Err(error) => self.accept_avatar(ctx, request, Err(error)),
+		}
+	}
+
+	/// The framed and encoded picture, or the reason there is none.
 	pub fn accept_avatar(
 		&mut self,
 		ctx: &egui::Context,
 		request: (u64, Id, u64),
 		result: Result<Option<(String, egui::ColorImage)>, &'static str>,
 	) -> Result<(), &'static str> {
-		if !self.choosing
-			|| request
-				!= (
-					self.generation.unwrap_or_default(),
-					request.1,
-					self.revision,
-				) {
+		if !self.awaits(request) {
 			return Ok(());
 		}
 		self.choosing = false;
+		self.crop = None;
 		match result {
 			Ok(Some((uri, image))) => {
 				if !model::valid_avatar_uri(&uri)
@@ -388,6 +420,14 @@ impl Editor {
 				ui,
 				&crate::i18n::translate("profile-edit-show-reconnect-to-save-your-profile"),
 			);
+		}
+		match self.crop.as_mut().and_then(|crop| crop.show(ui.ctx())) {
+			Some(CropAction::Apply(request)) => self.crop_request = Some(request),
+			Some(CropAction::Cancel) => {
+				self.choosing = false;
+				self.crop = None;
+			}
+			None => {}
 		}
 	}
 }

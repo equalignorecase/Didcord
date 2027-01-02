@@ -1101,11 +1101,14 @@ struct Desktop {
 	demo_video_autoplay: Option<bool>,
 	notifications: platform::notifications::Notifications,
 	notification_runtime: notification_runtime::Runtime,
+	/// Last unread total written to the native window title, so title changes are coalesced.
+	window_title_unread: u32,
 	uploads: uploads::Uploads,
 	interaction_files: interaction_uploads::Files,
 	group_icon: group_icon::GroupIcon,
 	create_server_icon: group_icon::GroupIcon,
-	profile_avatar: group_icon::GroupIcon,
+	profile_avatar: group_icon::GroupIcon<ui::image_crop::CropSource>,
+	profile_crop: group_icon::GroupIcon,
 	server_icon: group_icon::GroupIcon,
 	role_icon: group_icon::GroupIcon,
 	role_icon_scope: Option<(u64, model::Id, model::Id, u64)>,
@@ -2742,6 +2745,7 @@ impl Desktop {
 				None
 			},
 			notification_runtime: Default::default(),
+			window_title_unread: 0,
 			notifications: {
 				let wake = cc.egui_ctx.clone();
 				platform::notifications::Notifications::new(
@@ -2754,6 +2758,7 @@ impl Desktop {
 			group_icon: group_icon::GroupIcon::default(),
 			create_server_icon: group_icon::GroupIcon::default(),
 			profile_avatar: group_icon::GroupIcon::default(),
+			profile_crop: group_icon::GroupIcon::default(),
 			server_icon: group_icon::GroupIcon::default(),
 			role_icon: group_icon::GroupIcon::default(),
 			role_icon_scope: None,
@@ -6888,6 +6893,12 @@ impl eframe::App for Desktop {
 				}
 			}
 		}
+		let unread = self.notification_runtime.unread();
+		if unread != self.window_title_unread {
+			self.window_title_unread = unread;
+			self.window
+				.set_title(&notification_runtime::title_with_unread(unread));
+		}
 		self.messaging.voice_ptt_active = self.messaging.voice_push_to_talk
 			&& self.state.voice.active.is_some()
 			&& (self.messaging.push_to_talk_down(ctx) || self.hotkeys.push_to_talk_down());
@@ -7177,11 +7188,17 @@ impl eframe::App for Desktop {
 			self.messaging
 				.accept_create_server_icon(&ctx, scope, result);
 		}
+		let own_user = |user: model::Id| self.state.user.as_ref().is_some_and(|own| own.id == user);
 		if let Some((scope, result)) = self
 			.profile_avatar
-			.poll_scoped(self.state.generation, |user| {
-				self.state.user.as_ref().is_some_and(|own| own.id == user)
-			}) {
+			.poll_scoped(self.state.generation, own_user)
+		{
+			self.messaging.frame_profile_picture(&ctx, scope, result);
+		}
+		if let Some((scope, result)) = self
+			.profile_crop
+			.poll_scoped(self.state.generation, own_user)
+		{
 			self.messaging.accept_profile_picture(&ctx, scope, result);
 		}
 		if let Some((scope, result)) = self.server_icon.poll_server(&self.state) {
@@ -7664,19 +7681,22 @@ impl eframe::App for Desktop {
 				{
 					Err("Sign in before changing your profile picture")
 				} else {
-					self.profile_avatar.start(
+					self.profile_avatar.start_source(
 						scope,
 						self.runtime.handle(),
 						&ctx,
 						self.window.clone(),
 						"Choose profile picture",
-						256,
 					)
 				};
 				if let Err(error) = result {
 					self.messaging
 						.accept_profile_picture(&ctx, scope, Err(error));
 				}
+			}
+			if let Some((scope, bytes, crop)) = self.messaging.take_profile_crop_request() {
+				self.profile_crop
+					.start_crop(scope, self.runtime.handle(), &ctx, bytes, crop, 256);
 			}
 			if let Some(scope) = self.messaging.take_group_icon_request() {
 				let result = if scope.0 != self.state.generation || !self.state.is_group_dm(scope.1)

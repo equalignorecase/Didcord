@@ -926,8 +926,12 @@ impl State {
 	/// history can undercount; a partial HTTP read can retain a stale service baseline
 	/// until the Gateway count arrives. This is not an exact total unread count.
 	pub fn unread_count(&self, channel: Id) -> u32 {
-		if self.can_view(channel) {
-			self.read_state.activity.count(channel, false)
+		// Count first so channels with no unread activity skip the permission lookup.
+		let count = self.read_state.activity.count(channel, false);
+		if count == 0 {
+			0
+		} else if self.can_view(channel) {
+			count
 		} else {
 			0
 		}
@@ -1380,7 +1384,12 @@ impl State {
 		} else {
 			sender
 		};
-		let display = message.display_text();
+		// Desktop alerts can appear outside the client’s participant visibility controls.
+		let display = if message.kind == 69 {
+			message.content.as_str().into()
+		} else {
+			message.display_text()
+		};
 		let preview = if display.trim().is_empty() {
 			if !message.attachments.is_empty() {
 				"Sent an attachment".to_owned()
@@ -1933,6 +1942,20 @@ mod tests {
 			assert!(alert.preview.len() <= 512);
 			assert_eq!(alert.avatar_key, incoming.author.avatar_key());
 			assert!(alert.bytes() <= MAX_NOTIFICATION_BYTES);
+			incoming.id = Id(101);
+			incoming.kind = 69;
+			incoming.extra_content.hub =
+				Some(Box::new(model::HubEvent::Song("Private title".into())));
+			incoming.content.clear();
+			state.observe_notification(&incoming);
+			assert_eq!(state.take_notification().unwrap().preview, "Sent a message");
+			incoming.id = Id(102);
+			incoming.content = "Activity update".into();
+			state.observe_notification(&incoming);
+			assert_eq!(
+				state.take_notification().unwrap().preview,
+				"Activity update"
+			);
 		}
 	}
 	#[test]

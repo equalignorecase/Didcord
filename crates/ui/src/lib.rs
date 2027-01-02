@@ -46,6 +46,7 @@ mod extension_server_actions;
 mod extensions_ui;
 mod folded_media;
 mod interface_tweaks;
+pub mod media_proxy;
 mod new_message;
 pub mod proxy_auth;
 mod rich_presence;
@@ -71,6 +72,7 @@ mod group_menu;
 mod guild_folders;
 mod highlight;
 pub mod icons;
+pub mod image_crop;
 mod inbox;
 mod invites;
 pub mod local_time;
@@ -901,6 +903,21 @@ impl MessagingUi {
 	/// Pending profile picture selection: (generation, own user, editor revision).
 	pub fn take_profile_picture_request(&mut self) -> Option<(u64, Id, u64)> {
 		self.settings.editor.avatar_request.take()
+	}
+	/// Opens the framing dialog on the picture chosen for `request`.
+	pub fn frame_profile_picture(
+		&mut self,
+		ctx: &egui::Context,
+		request: (u64, Id, u64),
+		result: Result<Option<image_crop::CropSource>, &'static str>,
+	) {
+		if let Err(error) = self.settings.editor.frame_avatar(ctx, request, result) {
+			self.toasts.push(design::Level::Error, error);
+		}
+	}
+	/// The applied framing, for the desktop shell to encode away from the UI thread.
+	pub fn take_profile_crop_request(&mut self) -> Option<image_crop::CropRequest> {
+		self.settings.editor.crop_request.take()
 	}
 	pub fn accept_profile_picture(
 		&mut self,
@@ -5468,7 +5485,9 @@ impl MessagingUi {
 			&mut self.timeline.browser_opening,
 			self.reading_preferences.confirm_external_links,
 			truncated,
+			false,
 		);
+		self.timeline.confirm_preview(&ctx, state);
 		if !truncated || self.timeline.browser_opening.is_none() {
 			self.timeline.truncated_translation = None;
 		}

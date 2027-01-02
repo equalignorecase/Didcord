@@ -578,7 +578,7 @@ pub(super) fn confirm_external_link(
 	opening: &mut Option<String>,
 	confirm_links: bool,
 ) {
-	confirm_external_link_noting(ctx, opening, confirm_links, false);
+	confirm_external_link_noting(ctx, opening, confirm_links, false, false);
 }
 
 /// Like [`confirm_external_link`]; `truncated` always asks first and says that only the start
@@ -588,6 +588,7 @@ pub(super) fn confirm_external_link_noting(
 	opening: &mut Option<String>,
 	confirm_links: bool,
 	truncated: bool,
+	message_preview: bool,
 ) {
 	let Some(target) = opening.as_deref().and_then(external_url) else {
 		*opening = None;
@@ -612,7 +613,8 @@ pub(super) fn confirm_external_link_noting(
 				})
 			})
 	});
-	if !truncated && (!confirm_links || discord) {
+	let mandatory = truncated || message_preview;
+	if !mandatory && (!confirm_links || discord) {
 		ctx.open_url(egui::OpenUrl::new_tab(target));
 		*opening = None;
 		return;

@@ -224,6 +224,22 @@ impl State {
 		}
 		self.direct_presences.iter().find(|p| p.user == user)
 	}
+	fn direct_presence_covers_recipients(&self) -> bool {
+		self.friend_count()
+			+ self
+				.channels
+				.iter()
+				.filter(|c| c.guild.is_none() && matches!(c.kind, 1 | 3))
+				.map(|c| c.recipients.len())
+				.sum::<usize>()
+			<= MAX_DIRECT_PRESENCES
+	}
+	/// Whether the bounded direct snapshot can account for absent friend and DM presences.
+	pub fn direct_presence_complete(&self) -> bool {
+		self.gateway_connected
+			&& !self.direct_presence_lossy
+			&& self.direct_presence_covers_recipients()
+	}
 	/// Discord sends no presence for an offline friend or DM recipient, so one without a record is
 	/// offline. Not once the bounded store has dropped a record, READY's presence was reported
 	/// unavailable, or it tracks more people than the gateway bootstraps; then it is unknown.
@@ -231,14 +247,7 @@ impl State {
 		self.gateway_connected
 			&& !self.direct_presence_lossy
 			&& self.known_presence_user(user)
-			&& self.friend_count()
-				+ self
-					.channels
-					.iter()
-					.filter(|c| c.guild.is_none() && matches!(c.kind, 1 | 3))
-					.map(|c| c.recipients.len())
-					.sum::<usize>()
-				<= MAX_DIRECT_PRESENCES
+			&& self.direct_presence_covers_recipients()
 	}
 	pub(crate) fn apply_direct_presence(&mut self, updates: &[Update]) {
 		self.apply_presence(updates, false);

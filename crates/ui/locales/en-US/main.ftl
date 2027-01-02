@@ -128,6 +128,9 @@ friends-all = All
 friends-pending = Pending
 friends-blocked-ignored = Blocked & Ignored
 friends-add = Add Friend
+friends-active-now = Active Now
+friends-no-activity = No friend activity right now.
+friends-activity-unavailable = Friend activity is currently unavailable.
 friends-search = Search
 friends-add-description = You can add friends with their Discord username.
 friends-username = Username
@@ -347,6 +350,10 @@ attachments-viewer-copy-attachment-id = Copy Attachment ID
 attachments-viewer-scroll-to-zoom-drag-to-pan-double-click-to-reset = Scroll to zoom · Drag to pan · Double-click to reset
 
 ## crates/ui/src/audio.rs
+# Context: avatar crop dialog
+avatar-crop-hint = Drag the picture or use the arrow keys to move it. Scroll or use the slider to zoom.
+# Context: avatar crop dialog
+avatar-crop-title = Edit picture
 # Context: show
 audio-show-loading-audio = Loading audio…
 # Context: show
@@ -745,7 +752,6 @@ components-show-component-reveal-spoiler-media = Reveal spoiler media
 # Context: show_component
 components-show-component-submit-selection = Submit selection
 # Context: show_component
-components-show-component-unsupported-component-type = Unsupported component type
 # Context: show_media
 components-show-media-open-media = Open media
 # Context: show_media
@@ -811,6 +817,7 @@ dialog-module-this-cannot-be-undone = This cannot be undone.
 
 ## crates/ui/src/embeds.rs
 # Context: gallery
+embeds-show-additional-embed-content-is-not-supported = Additional embed content is not supported
 embeds-gallery-of = of
 # Context: gallery
 embeds-gallery-open-embed-image = Open embed image
@@ -821,7 +828,6 @@ embeds-image-preview-image-actions = Image actions
 # Context: link
 embeds-link-open-link = Open link…
 # Context: show
-embeds-show-additional-embed-content-is-not-supported = Additional embed content is not supported
 # Context: poll_result
 embeds-poll-result-winning-answer = Winning answer
 # Context: poll_result

@@ -100,6 +100,39 @@ fn source_fallback(
 	}
 	Some(url)
 }
+fn has_preview_content(embed: &Embed) -> bool {
+	let readable = |text: &str| !text.trim().is_empty();
+	let media = |m: &model::EmbedMedia| {
+		[m.url.as_deref(), m.proxy_url.as_deref()]
+			.into_iter()
+			.flatten()
+			.any(|url| external_url(url).is_some())
+	};
+	[
+		embed.title.as_deref(),
+		embed.description.as_deref(),
+		embed.timestamp.as_deref(),
+		embed.footer.as_ref().map(|f| f.text.as_str()),
+		embed.author.as_ref().map(|a| a.name.as_str()),
+		embed.provider.as_ref().map(|p| p.name.as_str()),
+	]
+	.into_iter()
+	.flatten()
+	.any(readable)
+		|| embed
+			.fields
+			.iter()
+			.any(|f| readable(&f.name) || readable(&f.value))
+		|| [
+			embed.image.as_ref(),
+			embed.thumbnail.as_ref(),
+			embed.video.as_ref(),
+			embed.author.as_ref().and_then(|a| a.icon.as_ref()),
+		]
+		.into_iter()
+		.flatten()
+		.any(media)
+}
 #[allow(clippy::too_many_arguments)]
 fn text(
 	ui: &mut egui::Ui,
@@ -165,13 +198,14 @@ pub(crate) fn video_attachment(embed: &Embed) -> Option<model::Attachment> {
 	}
 	let video = embed.video.as_ref()?;
 	let proxy = video.proxy_url.as_deref().filter(|proxy| {
-		proxied_name(proxy)
-			.rsplit_once('.')
-			.is_some_and(|(_, extension)| {
-				["mp4", "mov", "m4v", "webm", "mkv"]
-					.iter()
-					.any(|kind| extension.eq_ignore_ascii_case(kind))
-			})
+		crate::media_proxy::embed_media_url(proxy).is_some()
+			&& proxied_name(proxy)
+				.rsplit_once('.')
+				.is_some_and(|(_, extension)| {
+					["mp4", "mov", "m4v", "webm", "mkv"]
+						.iter()
+						.any(|kind| extension.eq_ignore_ascii_case(kind))
+				})
 	})?;
 	let mut hasher = DefaultHasher::new();
 	proxy.hash(&mut hasher);
@@ -203,17 +237,22 @@ pub(crate) fn video_attachment(embed: &Embed) -> Option<model::Attachment> {
 	})
 }
 
+fn preview(media: &Option<model::EmbedMedia>) -> Option<&model::EmbedMedia> {
+	media
+		.as_ref()
+		.filter(|image| crate::media_proxy::preview_media(image))
+}
+
 fn inline_image(embed: &Embed) -> Option<&model::EmbedMedia> {
 	matches!(embed.kind.as_str(), "image" | "gifv")
 		.then(|| {
-			embed
-				.image
-				.as_ref()
-				.or(embed.thumbnail.as_ref())
+			preview(&embed.image)
+				.or_else(|| preview(&embed.thumbnail))
 				.or_else(|| {
 					(embed.kind == "gifv")
 						.then_some(embed.video.as_ref())
 						.flatten()
+						.filter(|video| crate::media_proxy::has_clip_source(video))
 				})
 		})
 		.flatten()
@@ -224,9 +263,9 @@ fn inline_image(embed: &Embed) -> Option<&model::EmbedMedia> {
 /// an empty page; without a proxied file to play, playback opens in the browser.
 fn clip_media(embed: &Embed) -> Option<&model::EmbedMedia> {
 	let clip = embed.video.as_ref()?;
-	(embed.image.is_none()
-		&& embed.thumbnail.is_none()
-		&& (clip.url.is_some() || clip.proxy_url.is_some()))
+	(preview(&embed.image).is_none()
+		&& preview(&embed.thumbnail).is_none()
+		&& crate::media_proxy::has_clip_source(clip))
 	.then_some(clip)
 }
 
@@ -238,7 +277,7 @@ fn gallery_len(embeds: &[Embed], split_kinds: bool) -> usize {
 		return 0;
 	};
 	let eligible = |e: &Embed| {
-		e.image.is_some()
+		preview(&e.image).is_some()
 			&& e.video.is_none()
 			&& matches!(e.kind.as_str(), "rich" | "article" | "link" | "image")
 	};
@@ -730,9 +769,10 @@ pub fn show(
 	state: &client_core::State,
 	card_surface: crate::design::MessageCardSurface,
 	hide_media_links: bool,
-) -> (Option<Gif>, Option<egui::Rect>) {
+) -> (Option<Gif>, Option<egui::Rect>, bool) {
+	let mut incomplete = false;
 	if message.embeds_suppressed {
-		return (None, None);
+		return (None, None, false);
 	}
 	let source = crate::mentions::MentionSource {
 		state,
@@ -766,6 +806,16 @@ pub fn show(
 			cache,
 			!hide_media_links || !standalone_media_links(message),
 		);
+		if !matches!(
+			embed.kind.as_str(),
+			"rich" | "article" | "link" | "image" | "video" | "gifv"
+		) {
+			incomplete = true;
+			if !has_preview_content(embed) && source_url.is_none() {
+				index += count;
+				continue;
+			}
+		}
 		ui.push_id(("embed", index), |ui| {
 			if count > 1 && inline_image(embed).is_some() {
 				gallery(ui, group, images, message.id, download, demo);
@@ -1066,7 +1116,7 @@ pub fn show(
 									opening,
 									demo,
 								);
-							} else if let Some(image) = embed.image.as_ref().or(large) {
+							} else if let Some(image) = preview(&embed.image).or(large) {
 								image_preview(
 									ui,
 									message.id,
@@ -1194,14 +1244,6 @@ pub fn show(
 									"embeds-show-embed-display-limited",
 								));
 							}
-							if !matches!(
-								embed.kind.as_str(),
-								"rich" | "article" | "link" | "image" | "video" | "gifv"
-							) {
-								ui.small(crate::i18n::translate(
-									"embeds-show-additional-embed-content-is-not-supported",
-								));
-							}
 						});
 				});
 			if first_card_rect.is_none() {
@@ -1218,7 +1260,7 @@ pub fn show(
 		});
 		index += count;
 	}
-	(favorite_action, first_card_rect)
+	(favorite_action, first_card_rect, incomplete)
 }
 pub fn estimated_height(embeds: &[Embed]) -> f32 {
 	let mut height = 0.0;
@@ -1454,7 +1496,7 @@ mod tests {
 			video: Some(model::EmbedMedia {
 				url: Some("https://example.org/reels/synthetic/clip.mp4".into()),
 				proxy_url: Some(
-					"https://images-ext-1.discordapp.net/external/synthetic/https/example.org/reels/synthetic/clip.mp4"
+					"https://images-ext-1.discordapp.net/external/synthetic-proxy-hash/https/example.org/reels/synthetic/clip.mp4"
 						.into(),
 				),
 				width: 640,
@@ -1856,6 +1898,20 @@ mod tests {
 			gallery_len(&gallery_embeds(model::MAX_EMBEDS), false),
 			model::MAX_EMBEDS
 		);
+	}
+
+	#[test]
+	fn unknown_embed_needs_visible_content() {
+		let mut embed = Embed {
+			title: Some("  ".into()),
+			fields: vec![model::EmbedField::default()],
+			image: Some(model::EmbedMedia::default()),
+			footer: Some(model::EmbedFooter::default()),
+			..Default::default()
+		};
+		assert!(!has_preview_content(&embed));
+		embed.timestamp = Some("2026-01-01T00:00:00Z".into());
+		assert!(has_preview_content(&embed));
 	}
 
 	#[test]
