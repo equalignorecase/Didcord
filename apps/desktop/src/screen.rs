@@ -77,6 +77,9 @@ struct SourceScan {
 
 #[derive(Default)]
 pub(super) struct Screen {
+	/// Shared across capture attempts so a stop or replacement cannot drop the first send.
+	#[cfg(target_os = "linux")]
+	amd_border_safe: Arc<std::sync::atomic::AtomicBool>,
 	pending: Option<Pending>,
 	live: Option<Live>,
 	closing: Option<Closing>,
@@ -356,6 +359,12 @@ impl Screen {
 			}
 		}
 
+		#[cfg(target_os = "linux")]
+		if !ui.screen_share_amd_border_safe {
+			ui.screen_share_amd_border_safe = self
+				.amd_border_safe
+				.load(std::sync::atomic::Ordering::Relaxed);
+		}
 		let call_context = call
 			.as_ref()
 			.map(|call| (call.generation, call.channel, call.request));
@@ -592,7 +601,12 @@ impl Screen {
 			request: pending.context.stream_request,
 		};
 		let wake = ctx.clone();
-		let (worker, video) = Worker::start(pending.settings, move || wake.request_repaint())?;
+		let (worker, video) = Worker::start(
+			pending.settings,
+			#[cfg(target_os = "linux")]
+			self.amd_border_safe.clone(),
+			move || wake.request_repaint(),
+		)?;
 		let (send, events) = watch::channel(None);
 		let wake = ctx.clone();
 		let identity = pending.identity;
@@ -673,6 +687,7 @@ mod tests {
 				height: 720,
 				fps: 30,
 				cursor: true,
+				va_scaling: Default::default(),
 				audio: false,
 			}));
 			let call = Call {
@@ -733,6 +748,7 @@ mod tests {
 					height: 1,
 					fps: 30,
 					cursor: true,
+					va_scaling: Default::default(),
 					audio: false,
 				},
 			)),
@@ -778,6 +794,7 @@ mod tests {
 						height: 720,
 						fps: 30,
 						cursor: true,
+						va_scaling: Default::default(),
 						audio: false,
 					},
 				)

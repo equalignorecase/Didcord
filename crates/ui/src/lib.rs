@@ -333,6 +333,9 @@ pub struct MessagingUi {
 	pub silent_typing_locations_error: bool,
 	/// Device preference: a confirmed friend's private nickname wins over a server nickname.
 	pub prefer_friend_nickname: bool,
+	pub screen_share_va: client_core::screen::VaScaling,
+	/// Remember observed AMD scaling separately from the manual overrides.
+	pub screen_share_amd_border_safe: bool,
 	/// Device preference: request a conversation's page while the pointer rests on it.
 	pub preload_on_hover: bool,
 	preload: preload::Preload,
@@ -6544,7 +6547,7 @@ impl MessagingUi {
 		self.thread_create.show(&ctx, state, &mut commands);
 		self.new_message
 			.show(&ctx, state, &mut self.avatars, &mut commands);
-		self.screen.show(&ctx, state);
+		self.screen.show(&ctx, state, self.screen_share_va);
 		if let Some(id) = self.timeline.channel_reference_load.take()
 			&& state.channel(id).is_none()
 			&& state.channel_reference_name(id).is_none()

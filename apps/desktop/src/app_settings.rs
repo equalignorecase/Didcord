@@ -100,6 +100,9 @@ impl Settings {
 			spotify_listen_along: ui.spotify_listen_along,
 			silent_typing: ui.silent_typing.clone(),
 			prefer_friend_nickname: ui.prefer_friend_nickname,
+			screen_share_border_safe: ui.screen_share_va.force_non_amd,
+			screen_share_amd_single_pass: ui.screen_share_va.amd_single_pass,
+			screen_share_amd_border_safe: ui.screen_share_amd_border_safe,
 			preload_on_hover: ui.preload_on_hover,
 			auto_idle: ui.auto_idle,
 			hide_title_bar: ui.hide_title_bar,
@@ -173,6 +176,9 @@ impl Settings {
 		ui.silent_typing_locations = value.silent_typing.locations_text();
 		ui.silent_typing_locations_error = false;
 		ui.prefer_friend_nickname = value.prefer_friend_nickname;
+		ui.screen_share_va.force_non_amd = value.screen_share_border_safe;
+		ui.screen_share_va.amd_single_pass = value.screen_share_amd_single_pass;
+		ui.screen_share_amd_border_safe = value.screen_share_amd_border_safe;
 		ui.preload_on_hover = value.preload_on_hover;
 		ui.auto_idle = value.auto_idle;
 		ui.hide_title_bar = value.hide_title_bar;

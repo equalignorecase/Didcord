@@ -2,7 +2,7 @@
 use client_core::{
 	State,
 	screen::{
-		QualityLimit, Resolution, Settings, Source, SourceId, offered_frame_rates,
+		QualityLimit, Resolution, Settings, Source, SourceId, VaScaling, offered_frame_rates,
 		offered_resolutions, picture,
 	},
 	voice::Phase,
@@ -184,7 +184,7 @@ impl ScreenUi {
 		}
 	}
 
-	fn settings(&self) -> Option<Settings> {
+	fn settings(&self, va_scaling: VaScaling) -> Option<Settings> {
 		let source = self.selected_source()?;
 		let (width, height) = picture(
 			self.resolution,
@@ -198,11 +198,12 @@ impl ScreenUi {
 			height,
 			fps: self.fps,
 			cursor: self.cursor,
+			va_scaling,
 			audio: self.audio,
 		};
 		settings.valid().then_some(settings)
 	}
-	pub(super) fn show(&mut self, ctx: &egui::Context, state: &State) {
+	pub(super) fn show(&mut self, ctx: &egui::Context, state: &State, va_scaling: VaScaling) {
 		let guild = state.voice.active.as_ref().and_then(|call| call.guild);
 		let boost_level = guild.map(|id| {
 			state
@@ -246,7 +247,7 @@ impl ScreenUi {
 			d.footer(|ui| {
 				let allowed = !state.demo
 					&& self.supported
-					&& !self.busy && self.settings().is_some()
+					&& !self.busy && self.settings(va_scaling).is_some()
 					&& state.voice.active.as_ref().is_some_and(|call| {
 						matches!(call.phase, Phase::Connected | Phase::Waiting)
 							&& state.can_stream(call.channel)
@@ -267,7 +268,7 @@ impl ScreenUi {
 		cancel |= response.close;
 		if share
 			&& !cancel
-			&& let Some(settings) = self.settings()
+			&& let Some(settings) = self.settings(va_scaling)
 		{
 			self.started = self.selected_source().map(|source| LiveShare {
 				title: (!matches!(source.id, SourceId::SystemPicker | SourceId::Portal))
@@ -592,7 +593,7 @@ mod tests {
 			selected: Some(SourceId::Window(7)),
 			..Default::default()
 		};
-		assert!(picker.settings().is_none());
+		assert!(picker.settings(VaScaling::default()).is_none());
 		picker.sources.push(Source {
 			id: SourceId::Window(7),
 			name: "Synthetic window".into(),
@@ -600,9 +601,9 @@ mod tests {
 			height: 1080,
 			refresh_hz: 60,
 		});
-		assert!(picker.settings().is_some());
+		assert!(picker.settings(VaScaling::default()).is_some());
 		picker.sources.clear();
-		assert!(picker.settings().is_none());
+		assert!(picker.settings(VaScaling::default()).is_none());
 	}
 
 	#[test]
@@ -670,6 +671,7 @@ mod tests {
 			height: 2160,
 			fps: 30,
 			cursor: true,
+			va_scaling: Default::default(),
 			audio: false,
 		};
 		let picked = bound.fitted_to(2560, 1440);
@@ -723,7 +725,7 @@ mod tests {
 					"{case:?}"
 				);
 				picker.align_quality();
-				let kept = picker.settings().unwrap();
+				let kept = picker.settings(VaScaling::default()).unwrap();
 				assert!(kept.height <= height, "{case:?}");
 				assert_eq!(kept.fps, fps, "{case:?}");
 			}
@@ -746,13 +748,13 @@ mod tests {
 		};
 		picker.align_quality();
 		picker.resolution = Resolution::Source;
-		let settings = picker.settings().unwrap();
+		let settings = picker.settings(VaScaling::default()).unwrap();
 		assert_eq!((settings.width, settings.height), (3840, 2160));
 		picker.resolution = Resolution::Preset {
 			width: 2560,
 			height: 1440,
 		};
-		let settings = picker.settings().unwrap();
+		let settings = picker.settings(VaScaling::default()).unwrap();
 		assert_eq!((settings.width, settings.height), (2560, 1440));
 	}
 }

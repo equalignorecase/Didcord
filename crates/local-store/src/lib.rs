@@ -189,6 +189,17 @@ pub struct AppPreferences {
 	pub silent_typing: model::SilentTyping,
 	/// Show a confirmed friend's private nickname before a server nickname where both exist.
 	pub prefer_friend_nickname: bool,
+	// Read the initial inline format, but write these flags separately so they
+	// never consume space in an existing 16 KiB profile.
+	/// Force border-safe scaling on non-AMD VA devices.
+	#[serde(skip_serializing)]
+	pub screen_share_border_safe: bool,
+	/// Opt out of the automatic second pass on AMD only.
+	#[serde(skip_serializing)]
+	pub screen_share_amd_single_pass: bool,
+	/// Remember automatic AMD scaling without forcing two passes on other GPUs.
+	#[serde(skip_serializing)]
+	pub screen_share_amd_border_safe: bool,
 }
 impl Default for AppPreferences {
 	fn default() -> Self {
@@ -247,6 +258,9 @@ impl Default for AppPreferences {
 			setup_done: false,
 			silent_typing: Default::default(),
 			prefer_friend_nickname: false,
+			screen_share_border_safe: false,
+			screen_share_amd_single_pass: false,
+			screen_share_amd_border_safe: false,
 		}
 	}
 }
@@ -762,14 +776,31 @@ impl LocalStore {
 		let value: Option<String> = self.0.query_row(
             "SELECT CASE WHEN length(CAST(value AS BLOB))<=16384 THEN value ELSE NULL END FROM app_preferences WHERE singleton=1",
             [], |row| row.get(0)).optional()?;
-		let value: AppPreferences = match value {
+		let mut value: AppPreferences = match value {
 			Some(value) => serde_json::from_str(&value).map_err(|_| StoreError::Incompatible)?,
-			None => AppPreferences::default(),
+			None => return Ok(AppPreferences::default()),
 		};
 		if !value.is_valid() {
 			return Err(StoreError::Incompatible);
 		}
+		// Missing or unreadable VA metadata must not invalidate an otherwise usable profile.
+		if let Some([force, single, automatic]) = self.va_scaling() {
+			value.screen_share_border_safe = force;
+			value.screen_share_amd_single_pass = single;
+			value.screen_share_amd_border_safe = automatic;
+		}
 		Ok(value)
+	}
+	fn va_scaling(&self) -> Option<[bool; 3]> {
+		if !self.0.table_exists(None, "va_scaling").ok()? {
+			return None;
+		}
+		self.0.query_row(
+			"SELECT force_non_amd,amd_single_pass,amd_border_safe FROM va_scaling
+			 WHERE singleton=1 AND force_non_amd IN (0,1) AND amd_single_pass IN (0,1) AND amd_border_safe IN (0,1)",
+			[],
+			|row| Ok([row.get(0)?, row.get(1)?, row.get(2)?]),
+		).ok()
 	}
 	/// One device-local font, atomically replaced; account logout leaves it intact.
 	pub fn custom_font(&self) -> Result<Option<(String, Vec<u8>)>> {
@@ -804,11 +835,71 @@ impl LocalStore {
 		if !value.is_valid() {
 			return Err(StoreError::Incompatible);
 		}
-		let value = serde_json::to_string(value).map_err(|_| StoreError::Incompatible)?;
+		let mut json = serde_json::to_string(value).map_err(|_| StoreError::Incompatible)?;
+		let flags = [
+			value.screen_share_border_safe,
+			value.screen_share_amd_single_pass,
+			value.screen_share_amd_border_safe,
+		];
+		if self.va_scaling().unwrap_or_default() == flags {
+			return self.save_preferences_json(&json);
+		}
+		// Migrate atomically, but don't let a failed VA write block ordinary edits.
+		let transaction = self.0.unchecked_transaction()?;
+		if let Err(error) = self.save_va_scaling(flags) {
+			drop(transaction);
+			if let Some(fallback) = self.with_previous_inline_flags(&json) {
+				json = fallback;
+			}
+			self.save_preferences_json(&json)?;
+			return Err(error);
+		}
+		self.save_preferences_json(&json)?;
+		transaction.commit()?;
+		Ok(())
+	}
+	fn save_preferences_json(&self, json: &str) -> Result<()> {
 		self.0.execute(
 			"INSERT INTO app_preferences VALUES(1,?1)
-            ON CONFLICT(singleton) DO UPDATE SET value=excluded.value",
-			[value],
+			 ON CONFLICT(singleton) DO UPDATE SET value=excluded.value",
+			[json],
+		)?;
+		Ok(())
+	}
+	fn with_previous_inline_flags(&self, json: &str) -> Option<String> {
+		let previous: String = self
+			.0
+			.query_row(
+				"SELECT value FROM app_preferences WHERE singleton=1 AND length(CAST(value AS BLOB))<=16384",
+				[],
+				|row| row.get(0),
+			)
+			.ok()?;
+		let previous: serde_json::Value = serde_json::from_str(&previous).ok()?;
+		let mut updated: serde_json::Value = serde_json::from_str(json).ok()?;
+		for key in [
+			"screen_share_border_safe",
+			"screen_share_amd_single_pass",
+			"screen_share_amd_border_safe",
+		] {
+			if previous[key] == true {
+				updated[key] = true.into();
+			}
+		}
+		serde_json::to_string(&updated).ok()
+	}
+	fn save_va_scaling(&self, flags: [bool; 3]) -> Result<()> {
+		self.0.execute_batch(
+			"CREATE TABLE IF NOT EXISTS va_scaling(
+			 singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+			 force_non_amd INTEGER NOT NULL CHECK(force_non_amd IN (0,1)),
+			 amd_single_pass INTEGER NOT NULL CHECK(amd_single_pass IN (0,1)),
+			 amd_border_safe INTEGER NOT NULL CHECK(amd_border_safe IN (0,1)));",
+		)?;
+		self.0.execute(
+			"INSERT OR REPLACE INTO va_scaling(singleton,force_non_amd,amd_single_pass,amd_border_safe)
+			 VALUES(1,?1,?2,?3)",
+			flags,
 		)?;
 		Ok(())
 	}
@@ -2699,6 +2790,9 @@ mod tests {
 			voice_muted: true,
 			voice_deafened: true,
 			voice_input: Some("synthetic microphone".into()),
+			screen_share_border_safe: true,
+			screen_share_amd_single_pass: true,
+			screen_share_amd_border_safe: true,
 			output_percent: 75,
 			gpu_preference: model::GpuPreference::PowerSaving,
 			graphics_api: model::GraphicsApi::OpenGl,

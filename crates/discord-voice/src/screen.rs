@@ -130,6 +130,7 @@ pub struct Worker {
 impl Worker {
 	pub fn start(
 		settings: Settings,
+		#[cfg(target_os = "linux")] amd_border_safe: Arc<AtomicBool>,
 		wake: impl Fn() + Send + 'static,
 	) -> Result<(Self, Video), &'static str> {
 		if !settings.valid() || !supported() {
@@ -145,7 +146,7 @@ impl Worker {
 		let preview = Arc::new(Mutex::new(None));
 		let worker_preview = preview.clone();
 		#[cfg(target_os = "linux")]
-		let status = Arc::new(Mutex::new("Choose a screen or window in the system picker"));
+		let status = Arc::default();
 		#[cfg(target_os = "linux")]
 		let worker_status = status.clone();
 		let preview_visible = Arc::new(AtomicBool::new(true));
@@ -184,6 +185,7 @@ impl Worker {
 					worker_audio_epoch,
 					worker_preview,
 					worker_status,
+					amd_border_safe,
 					worker_preview_visible,
 					worker_captured,
 					&wake,
@@ -881,6 +883,7 @@ mod tests {
 			height: 720,
 			fps: 30,
 			cursor: true,
+			va_scaling: Default::default(),
 			audio: false,
 		};
 		let mut encoder = encoder(settings, settings.bit_rate()).unwrap();
