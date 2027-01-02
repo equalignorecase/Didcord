@@ -66,6 +66,7 @@ mod spotify;
 mod startup;
 mod sticker_upload;
 mod toggle_setting;
+mod translation;
 mod tray_window;
 mod updater;
 mod upload_compress;
@@ -674,6 +675,7 @@ fn main() -> eframe::Result {
 		"Didcord",
 		options,
 		Box::new(move |cc| {
+			#[cfg_attr(not(feature = "demo"), allow(unused_mut))]
 			let mut desktop = Desktop::new(
 				cc,
 				demo,
@@ -682,6 +684,14 @@ fn main() -> eframe::Result {
 				preferences,
 				store,
 			)?;
+			#[cfg(feature = "demo")]
+			{
+				desktop.demo_translation_evidence = if demo {
+					translation::EvidenceCapture::from_args()
+				} else {
+					None
+				};
+			}
 			let wake = cc.egui_ctx.clone();
 			instance.listen(
 				desktop.window.clone(),
@@ -1155,7 +1165,10 @@ struct Desktop {
 	updater: updater::Updater,
 	game_activity: toggle_setting::Settings,
 	game_mentions: game_mentions::Loader,
+	#[cfg(feature = "demo")]
+	demo_translation_evidence: Option<translation::EvidenceCapture>,
 	registered_games: registered_games::Registered,
+	translation: translation::Translation,
 	tray_setting: toggle_setting::Settings,
 	startup: startup::Startup,
 	/// Set by the startup G-SYNC check; taken once to offer the steady refresh rate.
@@ -1876,7 +1889,12 @@ impl Desktop {
 					test_support::empty_channel_demo_state(
 						std::env::args().any(|arg| arg == "--demo-empty-channel-long"),
 					)
-				} else if std::env::args().any(|arg| arg == "--demo-chat") {
+				} else if std::env::args().any(|arg| {
+					arg == "--demo-chat"
+						|| arg == "--demo-translation"
+						|| arg == "--demo-translation-missing"
+						|| arg == "--demo-translation-downloading"
+				}) {
 					test_support::chat_demo_state()
 				} else {
 					let mut state = test_support::demo_state();
@@ -2306,6 +2324,54 @@ impl Desktop {
 			}) {
 			// `--demo-settings` or `--demo-settings=account` etc.
 			messaging.preview_settings(&page);
+		}
+		#[cfg(feature = "demo")]
+		if demo && std::env::args().any(|arg| arg == "--demo-translation") {
+			// The fixture must show the selected conversation's messages.
+			state.selected = Some(model::Id(20));
+			let message = state
+				.timeline
+				.display_iter()
+				.rev()
+				.find(|message| {
+					message.system_message().is_none()
+						&& !message.content.trim().is_empty()
+						&& message.attachments.is_empty()
+						&& message.embeds.is_empty()
+				})
+				.cloned();
+			if let Some(message) = message {
+				messaging.preview_translation(
+					&message,
+					"Español",
+					"English",
+					"This is an offline demo translation. The original message stays on this device.",
+				);
+			}
+		}
+		#[cfg(feature = "demo")]
+		if demo
+			&& (std::env::args().any(|arg| arg == "--demo-translation-missing")
+				|| std::env::args().any(|arg| arg == "--demo-translation-downloading"))
+		{
+			state.selected = Some(model::Id(20));
+			let message = state
+				.timeline
+				.display_iter()
+				.rev()
+				.find(|message| {
+					message.system_message().is_none()
+						&& !message.content.trim().is_empty()
+						&& message.attachments.is_empty()
+						&& message.embeds.is_empty()
+				})
+				.cloned();
+			if let Some(message) = message {
+				// Wide anchor under the message row; the popover aligns BOTTOM_END to it.
+				let anchor =
+					egui::Rect::from_min_size(egui::pos2(560.0, 250.0), egui::vec2(420.0, 60.0));
+				messaging.preview_missing_translation(&message, anchor);
+			}
 		}
 		#[cfg(feature = "demo")]
 		if demo
@@ -2804,6 +2870,13 @@ impl Desktop {
 			updater: updater::Updater::new(demo),
 			game_activity,
 			game_mentions: Default::default(),
+			translation: if demo {
+				translation::Translation::demo()
+			} else {
+				translation::Translation::start(&cc.egui_ctx)
+			},
+			#[cfg(feature = "demo")]
+			demo_translation_evidence: None,
 			registered_games: if demo {
 				registered_games::Registered::default()
 			} else {
@@ -6615,6 +6688,7 @@ impl eframe::App for Desktop {
 		// Here too, not only in `ui`: a timed status must end while the window is minimized or
 		// hidden, when eframe runs only `logic`.
 		self.sync_own_presence(ctx);
+		self.translation.sync(ctx, &mut self.messaging);
 		#[cfg(feature = "demo")]
 		if self.demo_loading {
 			self.hold_demo_loading();
@@ -6949,6 +7023,10 @@ impl eframe::App for Desktop {
 	}
 	fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
 		let ctx = ui.ctx().clone();
+		#[cfg(feature = "demo")]
+		if let Some(evidence) = self.demo_translation_evidence.as_mut() {
+			evidence.tick(&ctx);
+		}
 		let title_bar_height = if self.login.is_some() {
 			platform::LOGIN_HEADER_HEIGHT
 		} else if self.state.user.is_some() {

@@ -143,6 +143,7 @@ mod timeline;
 #[cfg(test)]
 mod title_bar_tests;
 pub mod toasts;
+pub mod translation;
 mod typing;
 pub mod updates;
 mod user_direct;
@@ -501,6 +502,10 @@ pub struct MessagingUi {
 	/// Set by "Add it!"; the desktop app answers in `running_processes`.
 	pub running_processes_request: bool,
 	pub running_processes: Option<Vec<String>>,
+	/// Offline translation settings, model packages and session-only message translations.
+	pub translation: translation::TranslationUi,
+	/// Explicit translation target tag; `None` follows the display language.
+	pub translation_target: Option<String>,
 	reading_sidebar_applied: Option<u16>,
 	reading_sidebar_constrained: bool,
 	reading_zoom_pending: bool,
@@ -1450,6 +1455,14 @@ impl MessagingUi {
 			graphics_api_env_override: self.graphics_api_env_override,
 			// G-SYNC belongs to the device, and the desktop hands its finding over only once.
 			gsync_detected: self.gsync_detected,
+			// Translation model settings and downloaded packages belong to the device; message
+			// translations belong to the account and are dropped.
+			translation: {
+				let mut translation = std::mem::take(&mut self.translation);
+				translation.clear_account();
+				translation
+			},
+			translation_target: std::mem::take(&mut self.translation_target),
 			..Self::default()
 		};
 		self.timeline.video.fullscreen_request = video_fullscreen_request;
@@ -5482,19 +5495,12 @@ impl MessagingUi {
 				Err(message) => state.status = message,
 			}
 		}
-		let truncated = self.timeline.truncated_translation.is_some()
-			&& self.timeline.truncated_translation == self.timeline.browser_opening;
-		markdown::confirm_external_link_noting(
+		markdown::confirm_external_link(
 			&ctx,
 			&mut self.timeline.browser_opening,
 			self.reading_preferences.confirm_external_links,
-			truncated,
-			false,
 		);
 		self.timeline.confirm_preview(&ctx, state);
-		if !truncated || self.timeline.browser_opening.is_none() {
-			self.timeline.truncated_translation = None;
-		}
 		markdown::confirm_external_link(
 			&ctx,
 			&mut self.timeline.opening,
@@ -6224,6 +6230,9 @@ impl MessagingUi {
 						self.timeline.instant_scrolling =
 							!self.reading_preferences.smooth_scrolling;
 						self.timeline.extension_actions = self.extensions.message_actions();
+						self.timeline.translations = self.translation.results.clone();
+						self.timeline.translation_prompt_message =
+							self.translation.missing_prompt.map(|(id, _)| id);
 						self.timeline.quick_reactions =
 							Some(self.reaction_picker.quick_reactions(state));
 						self.timeline.reaction_picker_open = self.reaction_picker.reaction_target();
@@ -6289,6 +6298,39 @@ impl MessagingUi {
 							&mut self.avatars,
 							&mut commands,
 						);
+						// Missing-model popover: anchored to the row that asked to translate.
+						if let Some((prompt_message, stored_anchor)) = self.translation.missing_prompt
+							&& let Some((_, live_anchor)) = self
+								.timeline
+								.translation_anchor
+								.filter(|(id, _)| *id == prompt_message)
+						{
+							let anchor = if live_anchor.is_positive() {
+								live_anchor
+							} else {
+								stored_anchor
+							};
+							let mut prompt_ref = Some((prompt_message, anchor));
+							if let Some(action) = crate::translation::missing_popover(
+								ui,
+								&mut prompt_ref,
+								&self.translation,
+								prompt_message,
+								anchor,
+							) {
+								match action {
+									crate::translation::MessageAction::Download(language) => {
+										self.timeline.translation_download = Some(language);
+									}
+									crate::translation::MessageAction::Toggle => {}
+								}
+							}
+							if prompt_ref.is_none() {
+								self.translation.missing_prompt = None;
+							} else {
+								self.translation.missing_prompt = prompt_ref;
+							}
+						}
 						if let Some((message, emoji, open)) = self.timeline.reaction_users.take()
 							&& let Some(command) =
 								state.request_reaction_users(message, emoji, open)
@@ -6619,6 +6661,26 @@ impl MessagingUi {
 				// A suppressed action never reached the worker; allow it after the overlay closes.
 				self.timeline.auto_read_attempt = None;
 			}
+		}
+
+		if let Some((channel, message)) = self.timeline.translate_request.take() {
+			self.request_message_translation(state, channel, message);
+			if let Some((id, anchor)) = self.timeline.translation_anchor
+				&& id == message
+			{
+				self.arm_missing_prompt(message, anchor);
+			}
+			ui.ctx().request_repaint();
+		}
+		if let Some(id) = self.timeline.translation_toggle.take()
+			&& self.translation.toggle_translation(id)
+		{
+			self.timeline.invalidate_height(id);
+			ui.ctx().request_repaint();
+		}
+		if let Some(language) = self.timeline.translation_download.take() {
+			self.request_translation_download(language);
+			ui.ctx().request_repaint();
 		}
 
 		if let Some(message) = self.timeline.forward_request.take() {

@@ -76,8 +76,18 @@ extended 0.1.0 (MIT), lazy_static 1.5.0 (MIT OR Apache-2.0), and regex-lite 0.1.
 The unmodified corresponding Symphonia source archives, MPL text, direct component
 licenses and provenance are in `assets/licenses/audio`, shipped as `licenses/audio`
 in both packages. Recipients can extract the supplied `.crate` archives with `tar`;
-source remains under its original MPL-2.0 terms, separately from Serein source.
+source remains under its original MPL-2.0 terms, separately from Didcord source.
 Attachment playback never opens a microphone; Discord voice transport ships in every build.
+
+Offline message translation uses **fxtranslate 0.5.1** (MPL-2.0), a Rust implementation of the
+Firefox Translations inference engine, with ICU4X sentence segmentation (Unicode-3.0). The
+unmodified fxtranslate source archive and its MPL-2.0 text are in
+`assets/licenses/files/fxtranslate-0.5.1.crate` and
+`assets/licenses/files/fxtranslate-0.5.1-LICENSE`; `Cargo.lock` records the archive checksum.
+Released Firefox Translations models are downloaded from Mozilla's catalog at runtime and are not
+redistributed in Didcord packages; the model files retain MPL-2.0 and are verified by SHA-256
+before use. fxtranslate is built without its optional gemmology C++ kernel, so Didcord uses its
+portable scalar path and no extra native compiler is required.
 
 The native attachment video adapter also uses **symphonia-codec-aac 0.6.1**
 (MPL-2.0). Its unmodified source archive and checksum are included in
