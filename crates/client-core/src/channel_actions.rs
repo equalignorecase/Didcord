@@ -1020,6 +1020,7 @@ impl State {
 							generation: self.generation,
 							event: crate::Event::ChannelChanged(model::ChannelPatch {
 								user_limit: Patch::Absent,
+								obfuscated: Patch::Absent,
 								slowmode: Patch::Absent,
 								id: channel,
 								name: if renamed {
@@ -1215,6 +1216,7 @@ impl State {
 						generation: self.generation,
 						event: crate::Event::ChannelChanged(model::ChannelPatch {
 							user_limit: Patch::Absent,
+							obfuscated: Patch::Absent,
 							slowmode: Patch::Absent,
 							id: channel,
 							name: Patch::Absent,
@@ -1233,6 +1235,7 @@ impl State {
 							generation: self.generation,
 							event: crate::Event::ChannelChanged(model::ChannelPatch {
 								user_limit: Patch::Absent,
+								obfuscated: Patch::Absent,
 								slowmode: Patch::Absent,
 								id: shift_id,
 								name: Patch::Absent,
@@ -1332,6 +1335,7 @@ mod tests {
 				recipients: vec![],
 				last_message: None,
 				icon: None,
+				obfuscated: false,
 				member_list_id: None,
 				tags: None,
 				message_count: None,
@@ -1608,6 +1612,7 @@ mod tests {
 			recipients: vec![],
 			last_message: None,
 			icon: None,
+			obfuscated: false,
 			member_list_id: None,
 			tags: None,
 			message_count: None,
@@ -1729,6 +1734,7 @@ mod tests {
 				guild: Id(2),
 				patch: model::ChannelPatch {
 					user_limit: Patch::Absent,
+					obfuscated: Patch::Absent,
 					slowmode: Patch::Absent,
 					id: Id(4),
 					name: Patch::Value(renamed.into()),
@@ -1792,6 +1798,7 @@ mod tests {
 			generation: state.generation,
 			event: CoreEvent::ChannelChanged(model::ChannelPatch {
 				user_limit: Patch::Absent,
+				obfuscated: Patch::Absent,
 				slowmode: Patch::Absent,
 				id: Id(4),
 				name: Patch::Value("Later edit".into()),
@@ -1848,6 +1855,7 @@ mod tests {
 					recipients: vec![],
 					last_message: None,
 					icon: None,
+					obfuscated: false,
 					member_list_id: None,
 					tags: None,
 					message_count: None,
@@ -1888,6 +1896,7 @@ mod tests {
 					recipients: vec![],
 					last_message: None,
 					icon: None,
+					obfuscated: false,
 					member_list_id: None,
 					tags: None,
 					message_count: None,
@@ -2011,6 +2020,7 @@ mod tests {
 			renamed.name = "renamed".into();
 			state.observe_channel_action(&CoreEvent::ChannelChanged(model::ChannelPatch {
 				user_limit: Patch::Absent,
+				obfuscated: Patch::Absent,
 				slowmode: Patch::Absent,
 				id: Id(3),
 				name: Patch::Value("renamed".into()),

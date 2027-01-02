@@ -432,6 +432,7 @@ mod tests {
 			user_limit: None,
 			recipients: Vec::new(),
 			icon: None,
+			obfuscated: false,
 			last_message: None,
 			member_list_id: None,
 			message_count: None,

@@ -292,6 +292,7 @@ mod tests {
 			recipients: vec![],
 			last_message: None,
 			icon: None,
+			obfuscated: false,
 			member_list_id: None,
 			tags: None,
 			message_count: None,
@@ -576,6 +577,7 @@ mod tests {
 							guild: Id(guild),
 							patch: model::ChannelPatch {
 								user_limit: model::Patch::Absent,
+								obfuscated: model::Patch::Absent,
 								slowmode: model::Patch::Absent,
 								icon: model::Patch::Absent,
 								id: Id(id),

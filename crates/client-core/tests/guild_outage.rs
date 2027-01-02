@@ -55,6 +55,7 @@ fn state() -> State {
 			kind: 0,
 			recipients: Vec::new(),
 			owner: None,
+			obfuscated: false,
 			member_list_id: None,
 			message_count: None,
 			user_limit: None,

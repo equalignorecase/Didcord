@@ -519,6 +519,7 @@ pub struct GuildPatch {
 }
 #[derive(Clone, PartialEq, Eq)]
 pub struct Channel {
+	pub obfuscated: bool,
 	/// Group DM icon hash; absent for groups using the default icon.
 	pub icon: Option<String>,
 	pub last_message: Option<Id>,
@@ -543,6 +544,26 @@ pub struct Channel {
 	pub tags: Option<Box<forum::Tags>>,
 }
 impl Channel {
+	pub fn hidden_stub(id: Id, guild: Id, kind: u8, parent_id: Option<Id>, position: i32) -> Self {
+		Self {
+			id,
+			guild: Some(guild),
+			kind,
+			parent_id,
+			position,
+			obfuscated: true,
+			name: "___hidden___".into(),
+			icon: None,
+			last_message: None,
+			recipients: Vec::new(),
+			owner: None,
+			member_list_id: None,
+			message_count: None,
+			user_limit: None,
+			slowmode: 0,
+			tags: None,
+		}
+	}
 	pub fn bytes(&self) -> usize {
 		size_of::<Self>()
 			+ self.name.capacity()
@@ -553,11 +574,12 @@ impl Channel {
 			+ self.recipients.iter().map(User::heap_bytes).sum::<usize>()
 	}
 	pub fn supports_text(&self) -> bool {
-		matches!(self.kind, 0..=3 | 5 | 10..=12)
+		!self.obfuscated && matches!(self.kind, 0..=3 | 5 | 10..=12)
 	}
 }
 #[derive(Clone)]
 pub struct ChannelPatch {
+	pub obfuscated: Patch<bool>,
 	pub icon: Patch<String>,
 	pub last_message: Patch<Id>,
 	pub id: Id,

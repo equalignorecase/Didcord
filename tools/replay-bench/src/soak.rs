@@ -34,6 +34,7 @@ fn ready(state: &mut State) {
 					name: format!("Synthetic soak {id}"),
 					recipients: vec![],
 					last_message: None,
+					obfuscated: false,
 					member_list_id: None,
 					tags: None,
 					message_count: None,

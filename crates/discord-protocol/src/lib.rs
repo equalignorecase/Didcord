@@ -264,6 +264,9 @@ impl ChannelDto {
 	pub fn is_obfuscated(&self) -> bool {
 		self.flags & (1 << 17) != 0
 	}
+	pub fn is_stub(&self) -> bool {
+		!matches!(self.kind, 10..=12 | 20) && self.flags & (1 << 17) != 0
+	}
 
 	fn spam_folder(&self) -> bool {
 		self.is_spam || self.flags & CHANNEL_FLAG_SPAM != 0
@@ -295,6 +298,11 @@ impl ChannelDto {
 	}
 
 	pub fn into_model(self) -> Channel {
+		if self.is_stub()
+			&& let Some(guild) = self.guild_id
+		{
+			return Channel::hidden_stub(self.id, guild, self.kind, self.parent_id, self.position);
+		}
 		let recipients: Vec<_> = self
 			.recipients
 			.into_iter()
@@ -302,6 +310,7 @@ impl ChannelDto {
 			.map(UserDto::into_model)
 			.collect();
 		Channel {
+			obfuscated: false,
 			icon: self.icon.filter(|hash| model::valid_avatar_hash(hash)),
 			last_message: self.last_message_id,
 			id: self.id,
@@ -452,6 +461,11 @@ impl ChannelPatchDto {
 
 	pub fn into_model(self) -> model::ChannelPatch {
 		model::ChannelPatch {
+			obfuscated: match self.flags {
+				Patch::Value(flags) => Patch::Value(flags & (1 << 17) != 0),
+				Patch::Null => Patch::Value(false),
+				Patch::Absent => Patch::Absent,
+			},
 			icon: match self.icon {
 				Patch::Value(hash) if model::valid_avatar_hash(&hash) => Patch::Value(hash),
 				Patch::Value(_) | Patch::Null => Patch::Null,
@@ -559,7 +573,7 @@ mod channel_tests {
 		}
 	}
 	#[test]
-	fn ready_omits_obfuscated_channels_and_their_threads_without_inventing_child_permissions() {
+	fn ready_retains_stubs_and_independently_visible_children() {
 		let mut ready: Ready = decode(br#"{
             "user":{"id":"9","username":"Synthetic"},"session_id":"synthetic",
             "resume_gateway_url":"wss://gateway.discord.gg", "private_channels":[{"id":"8","type":1}],
@@ -576,19 +590,21 @@ mod channel_tests {
 		assert_eq!(guilds.len(), 1);
 		assert_eq!(
 			channels.iter().map(|c| c.id).collect::<Vec<_>>(),
-			vec![Id(8), Id(5), Id(4)]
+			vec![Id(8), Id(2), Id(7), Id(5), Id(4)]
 		);
 		assert_eq!(
-			channels[1].name, "___hidden___",
+			channels[3].name, "___hidden___",
 			"Names never imply visibility"
 		);
+		assert!(channels[1].obfuscated && channels[2].obfuscated && !channels[3].obfuscated);
+		assert_eq!(channels[1].name, "___hidden___");
 		let flags = decode::<ChannelDto>(br#"{"id":"3","type":0,"flags":16}"#).unwrap();
 		assert!(!flags.is_obfuscated());
 		let payload = serde_json::json!({"user":{"id":"9","username":"Synthetic"},"session_id":"s","resume_gateway_url":"wss://gateway.discord.gg","guilds":[{"id":"1","channels":[{"id":"2","type":0,"flags":131072},{"id":"2","type":0}]}]});
 		let mut ready: Ready = decode(&serde_json::to_vec(&payload).unwrap()).unwrap();
 		let (_, channels) = ready.navigation().unwrap();
 		assert!(
-			ready.skipped && channels.is_empty(),
+			ready.skipped && channels.len() == 1 && channels[0].obfuscated,
 			"A duplicate never replaces the first (hidden) channel"
 		);
 	}
@@ -997,12 +1013,15 @@ impl Ready {
 					g.channels
 						.into_iter()
 						.filter(|c| {
-							!c.is_obfuscated()
+							(!c.is_obfuscated() || c.is_stub())
 								&& !(matches!(c.kind, 10..=12)
 									&& c.parent_id.is_some_and(|id| hidden.contains(&id)))
 						})
 						.map(|mut c| {
 							c.guild_id = Some(g.id);
+							if c.is_stub() {
+								return c.into_model();
+							}
 							let list_id = everyone.and_then(|permissions| {
 								c.permission_overwrites
 									.as_ref()

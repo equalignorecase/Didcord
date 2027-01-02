@@ -1166,6 +1166,7 @@ mod tests {
 						recipients: vec![],
 						last_message: None,
 						icon: None,
+						obfuscated: false,
 						owner: None,
 			member_list_id: None,
 						tags: None,
