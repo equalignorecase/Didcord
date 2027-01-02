@@ -1,6 +1,8 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 #[cfg(feature = "demo")]
 mod access_marks_demo;
+#[cfg(target_os = "windows")]
+mod alt_codes;
 mod app_settings;
 mod audio;
 mod avatars;
@@ -64,6 +66,7 @@ mod spotify;
 mod startup;
 mod sticker_upload;
 mod toggle_setting;
+mod translation;
 mod tray_window;
 mod updater;
 mod upload_compress;
@@ -605,7 +608,13 @@ fn main() -> eframe::Result {
 	let icon = include_bytes!("../../../packaging/windows/didcord.png").as_slice();
 	#[cfg(target_os = "linux")]
 	let icon = include_bytes!("../../../packaging/linux/hicolor/256x256/apps/didcord.png").as_slice();
+	#[cfg(target_os = "windows")]
+	let alt_codes = platform::alt_codes::AltCodes::default();
+	#[cfg(target_os = "windows")]
+	let alt_codes_hook = alt_codes.clone();
 	let options = eframe::NativeOptions {
+		#[cfg(target_os = "windows")]
+		event_loop_builder: Some(Box::new(move |builder| alt_codes_hook.install(builder))),
 		viewport: {
 			let builder = egui::ViewportBuilder::default()
 				// The custom Linux title bar needs alpha for its rounded corners.
@@ -666,6 +675,7 @@ fn main() -> eframe::Result {
 		"Didcord",
 		options,
 		Box::new(move |cc| {
+			#[cfg_attr(not(feature = "demo"), allow(unused_mut))]
 			let mut desktop = Desktop::new(
 				cc,
 				demo,
@@ -674,6 +684,14 @@ fn main() -> eframe::Result {
 				preferences,
 				store,
 			)?;
+			#[cfg(feature = "demo")]
+			{
+				desktop.demo_translation_evidence = if demo {
+					translation::EvidenceCapture::from_args()
+				} else {
+					None
+				};
+			}
 			let wake = cc.egui_ctx.clone();
 			instance.listen(
 				desktop.window.clone(),
@@ -681,6 +699,12 @@ fn main() -> eframe::Result {
 				move || wake.request_repaint(),
 			);
 			desktop.instance = instance;
+			#[cfg(target_os = "windows")]
+			{
+				let wake = cc.egui_ctx.clone();
+				alt_codes.attach(&desktop.window, move || wake.request_repaint());
+				desktop.alt_codes = alt_codes;
+			}
 			if let Some(geometry) = window_geometry {
 				app_settings::restore_window_geometry(&desktop.window, geometry);
 				desktop.maximize_after_show =
@@ -1087,11 +1111,14 @@ struct Desktop {
 	demo_video_autoplay: Option<bool>,
 	notifications: platform::notifications::Notifications,
 	notification_runtime: notification_runtime::Runtime,
+	/// Last unread total written to the native window title, so title changes are coalesced.
+	window_title_unread: u32,
 	uploads: uploads::Uploads,
 	interaction_files: interaction_uploads::Files,
 	group_icon: group_icon::GroupIcon,
 	create_server_icon: group_icon::GroupIcon,
-	profile_avatar: group_icon::GroupIcon,
+	profile_avatar: group_icon::GroupIcon<ui::image_crop::CropSource>,
+	profile_crop: group_icon::GroupIcon,
 	server_icon: group_icon::GroupIcon,
 	role_icon: group_icon::GroupIcon,
 	role_icon_scope: Option<(u64, model::Id, model::Id, u64)>,
@@ -1138,7 +1165,10 @@ struct Desktop {
 	updater: updater::Updater,
 	game_activity: toggle_setting::Settings,
 	game_mentions: game_mentions::Loader,
+	#[cfg(feature = "demo")]
+	demo_translation_evidence: Option<translation::EvidenceCapture>,
 	registered_games: registered_games::Registered,
+	translation: translation::Translation,
 	tray_setting: toggle_setting::Settings,
 	startup: startup::Startup,
 	/// Set by the startup G-SYNC check; taken once to offer the steady refresh rate.
@@ -1154,6 +1184,8 @@ struct Desktop {
 	app_menu: Option<(platform::app_menu::AppMenu, ui::i18n::Language)>,
 	/// Show requests from later launches and macOS Dock reopens.
 	instance: platform::single_instance::Instance,
+	#[cfg(target_os = "windows")]
+	alt_codes: platform::alt_codes::AltCodes,
 	/// `--demo-reply`: keeps two synthetic typists active on the selected fixture channel.
 	#[cfg(feature = "demo")]
 	demo_typing: bool,
@@ -1315,7 +1347,8 @@ fn access_candidates(state: &State, event: &Event) -> Vec<model::Id> {
 			| Permission::RoleRemoved { guild, .. }
 			| Permission::Member { guild, .. }
 			| Permission::Owner { guild, .. }
-			| Permission::UnavailableGuild(guild) => (Some(vec![*guild]), None),
+			| Permission::UnavailableGuild(guild)
+			| Permission::TemporarilyUnavailableGuild(guild) => (Some(vec![*guild]), None),
 			Permission::Members(members) => {
 				let mut guilds: Vec<_> = members.iter().map(|member| member.0).collect();
 				guilds.sort_unstable();
@@ -1642,7 +1675,7 @@ fn demo_members(
 	let started_at = u64::try_from(now_ms)
 		.unwrap_or_default()
 		.saturating_sub(30_000);
-	let ends_at = started_at + 210_000;
+	let _ends_at = started_at + 210_000;
 	let mut members = vec![
 		model::Member {
 			user: test_support::message(2, channel).author,
@@ -1856,7 +1889,12 @@ impl Desktop {
 					test_support::empty_channel_demo_state(
 						std::env::args().any(|arg| arg == "--demo-empty-channel-long"),
 					)
-				} else if std::env::args().any(|arg| arg == "--demo-chat") {
+				} else if std::env::args().any(|arg| {
+					arg == "--demo-chat"
+						|| arg == "--demo-translation"
+						|| arg == "--demo-translation-missing"
+						|| arg == "--demo-translation-downloading"
+				}) {
 					test_support::chat_demo_state()
 				} else {
 					let mut state = test_support::demo_state();
@@ -2286,6 +2324,54 @@ impl Desktop {
 			}) {
 			// `--demo-settings` or `--demo-settings=account` etc.
 			messaging.preview_settings(&page);
+		}
+		#[cfg(feature = "demo")]
+		if demo && std::env::args().any(|arg| arg == "--demo-translation") {
+			// The fixture must show the selected conversation's messages.
+			state.selected = Some(model::Id(20));
+			let message = state
+				.timeline
+				.display_iter()
+				.rev()
+				.find(|message| {
+					message.system_message().is_none()
+						&& !message.content.trim().is_empty()
+						&& message.attachments.is_empty()
+						&& message.embeds.is_empty()
+				})
+				.cloned();
+			if let Some(message) = message {
+				messaging.preview_translation(
+					&message,
+					"Español",
+					"English",
+					"This is an offline demo translation. The original message stays on this device.",
+				);
+			}
+		}
+		#[cfg(feature = "demo")]
+		if demo
+			&& (std::env::args().any(|arg| arg == "--demo-translation-missing")
+				|| std::env::args().any(|arg| arg == "--demo-translation-downloading"))
+		{
+			state.selected = Some(model::Id(20));
+			let message = state
+				.timeline
+				.display_iter()
+				.rev()
+				.find(|message| {
+					message.system_message().is_none()
+						&& !message.content.trim().is_empty()
+						&& message.attachments.is_empty()
+						&& message.embeds.is_empty()
+				})
+				.cloned();
+			if let Some(message) = message {
+				// Wide anchor under the message row; the popover aligns BOTTOM_END to it.
+				let anchor =
+					egui::Rect::from_min_size(egui::pos2(560.0, 250.0), egui::vec2(420.0, 60.0));
+				messaging.preview_missing_translation(&message, anchor);
+			}
 		}
 		#[cfg(feature = "demo")]
 		if demo
@@ -2726,6 +2812,7 @@ impl Desktop {
 				None
 			},
 			notification_runtime: Default::default(),
+			window_title_unread: 0,
 			notifications: {
 				let wake = cc.egui_ctx.clone();
 				platform::notifications::Notifications::new(
@@ -2738,6 +2825,7 @@ impl Desktop {
 			group_icon: group_icon::GroupIcon::default(),
 			create_server_icon: group_icon::GroupIcon::default(),
 			profile_avatar: group_icon::GroupIcon::default(),
+			profile_crop: group_icon::GroupIcon::default(),
 			server_icon: group_icon::GroupIcon::default(),
 			role_icon: group_icon::GroupIcon::default(),
 			role_icon_scope: None,
@@ -2782,6 +2870,13 @@ impl Desktop {
 			updater: updater::Updater::new(demo),
 			game_activity,
 			game_mentions: Default::default(),
+			translation: if demo {
+				translation::Translation::demo()
+			} else {
+				translation::Translation::start(&cc.egui_ctx)
+			},
+			#[cfg(feature = "demo")]
+			demo_translation_evidence: None,
 			registered_games: if demo {
 				registered_games::Registered::default()
 			} else {
@@ -2795,6 +2890,8 @@ impl Desktop {
 			#[cfg(target_os = "macos")]
 			app_menu,
 			instance: Default::default(),
+			#[cfg(target_os = "windows")]
+			alt_codes: Default::default(),
 			hotkeys,
 			system_theme,
 			tray_error: None,
@@ -4356,6 +4453,7 @@ impl Desktop {
 						Action::Leave(_) | Action::RemoveRecipient { .. } => None,
 						Action::Edit { name, icon, .. } => Some(model::ChannelPatch {
 							user_limit: Patch::Absent,
+							obfuscated: Patch::Absent,
 							slowmode: Patch::Absent,
 							id: channel,
 							name: name.map_or(Patch::Absent, Patch::Value),
@@ -4552,6 +4650,7 @@ impl Desktop {
 							kind: 11,
 							recipients: vec![],
 							last_message: None,
+							obfuscated: false,
 							member_list_id: None,
 							tags: (!tags.is_empty()).then(|| {
 								Box::new(model::forum::Tags {
@@ -4611,6 +4710,7 @@ impl Desktop {
 							},
 							recipients: vec![],
 							last_message: None,
+							obfuscated: false,
 							member_list_id: None,
 							tags: None,
 							message_count: None,
@@ -6221,6 +6321,12 @@ impl Desktop {
 				self.connect(secret, LoginSource::Fresh, ctx);
 			} else if login.expired() {
 				let crashed = login.crashed();
+				// Store the Fluent key so the banner localizes; the copied report keeps the stable
+				// English wording from `failure_report`.
+				let detail = login
+					.failure_detail()
+					.map(|detail| sign_in::login_failure_detail_key(detail).to_owned());
+				let report = login.failure_report().map(Into::into);
 				self.login = None;
 				self.state.auth = AuthState::Challenged;
 				self.state.status = if crashed {
@@ -6228,6 +6334,8 @@ impl Desktop {
 				} else {
 					"Login timed out or token handoff unavailable; no session accepted"
 				};
+				self.state.failure_detail = detail.map(Into::into);
+				self.state.failure_report = report;
 			}
 		}
 		// Network and store workers request repaint only when their outcomes change.
@@ -6492,6 +6600,13 @@ impl eframe::App for Desktop {
 		if let Some(period) = self.frame_period() {
 			raw_input.predicted_dt = period.as_secs_f32();
 		}
+		#[cfg(target_os = "windows")]
+		{
+			let typed = self.alt_codes.take();
+			if raw_input.focused && !self.fixture_only && !self.state.demo {
+				alt_codes::insert(&mut raw_input.events, typed);
+			}
+		}
 		let track = self.messaging.tracking_pointer(ctx);
 		let intercepted = self.pointer.intercept(
 			raw_input,
@@ -6576,6 +6691,7 @@ impl eframe::App for Desktop {
 		// Here too, not only in `ui`: a timed status must end while the window is minimized or
 		// hidden, when eframe runs only `logic`.
 		self.sync_own_presence(ctx);
+		self.translation.sync(ctx, &mut self.messaging);
 		#[cfg(feature = "demo")]
 		if self.demo_loading {
 			self.hold_demo_loading();
@@ -6855,6 +6971,12 @@ impl eframe::App for Desktop {
 				}
 			}
 		}
+		let unread = self.notification_runtime.unread();
+		if unread != self.window_title_unread {
+			self.window_title_unread = unread;
+			self.window
+				.set_title(&notification_runtime::title_with_unread(unread));
+		}
 		self.messaging.voice_ptt_active = self.messaging.voice_push_to_talk
 			&& self.state.voice.active.is_some()
 			&& (self.messaging.push_to_talk_down(ctx) || self.hotkeys.push_to_talk_down());
@@ -6904,6 +7026,10 @@ impl eframe::App for Desktop {
 	}
 	fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
 		let ctx = ui.ctx().clone();
+		#[cfg(feature = "demo")]
+		if let Some(evidence) = self.demo_translation_evidence.as_mut() {
+			evidence.tick(&ctx);
+		}
 		let title_bar_height = if self.login.is_some() {
 			platform::LOGIN_HEADER_HEIGHT
 		} else if self.state.user.is_some() {
@@ -7144,11 +7270,17 @@ impl eframe::App for Desktop {
 			self.messaging
 				.accept_create_server_icon(&ctx, scope, result);
 		}
+		let own_user = |user: model::Id| self.state.user.as_ref().is_some_and(|own| own.id == user);
 		if let Some((scope, result)) = self
 			.profile_avatar
-			.poll_scoped(self.state.generation, |user| {
-				self.state.user.as_ref().is_some_and(|own| own.id == user)
-			}) {
+			.poll_scoped(self.state.generation, own_user)
+		{
+			self.messaging.frame_profile_picture(&ctx, scope, result);
+		}
+		if let Some((scope, result)) = self
+			.profile_crop
+			.poll_scoped(self.state.generation, own_user)
+		{
 			self.messaging.accept_profile_picture(&ctx, scope, result);
 		}
 		if let Some((scope, result)) = self.server_icon.poll_server(&self.state) {
@@ -7631,19 +7763,22 @@ impl eframe::App for Desktop {
 				{
 					Err("Sign in before changing your profile picture")
 				} else {
-					self.profile_avatar.start(
+					self.profile_avatar.start_source(
 						scope,
 						self.runtime.handle(),
 						&ctx,
 						self.window.clone(),
 						"Choose profile picture",
-						256,
 					)
 				};
 				if let Err(error) = result {
 					self.messaging
 						.accept_profile_picture(&ctx, scope, Err(error));
 				}
+			}
+			if let Some((scope, bytes, crop)) = self.messaging.take_profile_crop_request() {
+				self.profile_crop
+					.start_crop(scope, self.runtime.handle(), &ctx, bytes, crop, 256);
 			}
 			if let Some(scope) = self.messaging.take_group_icon_request() {
 				let result = if scope.0 != self.state.generation || !self.state.is_group_dm(scope.1)

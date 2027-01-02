@@ -955,7 +955,7 @@ linked in [voice.md](voice.md#incoming-stream-recovery-and-pacing).
 Received codecs are selected per source from advertised RTP payload types, independently
 of the outgoing session `video_codec`. A forward primary codec change retires that source's
 buffered video/decoder state and requires a recovery picture with VPS/SPS/PPS; delayed old
-packets/RTX and session-only updates do not reset unrelated received media. SPS validation enforces the 3840×2160 live receive bound before native submission.
+packets/RTX and session-only updates do not reset unrelated received media. SPS validation enforces the live receive bound (3840×2160 worth of pixels, sides up to 7680) before native submission.
 Offline encrypted reassembly, malformed packet/bounds and native reference-picture checks
 cover the implementation. An owner-operated October 23 comparison of the same stream
 confirmed H.265, 1280×718 and approximately 30 fps in both Didcord and official Discord;
@@ -1233,7 +1233,7 @@ Buttons and form submits use the unofficial normal-account `POST /interactions` 
 with the active Gateway session, a unique nonce, and no automatic write replay. Gateway
 success/failure/modal events are correlated; an HTTP acceptance alone is not completion.
 Private replies are session-only and never saved with channel history. Premium purchase
-buttons are omitted; unknown component types retain a visible marker. Media links use
+buttons and unknown controls contribute to one fallback per timeline message. Media links use
 the existing safe preview and destination-confirmation policy.
 
 Select menus show selected labels, option descriptions and emoji. Single selections
@@ -1249,6 +1249,7 @@ This is not full Discord component parity: premium purchases are unavailable, an
 synthetic checks do not verify live application responses, modal uploads or purchases.
 Normal-account interoperability and Windows/Linux visual equivalence remain unverified.
 Stickers and unsupported future poll layouts retain presence markers and an Open in Discord fallback. Supported polls now have native cards, as described below.
+Unknown sticker formats retain their names when available.
 Old cached component markers acquire controls only after normal history refresh.
 
 Run the offline native component preview with:
@@ -1297,7 +1298,7 @@ Server identity tags (September 19): Discord's documented [User object](https://
 | Realtime, resume | Normal session; [Gateway](https://docs.discord.com/developers/events/gateway), Abaddon Identify/READY | Documented lifecycle; normal-user Identify and dispatch differences unofficial | Bounded JSON transport; incompatible snapshots fail. The Gateway address is the fixed `wss://gateway.discord.gg` (unofficial: the web client's page config), not a `GET /gateway` answer, and READY must match the native REST identity from `GET /users/@me` |
 | Rate limits | Credential-specific response headers/body; [rate limits](https://docs.discord.com/developers/topics/rate-limits) | Documented; do not assume bot quotas | Conservative shared cooldown; a message send rejected with a JSON 429 and a finite positive retry_after stays pending and is resent with its nonce after the service's wait, at most 30 times, with the official client's "sending too quickly" notice. No other write is retried. Idempotent reads wait out up to two short JSON 429 responses. An HTML or plain-text 429 (a Cloudflare block page, unofficial) never changes host and is never automatically retried, including by the outer message queue: it starts the shared cooldown from `Retry-After`, the reset header or a 60-second default and stops the connection with a non-retryable block reason. Missing or invalid JSON retry_after also prevents automatic resend. Account codes 40002 and 40004 stop authenticated traffic; 40003 and 50007 hold back the relevant writes; see "Flagging-risk corrections" below |
 | Nonce correlation | Message nonce; message resource | Documented finite deduplication; user applicability unverified | Correlate confirmations only; no automatic ambiguous resend or indefinite idempotency claim |
-| Native message formatting | Existing message content; [pulldown-cmark source](https://github.com/pulldown-cmark/pulldown-cmark) and [egui LayoutJob](https://docs.rs/egui/0.37.0/egui/text/struct.LayoutJob.html) | Local rendering; no additional service capability | Bounded emphasis/code/quotes/lists/strike, inert HTML, explicit HTTP(S) link confirmation, up to 32 inline text spoilers with separate media reveal; CommonMark differs from Discord Markdown; no automatic previews |
+| Native message formatting | Existing message content; [pulldown-cmark source](https://github.com/pulldown-cmark/pulldown-cmark) and [egui LayoutJob](https://docs.rs/egui/0.37.0/egui/text/struct.LayoutJob.html) | Local rendering; no additional service capability | Bounded emphasis/code/quotes/lists/strike; ANSI fenced blocks render SGR colors and text styles locally (not full terminal emulation); inert HTML, explicit HTTP(S) link confirmation, up to 32 inline text spoilers with separate media reveal; CommonMark differs from Discord Markdown; no automatic previews |
 | Read markers | Normal session; [discord.py-self HTTP](https://github.com/dolfies/discord.py-self/blob/master/discord/http.py) and [dispatch implementation](https://github.com/dolfies/discord.py-self/blob/master/discord/state.py) | Unofficial and unstable | Explicit per-message acknowledgement, optional manual mark-unread (`ack_message(manual=True)` plus the previous snowflake), guild `POST /guilds/{id}/ack`, bounded READY read state, MESSAGE_ACK and PASSIVE_UPDATE_V2; synthetic checks only, actual cross-device behavior unverified |
 | Relationships | Normal session or restricted Social SDK scopes; OAuth scope table and Abaddon | Unofficial / restricted | Unsupported |
 | Reactions | Normal session; [message reaction resource](https://docs.discord.com/developers/resources/message#reaction-object) and [Gateway reaction events](https://docs.discord.com/developers/events/gateway-events#message-reaction-add), rechecked September 10 | Documented routes/shapes; normal-user acceptance live-unverified | Native counts, eight-emoji picker, existing Unicode/custom emoji toggles, normal own-reaction PUT/DELETE and bounded message readback. Synthetic HTTP/Gateway/keyboard tests pass; no live validation |
@@ -1550,10 +1551,9 @@ Role administration is outside the product scope.
 
 The documented [CHANNEL_OBFUSCATED flag](https://docs.discord.com/developers/resources/channel#obfuscated-channels)
 (bit 17 / 131072), described in the [obfuscation change log](https://docs.discord.com/developers/change-log#channel-obfuscation-for-users-and-bots),
-is authoritative for this path. Placeholder names are not permission evidence. READY omits flagged
-channels and threads under flagged parents; an independently visible child of an obfuscated category
+is authoritative for this path. Placeholder names are not permission evidence. READY retains flagged guild channels as bounded, display-only stubs with only ID, guild, type, position and parent. The opt-in sidebar shows a localized locked row. Spaces, flagged threads and threads under flagged parents are omitted; an independently visible child of an obfuscated category
 remains visible. CHANNEL_CREATE/UPDATE and guild channel snapshots revoke flagged IDs through the
-existing removal path. Thread create/update/archive admission follows the same flag boundary.
+existing removal path before retaining the sanitized row. Stubs grant no permissions, history, or voice access. Hidden voice occupants are out of scope. Thread create/update/archive admission follows the same flag boundary.
 Raw navigation item and duplicate-ID limits apply before filtering. Thread sync carries explicit
 hidden-ID removals in the same bounded event, including a currently browsed archived thread;
 ordinary absence from an active-thread snapshot still preserves that archived view.
@@ -1681,9 +1681,25 @@ Normal-user Create DM interoperability remains unofficial and live-unverified. T
 UI state and never enters message content, REST requests or SQLite. Headless keyboard/IME checks
 are synthetic; real platform input, screen readers and live navigation remain unverified.
 
+## Rich timeline previews (December 27, 2026)
+
+[Discord documents Server Hub announcements](https://support.discord.com/hc/en-us/articles/44666406599831-How-to-Set-Up-and-Use-Server-Hub).
+The wire mapping is **unofficial**, based on the [Discord Web snapshot](https://github.com/Discord-Datamining/Discord-Datamining/blob/72ae48df4bcf562c787cc445a6c67674ef464944/current.js)
+(message enum and modules 518782, 523154, 825476 and 72216). Type 69 carries
+`guild_space_data`. Leaderboard events 1/2/3 indicate a winner, a start or a lead
+change. Stats 1/2/3 measure time, days or distinct games. For time, convert positive
+`secondary_value` or otherwise `value` from milliseconds to whole minutes. Resolve
+`user_id` and `secondary_user_id` by identity. Music events identify the top song,
+artist or listener. The timeline offers the original message in Discord because
+Server Hub navigation is unavailable in Didcord. No live account verification.
+
+Missing parts of nested components, embeds, polls, stickers and references share
+that action. The action requires a viewable channel and browser confirmation.
+Known message categories can label empty previews without enabling new actions.
+
 ## September 10: native system-message descriptions
 
-Discord's [documented message type IDs](https://docs.discord.com/developers/resources/message#message-types) were checked on 2026-09-10. The decoder now retains the type through REST/Gateway messages and the local history cache. The timeline describes joins/welcomes, recipient changes, calls, channel name/icon changes, pins, boosts/tiers, channel follows, discovery notices, threads, invite reminders, AutoMod, subscriptions/offers, Stage events, incident alerts, purchases and poll results. Original content/embeds/attachments still render separately. Copy and loaded reply previews include the description. Unknown types keep an explicit placeholder; legacy cached unsupported rows remain unknown until history revalidation.
+Discord's [documented message type IDs](https://docs.discord.com/developers/resources/message#message-types) were checked on 2026-09-10. The decoder now retains the type through REST/Gateway messages and the local history cache. The timeline describes joins/welcomes, recipient changes, calls, channel name/icon changes, pins, boosts/tiers, channel follows, discovery notices, threads, invite reminders, AutoMod, subscriptions/offers, Stage events, incident alerts, purchases and poll results. Original content/embeds/attachments still render separately. Copy and loaded reply previews include the description. Unknown types keep readable content and one confirmed link to the original message where permitted. Empty rows show a localized category or explanation.
 
 These are native textual descriptions, not full interactive cards or proof of normal-user protocol compatibility. Call outcome/duration, subscription details, missing thread content and poll votes are not inferred. Search/pins snapshot excerpts remain their existing content-only previews; opening a hit loads the described timeline message. No live account, call or microphone validation was performed. Open PR #27 adds the external fallback and #28 adds unsupported payload markers; neither implemented these descriptions. Integration must retain their controls/markers without restoring a generic system placeholder for recognized types.
 
@@ -1808,6 +1824,15 @@ The guild subscription sets `activities: true` so the Gateway delivers member ga
 and rich text alongside presence. Only received activity metadata is displayed; missing events remain
 unavailable. Offline status clears activity. Disconnect hides cached DM presence; a successful resume restores it and applies replayed changes. Fresh READY, resync and session reset discard the cache.
 Join/spectate actions and progress timers remain unsupported.
+
+The Friends overview can show Active Now alongside its Online and All lists on
+wide windows. It groups each eligible friend’s primary received activity and
+any membership or streaming status already known from a visible server voice
+channel. A private call or plain online status does not create a card. The
+panel adds no presence subscriptions, call queries, artwork requests, or stream
+previews. Cached
+startup data is excluded. Native synthetic fixtures cover the panel; live
+activity coverage remains unverified.
 
 DM recipients who are not friends (October 17, 2026): Discord subscribes a normal account
 to the presence of users it has an open DM with, but reports non-friends through guilds:

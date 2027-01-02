@@ -295,6 +295,7 @@ mod tests {
 			name: "Synthetic group".into(),
 			kind: 3,
 			recipients: people.clone(),
+			obfuscated: false,
 			member_list_id: None,
 			tags: None,
 			message_count: None,

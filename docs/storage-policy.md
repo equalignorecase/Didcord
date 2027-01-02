@@ -1,5 +1,22 @@
 # Local storage policy and audit
 
+## Offline translation models and message results (January 1, 2027)
+
+Settings › Language & Time › Translation downloads released Firefox Translations models over HTTPS via `wreq` into `<data_dir>/translation/models/<source>-<target>/`. The catalog response (`translation/catalog.json`) is validated, capped at 2 MiB / 4,096 records and refreshed when older than seven days or on Retry. Models are device state and survive logout. Deleting a language removes its cached directional pairs, including orphaned pairs, except those needed by another complete package for the current target. The English row manages only the pairs directly connecting English with the current target; other English pivot legs belong to their respective languages. Models are downloaded one file at a time, streamed through a temporary `translation/downloads/` file, zstd-decompressed while hashing, and atomically renamed only after SHA-256 and decompressed-size verification. Malformed records, path traversal names, hashes and oversized payloads are rejected.
+
+- Bounds: catalog response 2 MiB and 4,096 records; each compressed attachment 64 MiB; each decompressed file 64 MiB; one directional pair version 128 MiB; the model cache 4 GiB plus up to 128 MiB of replacement staging across the cache, with at most 4,096 entries scanned for size accounting. Temporary download files are removed on success and failure. Only the fixed Mozilla Remote Settings/catalog hosts are requested over HTTPS, with redirects disabled and no cookies. A manifest keeps the previous verified pair usable until its replacement is complete. Abandoned versions are reclaimed before staging another update for that pair.
+- Translation memory: at most 16 queued message jobs, 64 pending results and one loaded engine at a
+  time (the engine is dropped after each request, including pivot routes' two engines). Source text
+  is truncated at 16 KiB and output at 32 KiB; a message result keeps at most 32 KiB of translated
+  text. The UI keeps at most 64 message results totaling 512 KiB of source, names and output in
+  session RAM only. Message text and translations are never persisted, logged or sent to a
+  translation service; logout clears message results while keeping downloaded models and the target
+  preference.
+- Settings page: the chosen target language is a bounded 16-byte tag in the existing
+  `app_preferences` row; `None` follows the display language. Removing a language asks for
+  confirmation inline. Failed downloads remain listed for Retry without discarding already verified
+  files.
+
 ## Drafts and Thai local search
 
 On normal exit the desktop client gives the local storage worker up to 500 ms to finish
@@ -696,6 +713,15 @@ Source paths and chosen image bytes are not persisted or logged. Confirmed CDN
 icons use the existing bounded avatar cache; no new database or cache schema is
 introduced. Confirmed leave invalidates cached channel history through the
 existing access-removal path and keeps the user's text draft.
+
+Profile picture framing (December 29): main and per-server avatars use the same
+picker, decoder and output limits, with a crop dialog in between. While it is open
+the editor holds the chosen file's encoded bytes (at most 8 MiB) and one RGBA
+preview of at most 1024 pixels on its longest side; decoded full-size pixels are
+not kept. Apply decodes those bytes again under the same limits outside rendering.
+Closing the dialog or finishing the crop releases both; one left open by a session
+change is released when the editor is next shown. Nothing is persisted, and nothing
+is uploaded until Save.
 
 User context actions (September 11): close-DM, block and notification-mute preferences are
 written directly to Discord through the existing authenticated transport, never a new local

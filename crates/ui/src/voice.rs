@@ -3117,8 +3117,8 @@ impl MessagingUi {
 			15.0,
 		));
 		ui.label(
-			RichText::new(crate::i18n::translate_if_key(if active {
-				"voice-microphone-preview-controls-leave-the-call-to-test-your-microphone-locally"
+			RichText::new(crate::i18n::translate_if_key(if active && !self.voice_call_preview_available {
+				"voice-microphone-preview-controls-in-call-unavailable"
 			} else {
 				"voice-microphone-preview-controls-hear-yourself-through-your-selected-speakers-use-headphones-to-avoid"
 			}))
@@ -3127,28 +3127,31 @@ impl MessagingUi {
 		);
 		ui.horizontal(|ui| {
 			ui.spacing_mut().item_spacing.x = 12.0;
-			ui.add_enabled_ui(!active, |ui| {
-				if design::button(
-					ui,
-					&crate::i18n::translate_if_key(if self.voice_preview_requested {
-						"voice-microphone-preview-controls-stop-testing"
-					} else {
-						"voice-microphone-preview-controls-start-testing"
-					}),
-					if self.voice_preview_requested {
-						design::ButtonKind::Outline
-					} else {
-						design::ButtonKind::Primary
-					},
-				)
-				.clicked()
-				{
-					self.voice_preview_requested = !self.voice_preview_requested;
-					self.voice_preview_status = "";
-					self.voice_preview_level = None;
-					ui.ctx().request_repaint();
-				}
-			});
+			ui.add_enabled_ui(
+				!active || self.voice_call_preview_available || self.voice_preview_requested,
+				|ui| {
+					if design::button(
+						ui,
+						&crate::i18n::translate_if_key(if self.voice_preview_requested {
+							"voice-microphone-preview-controls-stop-testing"
+						} else {
+							"voice-microphone-preview-controls-start-testing"
+						}),
+						if self.voice_preview_requested {
+							design::ButtonKind::Outline
+						} else {
+							design::ButtonKind::Primary
+						},
+					)
+					.clicked()
+					{
+						self.voice_preview_requested = !self.voice_preview_requested;
+						self.voice_preview_status = "";
+						self.voice_preview_level = None;
+						ui.ctx().request_repaint();
+					}
+				},
+			);
 			if self.voice_preview_requested || active {
 				let db = self.voice_preview_level.unwrap_or(-100.0);
 				ui.label(
@@ -3253,6 +3256,29 @@ impl MessagingUi {
 			&crate::i18n::translate("voice-voice-settings-content-camera"),
 			|ui| self.camera_settings_content(ui, demo),
 		);
+		if cfg!(target_os = "linux") && !compact {
+			design::group(ui, "voice-screen-share-developer", |ui| {
+				if self.screen_share_amd_border_safe && !self.screen_share_va.amd_single_pass {
+					design::row(ui, "voice-screen-share-amd", None, |ui| {
+						ui.label(crate::i18n::translate("voice-screen-share-automatic"));
+					});
+					design::card_divider(ui);
+				}
+				design::switch(
+					ui,
+					"voice-screen-share-amd-single-pass",
+					Some("voice-screen-share-amd-single-pass-description"),
+					&mut self.screen_share_va.amd_single_pass,
+				);
+				design::card_divider(ui);
+				design::switch(
+					ui,
+					"voice-screen-share-border-safe",
+					Some("voice-screen-share-border-safe-description"),
+					&mut self.screen_share_va.force_non_amd,
+				);
+			});
+		}
 		if active && let Some(code) = &self.voice_privacy_code {
 			egui::CollapsingHeader::new(crate::i18n::translate(
 				"voice-voice-settings-content-voice-privacy-code",
@@ -4069,39 +4095,27 @@ impl MessagingUi {
 		}
 		// While a watched share is enlarged, the red action stops watching, as in Discord.
 		let hang_up = {
-			let (rect, response) =
-				row.allocate_exact_size(egui::vec2(HANG_UP, CONTROL_HEIGHT), egui::Sense::click());
 			let enabled = watched.is_some() || !state.demo;
-			let fill = if !enabled {
-				colors.danger.gamma_multiply(0.45)
-			} else if response.hovered() || response.has_focus() {
-				colors.danger.gamma_multiply(0.85)
+			let label = crate::i18n::translate(if watched.is_some() {
+				"voice-stop-watching"
+			} else if phase == Phase::Failed {
+				"voice-call-controls-dismiss-call"
 			} else {
-				colors.danger
-			};
-			row.painter().rect_filled(rect, 12, fill);
-			crate::icons::paint(
-				row.painter(),
+				"voice-call-controls-disconnect"
+			});
+			let response = red_action(
+				&mut row,
+				egui::vec2(HANG_UP, CONTROL_HEIGHT),
 				if watched.is_some() {
 					crate::icons::Icon::Close
 				} else {
 					crate::icons::Icon::HangUp
 				},
-				egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(22.0)),
-				egui::Color32::WHITE,
+				enabled,
+				&label,
 			);
-			let label = if watched.is_some() {
-				"Stop watching".to_owned()
-			} else {
-				crate::i18n::translate_if_key(if phase == Phase::Failed {
-					"voice-call-controls-dismiss-call"
-				} else {
-					"voice-call-controls-disconnect"
-				})
-			};
-			response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, &label));
 			response.on_hover_text(if enabled {
-				label.clone()
+				label
 			} else {
 				crate::i18n::translate(
 					"voice-call-controls-leaving-is-unavailable-in-the-offline-preview",
@@ -4631,6 +4645,7 @@ impl MessagingUi {
 		let connected_at = call
 			.connected_at
 			.filter(|_| connected || reconnecting.is_some());
+		let elapsed_since = call.channel_started_at.or(connected_at);
 		let local_muted = call.muted || call.deafened;
 		let server_muted = call.server_muted || call.server_deafened;
 		let reconnecting_title =
@@ -4646,6 +4661,20 @@ impl MessagingUi {
 		let detail = match guild {
 			Some(guild) => format!("{channel} / {guild}"),
 			None => channel,
+		};
+		let tooltip = [
+			Some(detail.clone()),
+			elapsed_tooltip(call),
+			Some(crate::i18n::translate("voice-switch-to-this-channel")),
+		]
+		.into_iter()
+		.flatten()
+		.collect::<Vec<_>>()
+		.join("\n");
+		// First, so a long name never cuts the time off.
+		let detail = match elapsed_label(call) {
+			Some(elapsed) => format!("{elapsed} · {detail}"),
+			None => detail,
 		};
 		let title = if state.demo && phase != Phase::Failed {
 			"Voice preview"
@@ -4722,20 +4751,20 @@ impl MessagingUi {
 					}
 					ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
 						ui.spacing_mut().item_spacing.x = 2.0;
-						let leave = ui
-							.add_enabled_ui(!state.demo, |ui| {
-								crate::icons::button(
-									ui,
-									crate::icons::Icon::HangUp,
-									32.0,
-									&crate::i18n::translate_if_key(if phase == Phase::Failed {
-										"voice-voice-card-section-dismiss-call"
-									} else {
-										"voice-voice-card-section-disconnect"
-									}),
-								)
-							})
-							.inner;
+						let label = crate::i18n::translate(if phase == Phase::Failed {
+							"voice-voice-card-section-dismiss-call"
+						} else {
+							"voice-voice-card-section-disconnect"
+						});
+						// The only hang-up button that stays on screen, so it stands out.
+						let leave = red_action(
+							ui,
+							egui::Vec2::splat(40.0),
+							crate::icons::Icon::HangUp,
+							!state.demo,
+							&label,
+						)
+						.on_hover_text(&label);
 						if leave.clicked()
 							&& let Some(command) = state.leave_call()
 						{
@@ -4752,42 +4781,38 @@ impl MessagingUi {
 									.selectable(false),
 								);
 								let response = ui.add(
-								    egui::Label::new(
-        								RichText::new(detail).size(12.0).color(colors.muted),
-    								)
-  									.truncate()
-   									.selectable(false)
-   									.sense(egui::Sense::click()),
+									egui::Label::new(
+										RichText::new(detail).size(12.0).color(colors.muted),
+									)
+									.truncate()
+									.show_tooltip_when_elided(false)
+									.selectable(false)
+									.sense(egui::Sense::click()),
 								);
 
 								if response.clicked() {
-    								self.guild = guild_id;
+									self.guild = guild_id;
 
-    								if state.selected != Some(channel_id)
-        								&& let Some(command) = state.select(channel_id)
-    								{
-        								commands.push(command);
-    								}
+									if state.selected != Some(channel_id)
+										&& let Some(command) = state.select(channel_id)
+									{
+										commands.push(command);
+									}
 
-    									self.navigation_channel = Some(channel_id);
+									self.navigation_channel = Some(channel_id);
 								}
 
-								response
-   									.on_hover_cursor(egui::CursorIcon::PointingHand)
-    								.on_hover_text("Switch to this voice channel");
-								if let Some(started) = connected_at {
-									let elapsed = started.elapsed();
-									let timer = ui.label(
-										RichText::new(format_elapsed(elapsed.as_secs(), 2))
-											.size(12.0)
-											.color(colors.muted),
+								let response = response
+									.on_hover_cursor(egui::CursorIcon::PointingHand)
+									.on_hover_text(tooltip);
+								if let Some(since) = elapsed_since
+									&& ui.is_rect_visible(response.rect)
+								{
+									let subsec = since.elapsed().subsec_nanos();
+									ui.ctx().request_repaint_after(
+										std::time::Duration::from_secs(1)
+											- std::time::Duration::from_nanos(subsec.into()),
 									);
-									if ui.is_rect_visible(timer.rect) {
-										ui.ctx().request_repaint_after(
-											std::time::Duration::from_secs(1)
-												- std::time::Duration::from_nanos(elapsed.subsec_nanos().into()),
-										);
-									}
 								}
 							});
 						});
@@ -5549,6 +5574,41 @@ fn fullscreen_control(ui: &mut egui::Ui, color: egui::Color32) -> egui::Response
 	response.on_hover_text("View this screen share in fullscreen")
 }
 
+/// Filled red button that ends something: hangs up a call or stops watching a stream.
+fn red_action(
+	ui: &mut egui::Ui,
+	size: egui::Vec2,
+	icon: crate::icons::Icon,
+	enabled: bool,
+	label: &str,
+) -> egui::Response {
+	let danger = design::palette(ui).danger;
+	let (rect, response) = ui.allocate_exact_size(
+		size,
+		if enabled {
+			egui::Sense::click()
+		} else {
+			egui::Sense::hover()
+		},
+	);
+	let fill = if !enabled {
+		danger.gamma_multiply(0.45)
+	} else if response.hovered() || response.has_focus() {
+		danger.gamma_multiply(0.85)
+	} else {
+		danger
+	};
+	ui.painter().rect_filled(rect, size.y * 0.25, fill);
+	crate::icons::paint(
+		ui.painter(),
+		icon,
+		egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(22.0)),
+		egui::Color32::WHITE,
+	);
+	response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+	response
+}
+
 /// Circular filled action (answer/decline) used by the incoming-call banner.
 fn round_action(
 	ui: &mut egui::Ui,
@@ -5918,15 +5978,37 @@ fn gain_controls(ui: &mut egui::Ui, gain: &mut crate::VoiceGain) -> [egui::Respo
 	}
 }
 
-fn elapsed_label(call: &client_core::voice::Call) -> Option<String> {
+fn elapsed_seconds(call: &client_core::voice::Call) -> Option<u64> {
 	if !matches!(call.phase, Phase::Waiting | Phase::Connected) {
 		return None;
 	}
-	let seconds = call
-		.channel_started_at
-		.or(call.connected_at)?
-		.elapsed()
-		.as_secs();
+	Some(
+		call.channel_started_at
+			.or(call.connected_at)?
+			.elapsed()
+			.as_secs(),
+	)
+}
+
+/// Says what the call time counts from: the call may have started before this user joined.
+fn elapsed_tooltip(call: &client_core::voice::Call) -> Option<String> {
+	let seconds = elapsed_seconds(call)?;
+	let time = format!(
+		"{:02}:{:02}:{:02}",
+		seconds / 3600,
+		seconds / 60 % 60,
+		seconds % 60
+	);
+	let key = if call.channel_started_at.is_some() {
+		"voice-panel-elapsed-since-start"
+	} else {
+		"voice-panel-elapsed-since-join"
+	};
+	Some(crate::i18n::translate_args(key, &[("time", &time)]))
+}
+
+fn elapsed_label(call: &client_core::voice::Call) -> Option<String> {
+	let seconds = elapsed_seconds(call)?;
 	Some(format_elapsed(seconds, 1))
 }
 
@@ -7193,9 +7275,18 @@ mod tests {
 		assert_eq!(elapsed_label(call).as_deref(), Some("59:59"));
 		call.connected_at = Some(std::time::Instant::now() - std::time::Duration::from_secs(3600));
 		assert_eq!(elapsed_label(call).as_deref(), Some("01:00:00"));
+		let tooltip = |key, time| Some(crate::i18n::translate_args(key, &[("time", time)]));
+		assert_eq!(
+			elapsed_tooltip(call),
+			tooltip("voice-panel-elapsed-since-join", "01:00:00")
+		);
 		call.channel_started_at =
 			Some(std::time::Instant::now() - std::time::Duration::from_secs(7540));
 		assert_eq!(elapsed_label(call).as_deref(), Some("02:05:40"));
+		assert_eq!(
+			elapsed_tooltip(call),
+			tooltip("voice-panel-elapsed-since-start", "02:05:40")
+		);
 		call.phase = Phase::Failed;
 		assert!(elapsed_label(call).is_none());
 		state.demo = true;
@@ -7704,6 +7795,7 @@ mod tests {
 					primary_guild: None,
 					cosmetics: None,
 				}],
+				obfuscated: false,
 				member_list_id: None,
 				tags: None,
 				message_count: None,

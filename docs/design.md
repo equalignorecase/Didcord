@@ -101,9 +101,17 @@ The bundled faces remain upstream's hinted TrueType builds. See `assets/README.m
   reactions → Translate → Add Reaction → Edit → Reply → More. Shift hides quick reactions and More
   and exposes Copy ID/Link, Mark Unread, Pin, Reply, Translate, Add Reaction, Edit, Forward, then a
   red Delete. Right-click and Shift+F10 retain the full menu in either mode. Copy message stays in
-  that menu. Translate hands at most 2 KiB of the selected text to the ordinary external-link
-  confirmation flow for Google Translate in the user's browser; Didcord does not make a translation
-  request itself. A bookmark is not shown because Didcord has no bookmark store/service path.
+  that menu. Translate requests an offline translation of that message from the installed
+  Firefox Translations model; the translated body replaces the original with a "Translated from"
+  footer and a Show original toggle. A missing model shows a download popover anchored to the
+  message, never a browser handoff. When the catalog itself is unavailable the footer shows the
+  failure; open Settings › Language & Time › Translation to retry the catalog fetch. Message text stays on the device; results are session-only. A bookmark is not
+  shown because Didcord has no bookmark store/service path.
+- Settings › Language & Time › Translation mirrors Firefox's language manager: it chooses the
+  target language (default: display language), lists each downloadable language with its full
+  download size, shows download progress and failed/retry rows, and confirms deletion before
+  removing a language's models. Downloads use Mozilla's released desktop catalog with hashes
+  verified before files enter the bounded local model store.
   Chat settings offer compact, comfortable or spacious group spacing and message text size
   (80–140%) independently of application zoom.
 - Composer: rounded `raised` bar with attach (+), placeholder `Message #channel`, emoji picker

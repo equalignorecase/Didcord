@@ -549,6 +549,7 @@ impl Timeline {
 	/// Shared admission check for an atomic history page and a single message.
 	pub fn valid_message(message: &Message) -> bool {
 		message.bytes() <= MAX_BYTES
+			&& message.extra_content.hub.as_ref().is_none_or(|h| h.valid())
 			&& message.poll.as_ref().is_none_or(|poll| poll.valid())
 			&& (!message.reply_deleted
 				|| (matches!(message.kind, 19 | 23)
@@ -653,7 +654,8 @@ impl Timeline {
 		if self.deleted.contains(&patch.id) {
 			return Ok(());
 		}
-		if matches!(&patch.poll, Patch::Value(Some(poll)) if !poll.valid())
+		if matches!(&patch.extra_content.hub,Patch::Value(h) if !h.valid())
+			|| matches!(&patch.poll, Patch::Value(Some(poll)) if !poll.valid())
 			|| matches!(&patch.content, Patch::Value(s) if s.len() > 64 * 1024)
 			|| matches!(&patch.reactions, Patch::Value(r) if !model::valid_reactions(r))
 			|| matches!(&patch.mentions, Patch::Value(users) if !model::valid_mentions(users))
@@ -864,10 +866,13 @@ fn patch_bytes(patch: &MessagePatch) -> usize {
 		_ => 0,
 	};
 	size_of::<MessagePatch>()
-		+ match &patch.poll {
-			Patch::Value(Some(poll)) => poll.bytes(),
+		+ match &patch.extra_content.hub {
+			Patch::Value(h) => h.bytes(),
 			_ => 0,
-		} + content
+		} + match &patch.poll {
+		Patch::Value(Some(poll)) => poll.bytes(),
+		_ => 0,
+	} + content
 		+ match &patch.sticker_items {
 			Patch::Value(s) => model::sticker_bytes(s),
 			_ => 0,
@@ -1006,6 +1011,9 @@ pub fn apply_patch(message: &mut Message, patch: &MessagePatch) {
 		Patch::Absent => {}
 	}
 	patch.extra_content.apply(&mut message.extra_content);
+	if message.kind != 69 || message.forwarded {
+		message.extra_content.hub = None;
+	}
 	message.revision += 1;
 }
 

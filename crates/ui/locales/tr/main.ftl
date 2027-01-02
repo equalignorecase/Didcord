@@ -3,7 +3,7 @@
 language-system = Sistem
 language-group = Dil
 language-label = Ekran dili
-language-description = Didcord'in dilini seçin. Discord içeriği asla çevrilmez.
+language-description = Didcord'in dilini seçin. Discord içeriği yalnızca istediğinizde çevrilir.
 section-user = Kullanıcı ayarları
 section-app = Uygulama ayarları
 section-customization = Özelleştirme
@@ -722,7 +722,6 @@ components-show-component-reveal-spoiler-media = Spoiler medyasını açığa ç
 # Context: show_component
 components-show-component-submit-selection = Seçimi gönder
 # Context: show_component
-components-show-component-unsupported-component-type = Desteklenmeyen bileşen türü
 # Context: show_media
 components-show-media-open-media = Medyayı aç
 # Context: show_media
@@ -2277,7 +2276,6 @@ screen-preview-paused-title = Yayınınız hâlâ devam ediyor!
 # Context: body
 screen-preview-paused-body = Kaynaklarınızı korumak için bu önizlemeyi duraklattık.
 # Context: body
-screen-body-quality-selection-does-not-require-nitro = Kaliteli seçim Nitro gerektirmez.
 # Context: body
 screen-body-refresh = Yenile
 # Context: body
@@ -4177,7 +4175,6 @@ voice-microphone-preview-controls-hear-yourself-through-your-selected-speakers-u
 # Context: microphone_preview_controls
 voice-microphone-preview-controls-input-level = Giriş seviyesi
 # Context: microphone_preview_controls
-voice-microphone-preview-controls-leave-the-call-to-test-your-microphone-locally = Mikrofonunuzu yerel olarak test etmek için aramadan çıkın.
 # Context: microphone_preview_controls
 voice-microphone-preview-controls-microphone-test = Mikrofon testi
 # Context: microphone_preview_controls
@@ -4871,7 +4868,7 @@ badges-hide-levels = Seviyeleri gizle
 # Context: badges
 badges-manage = Rozetleri yönet
 page-language-time = Dil ve Saat
-description-language-time = Arayüz dili ve saatin gösterimi.
+description-language-time = Arayüz dili, çevrimdışı çeviri modelleri ve saatin gösterimi.
 time-format-group = Saat biçimi
 time-format-auto = Otomatik
 time-format-12-hour = 12 saat
@@ -5010,3 +5007,93 @@ native-login-more-web = Web ile giriş
 native-login-web-detail = Discord'un giriş sayfasını geçici bir pencerede açar. Güvenlik anahtarları ve geçiş anahtarları için gereklidir.
 # Context: native_login
 native-login-web-open = Discord'un giriş sayfasını aç
+
+voice-microphone-preview-controls-in-call-unavailable = Dinleme için bağlı bir arama ve kullanılabilir, sesi kapatılmamış bir mikrofon gerekir.
+voice-microphone-preview-controls-playing = Mikrofonunuz seçili hoparlörlerden çalınıyor.
+timeline-unavailable-content = Bu mesaj önizlenemiyor.
+hub-start = Yeni bir sıralama yarışması başladı.
+hub-winner = Yarışmayı { $actor } kazandı · { $score }
+hub-change = { $actor }, { $target } adlı oyuncuyu geçerek sıralamada birinci oldu · { $score }
+hub-lead = { $actor } sıralamada birinci oldu · { $score }
+hub-song = En çok dinlenen yeni şarkı · { $value }
+hub-artist = En çok dinlenen yeni sanatçı · { $value }
+hub-listener = En çok müzik dinleyen artık { $actor }.
+hub-time = { $hours } sa. { $minutes } dk. oyun süresi
+hub-days = Oynanan gün sayısı · { $count }
+hub-games = Farklı oyun sayısı · { $count }
+timeline-preview-integration-added = Entegrasyon eklendi
+timeline-preview-integration-removed = Entegrasyon kaldırıldı
+timeline-preview-referral = Nitro daveti
+timeline-preview-prompt = Sohbet konusu
+timeline-preview-gift = Hediye
+timeline-preview-stats = Oyun istatistikleri
+timeline-preview-voice-invite = Sesli sohbet daveti
+timeline-preview-changelog = Sürüm notları
+timeline-preview-nitro = Nitro bildirimi
+timeline-preview-lobby = Kanal lobiye bağlandı
+timeline-preview-gift-prompt = Hediye önerisi
+timeline-preview-in-game = Oyun içi mesajlar
+timeline-preview-join-accepted = Katılma isteği kabul edildi
+timeline-preview-join-declined = Katılma isteği reddedildi
+timeline-preview-join-withdrawn = Katılma isteği geri çekildi
+timeline-preview-wallpaper-set = Sohbet duvar kâğıdı ayarlandı
+timeline-preview-wallpaper-removed = Sohbet duvar kâğıdı kaldırıldı
+timeline-preview-emoji-added = Emoji eklendi
+timeline-preview-premium-invite = Premium grup daveti
+timeline-preview-media-mention = Medya bahsi
+timeline-preview-hub = Sunucu merkezi güncellemesi
+avatar-crop-hint = Resmi taşımak için sürükleyin veya ok tuşlarını kullanın. Yakınlaştırmak için fare tekerleğini veya kaydırıcıyı kullanın.
+avatar-crop-title = Resmi düzenle
+friends-active-now = Şu An Aktif
+friends-no-activity = Şu anda arkadaş etkinliği yok.
+friends-activity-unavailable = Arkadaş etkinlikleri şu anda kullanılamıyor.
+main-sign-in-login-window-crashed = WebKit web süreci çöktü
+main-sign-in-login-window-memory-limit = WebKit web süreci bellek sınırını aştı
+main-sign-in-login-window-unexpected-end = WebKit web süreci beklenmedik şekilde sonlandı
+main-sign-in-login-window-closed = Oturum açma tamamlanmadan oturum açma penceresi kapatıldı
+main-sign-in-login-window-timed-out = Oturum açma zaman aşımına uğradı
+voice-panel-elapsed-since-join = Katılmanızdan bu yana { $time }
+voice-panel-elapsed-since-start = Arama başladığından beri { $time }
+voice-screen-share-developer = Ekran paylaşımı (geliştirici)
+voice-screen-share-amd = AMD’de güvenli kenarlar
+voice-screen-share-automatic = Açık (otomatik)
+voice-screen-share-amd-single-pass = AMD’de tek geçişli ölçeklemeyi zorla
+voice-screen-share-amd-single-pass-description = AMD’de varsayılan olarak iki VA-API geçişi kullanılır. İzleyiciler yeşil şeritler görürse bu seçeneği kapatın. Değişiklikleri uygulamak için paylaşımı durdurup yeniden başlatın.
+voice-screen-share-border-safe = Diğer GPU’larda güvenli kenarları zorla
+voice-screen-share-border-safe-description = Intel veya başka bir GPU’da yeşil şeritler görüyorsanız bu seçenek ikinci bir VA-API geçişi ekler ve GPU yükünü artırır. Değişiklikleri uygulamak için paylaşımı durdurup yeniden başlatın.
+screen-body-quality-follows-your-plan = Seçebileceğiniz kalite hesabınıza, bir sunucuda ise ayrıca sunucunun takviyelerine bağlıdır.
+timeline-message-actions-translate = Çevir
+translation-settings = Çeviri
+translation-settings-models-link = Mozilla çeviri modelleri
+translation-settings-description = İletileri çevrimiçi hizmetlere istek göndermeden yerel olarak çevirin. Didcord { $link } kullanır.
+translation-target-label = İletileri çevir
+translation-target-description = Bir iletide Çevir'e tıkladığınızda kullanılacak hedef dil.
+translation-follow-display = Arayüz diliyle aynı ({ $language })
+translation-download-languages = İndirilen diller
+translation-download-description = Her dil indirmesi, mevcutsa iki yönü de içerir. Modeller bu cihazda { $size } kullanır.
+translation-download-select = Bir dil seçin
+translation-download-option = { $language } ({ $size })
+translation-download-empty = Henüz indirilen dil yok. Modelini indirmek için yukarıdan bir dil seçin.
+translation-download-progress = { $total } içinden { $received } indiriliyor
+translation-download-progress-starting = İndirme hazırlanıyor…
+translation-download-failed = { $language } indirilemedi.
+translation-download-delete-confirm = { $language } ({ $size }) silinsin mi?
+translation-languages-loading = Kullanılabilir diller yükleniyor…
+translation-languages-error = Çeviri dili listesi yüklenemedi. Bağlantıyı kontrol edip yeniden deneyin.
+timeline-translation-translated-from = { $language } dilinden çevrildi
+timeline-translation-translating = Çevriliyor…
+timeline-translation-show-original = Orijinali göster
+timeline-translation-truncated = İletinin yalnızca başı çevrildi.
+timeline-translation-missing = Bu iletiyi çevirmek için { $language } modelini ({ $size }) indirin.
+timeline-translation-missing-title = Çeviri modelini indir
+timeline-translation-missing-generic = Bu iletinin çeviri modeli indirilmedi.
+timeline-translation-open-settings = Çeviri ayarlarını aç
+timeline-translation-same-language = Bu ileti zaten { $language } dilinde.
+timeline-translation-failed-unsupported = Bu iletinin dili çevrimdışı çeviri için desteklenmiyor.
+timeline-translation-failed-no-route = Bu dilleri bağlayan çevrimdışı model yok.
+timeline-translation-failed-catalog = Çeviri dili listesi kullanılamıyor.
+timeline-translation-failed-model = Çeviri modeli kullanılamıyor.
+timeline-translation-failed-engine = Çevrimdışı çeviri motoru bu iletiyi çeviremedi.
+timeline-translation-failed-busy = Kuyrukta çok fazla çeviri var. Biraz sonra yeniden deneyin.
+channel-hidden-name = Gizli kanal
+channel-hidden-access = Erişim izniniz yok

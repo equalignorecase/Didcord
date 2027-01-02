@@ -14,8 +14,8 @@ const MAX_MEDIA_JSON: usize = 256 * 1024;
 const MAX_WINDOW_BYTES: usize = 4 * 1024 * 1024;
 const NATIVE_SCHEMA: u32 = 30;
 const READABLE_SCHEMA: u32 = 30;
-const MESSAGE_COLUMNS: &str = "id,author,name,content,edited,reply,unsupported,avatar,discriminator,embeds,embeds_suppressed,attachments,mentions,extra_content,message_kind,reply_deleted,webhook,account_kind,forwarded,author_roles,author_nick,components,application_id,original_flags,sticker_items,interaction,reactions,verified_bot";
-const MESSAGE_COLUMNS_M: &str = "m.id,m.author,m.name,m.content,m.edited,m.reply,m.unsupported,m.avatar,m.discriminator,m.embeds,m.embeds_suppressed,m.attachments,m.mentions,m.extra_content,m.message_kind,m.reply_deleted,m.webhook,m.account_kind,m.forwarded,m.author_roles,m.author_nick,m.components,m.application_id,m.original_flags,m.sticker_items,m.interaction,m.reactions,m.verified_bot";
+const MESSAGE_COLUMNS: &str = "id,author,name,content,edited,reply,unsupported,avatar,discriminator,embeds,embeds_suppressed,attachments,mentions,extra_content,message_kind,reply_deleted,webhook,account_kind,forwarded,author_roles,author_nick,components,application_id,original_flags,sticker_items,interaction,reactions,verified_bot,hub_event";
+const MESSAGE_COLUMNS_M: &str = "m.id,m.author,m.name,m.content,m.edited,m.reply,m.unsupported,m.avatar,m.discriminator,m.embeds,m.embeds_suppressed,m.attachments,m.mentions,m.extra_content,m.message_kind,m.reply_deleted,m.webhook,m.account_kind,m.forwarded,m.author_roles,m.author_nick,m.components,m.application_id,m.original_flags,m.sticker_items,m.interaction,m.reactions,m.verified_bot,m.hub_event";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LocalSearchMode {
@@ -98,6 +98,8 @@ pub struct AppPreferences {
 	pub save_folder: Option<String>,
 	/// `None` follows the operating-system locale; otherwise this is a bounded BCP 47 tag.
 	pub language: Option<String>,
+	/// Explicit offline translation target language tag; `None` follows the display language.
+	pub translation_target: Option<String>,
 	pub notifications_enabled: bool,
 	pub auto_update: bool,
 	pub update_nightly: bool,
@@ -189,6 +191,17 @@ pub struct AppPreferences {
 	pub silent_typing: model::SilentTyping,
 	/// Show a confirmed friend's private nickname before a server nickname where both exist.
 	pub prefer_friend_nickname: bool,
+	// Read the initial inline format, but write these flags separately so they
+	// never consume space in an existing 16 KiB profile.
+	/// Force border-safe scaling on non-AMD VA devices.
+	#[serde(skip_serializing)]
+	pub screen_share_border_safe: bool,
+	/// Opt out of the automatic second pass on AMD only.
+	#[serde(skip_serializing)]
+	pub screen_share_amd_single_pass: bool,
+	/// Remember automatic AMD scaling without forcing two passes on other GPUs.
+	#[serde(skip_serializing)]
+	pub screen_share_amd_border_safe: bool,
 }
 impl Default for AppPreferences {
 	fn default() -> Self {
@@ -196,6 +209,7 @@ impl Default for AppPreferences {
 			window_geometry: None,
 			save_folder: None,
 			language: None,
+			translation_target: None,
 			notifications_enabled: true,
 			auto_update: false,
 			update_nightly: false,
@@ -247,6 +261,9 @@ impl Default for AppPreferences {
 			setup_done: false,
 			silent_typing: Default::default(),
 			prefer_friend_nickname: false,
+			screen_share_border_safe: false,
+			screen_share_amd_single_pass: false,
+			screen_share_amd_border_safe: false,
 		}
 	}
 }
@@ -259,7 +276,13 @@ impl AppPreferences {
 					&& language
 						.bytes()
 						.all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-			}) && self.transparency <= 100
+			}) && self.translation_target.as_ref().is_none_or(|target| {
+			!target.is_empty()
+				&& target.len() <= 16
+				&& target
+					.bytes()
+					.all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+		}) && self.transparency <= 100
 			&& self.blur <= 100
 			&& self.input_percent <= 200
 			&& self.output_percent <= 200
@@ -490,6 +513,7 @@ impl LocalStore {
 			has_original_flags,
 			has_interaction,
 			has_stickers,
+			has_hub,
 		] = existing_columns(
 			&connection,
 			"messages",
@@ -507,6 +531,7 @@ impl LocalStore {
 				"original_flags",
 				"interaction",
 				"sticker_items",
+				"hub_event",
 			],
 		)?;
 		let transaction = connection.transaction()?;
@@ -541,6 +566,9 @@ impl LocalStore {
 		}
 		if !has_verified_bot {
 			transaction.execute_batch("ALTER TABLE messages ADD COLUMN verified_bot INTEGER NOT NULL DEFAULT 0 CHECK(typeof(verified_bot)='integer' AND verified_bot IN (0,1));")?;
+		}
+		if !has_hub {
+			transaction.execute_batch("ALTER TABLE messages ADD COLUMN hub_event TEXT CHECK(hub_event IS NULL OR (typeof(hub_event)='text' AND length(CAST(hub_event AS BLOB))<=2048));")?;
 		}
 		transaction.execute_batch("CREATE TABLE IF NOT EXISTS app_preferences(
             singleton INTEGER PRIMARY KEY CHECK(singleton=1),
@@ -757,14 +785,31 @@ impl LocalStore {
 		let value: Option<String> = self.0.query_row(
             "SELECT CASE WHEN length(CAST(value AS BLOB))<=16384 THEN value ELSE NULL END FROM app_preferences WHERE singleton=1",
             [], |row| row.get(0)).optional()?;
-		let value: AppPreferences = match value {
+		let mut value: AppPreferences = match value {
 			Some(value) => serde_json::from_str(&value).map_err(|_| StoreError::Incompatible)?,
-			None => AppPreferences::default(),
+			None => return Ok(AppPreferences::default()),
 		};
 		if !value.is_valid() {
 			return Err(StoreError::Incompatible);
 		}
+		// Missing or unreadable VA metadata must not invalidate an otherwise usable profile.
+		if let Some([force, single, automatic]) = self.va_scaling() {
+			value.screen_share_border_safe = force;
+			value.screen_share_amd_single_pass = single;
+			value.screen_share_amd_border_safe = automatic;
+		}
 		Ok(value)
+	}
+	fn va_scaling(&self) -> Option<[bool; 3]> {
+		if !self.0.table_exists(None, "va_scaling").ok()? {
+			return None;
+		}
+		self.0.query_row(
+			"SELECT force_non_amd,amd_single_pass,amd_border_safe FROM va_scaling
+			 WHERE singleton=1 AND force_non_amd IN (0,1) AND amd_single_pass IN (0,1) AND amd_border_safe IN (0,1)",
+			[],
+			|row| Ok([row.get(0)?, row.get(1)?, row.get(2)?]),
+		).ok()
 	}
 	/// One device-local font, atomically replaced; account logout leaves it intact.
 	pub fn custom_font(&self) -> Result<Option<(String, Vec<u8>)>> {
@@ -799,11 +844,71 @@ impl LocalStore {
 		if !value.is_valid() {
 			return Err(StoreError::Incompatible);
 		}
-		let value = serde_json::to_string(value).map_err(|_| StoreError::Incompatible)?;
+		let mut json = serde_json::to_string(value).map_err(|_| StoreError::Incompatible)?;
+		let flags = [
+			value.screen_share_border_safe,
+			value.screen_share_amd_single_pass,
+			value.screen_share_amd_border_safe,
+		];
+		if self.va_scaling().unwrap_or_default() == flags {
+			return self.save_preferences_json(&json);
+		}
+		// Migrate atomically, but don't let a failed VA write block ordinary edits.
+		let transaction = self.0.unchecked_transaction()?;
+		if let Err(error) = self.save_va_scaling(flags) {
+			drop(transaction);
+			if let Some(fallback) = self.with_previous_inline_flags(&json) {
+				json = fallback;
+			}
+			self.save_preferences_json(&json)?;
+			return Err(error);
+		}
+		self.save_preferences_json(&json)?;
+		transaction.commit()?;
+		Ok(())
+	}
+	fn save_preferences_json(&self, json: &str) -> Result<()> {
 		self.0.execute(
 			"INSERT INTO app_preferences VALUES(1,?1)
-            ON CONFLICT(singleton) DO UPDATE SET value=excluded.value",
-			[value],
+			 ON CONFLICT(singleton) DO UPDATE SET value=excluded.value",
+			[json],
+		)?;
+		Ok(())
+	}
+	fn with_previous_inline_flags(&self, json: &str) -> Option<String> {
+		let previous: String = self
+			.0
+			.query_row(
+				"SELECT value FROM app_preferences WHERE singleton=1 AND length(CAST(value AS BLOB))<=16384",
+				[],
+				|row| row.get(0),
+			)
+			.ok()?;
+		let previous: serde_json::Value = serde_json::from_str(&previous).ok()?;
+		let mut updated: serde_json::Value = serde_json::from_str(json).ok()?;
+		for key in [
+			"screen_share_border_safe",
+			"screen_share_amd_single_pass",
+			"screen_share_amd_border_safe",
+		] {
+			if previous[key] == true {
+				updated[key] = true.into();
+			}
+		}
+		serde_json::to_string(&updated).ok()
+	}
+	fn save_va_scaling(&self, flags: [bool; 3]) -> Result<()> {
+		self.0.execute_batch(
+			"CREATE TABLE IF NOT EXISTS va_scaling(
+			 singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+			 force_non_amd INTEGER NOT NULL CHECK(force_non_amd IN (0,1)),
+			 amd_single_pass INTEGER NOT NULL CHECK(amd_single_pass IN (0,1)),
+			 amd_border_safe INTEGER NOT NULL CHECK(amd_border_safe IN (0,1)));",
+		)?;
+		self.0.execute(
+			"INSERT OR REPLACE INTO va_scaling(singleton,force_non_amd,amd_single_pass,amd_border_safe)
+			 VALUES(1,?1,?2,?3)",
+			flags,
 		)?;
 		Ok(())
 	}
@@ -1135,7 +1240,7 @@ impl LocalStore {
 			}
 		}
 		let mut insert = transaction.prepare_cached(
-            "INSERT OR REPLACE INTO messages(account,channel,id,author,name,content,edited,reply,unsupported,avatar,discriminator,embeds,embeds_suppressed,attachments,mentions,extra_content,message_kind,reply_deleted,webhook,account_kind,forwarded,author_roles,author_nick,components,application_id,original_flags,sticker_items,interaction,reactions,verified_bot) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30)")?;
+            "INSERT OR REPLACE INTO messages(account,channel,id,author,name,content,edited,reply,unsupported,avatar,discriminator,embeds,embeds_suppressed,attachments,mentions,extra_content,message_kind,reply_deleted,webhook,account_kind,forwarded,author_roles,author_nick,components,application_id,original_flags,sticker_items,interaction,reactions,verified_bot,hub_event) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31)")?;
 		let mut delete_fts = transaction
 			.prepare_cached("DELETE FROM messages_fts WHERE account=?1 AND channel=?2 AND id=?3")?;
 		let mut insert_fts = transaction.prepare_cached(
@@ -1255,6 +1360,14 @@ impl LocalStore {
 				interaction,
 				reactions,
 				verified_bot,
+				message
+					.extra_content
+					.hub
+					.as_ref()
+					.filter(|h| message.kind == 69 && !message.forwarded && h.valid())
+					.map(serde_json::to_string)
+					.transpose()
+					.map_err(|_| StoreError::Incompatible)?,
 			])?;
 			let mut fts_id_buf = [0_u8; 20];
 			let fts_id = message.id.format_into(&mut fts_id_buf);
@@ -1303,7 +1416,7 @@ impl LocalStore {
 			let bytes = if (page_count - free_pages) * page_size <= 48 * 1024 * 1024 {
 				0
 			} else {
-				transaction.query_row("SELECT coalesce(sum(length(CAST(content AS BLOB))+length(CAST(name AS BLOB))+length(CAST(original_flags AS BLOB))+length(CAST(components AS BLOB))+length(CAST(sticker_items AS BLOB))+coalesce(length(CAST(application_id AS BLOB)),0)+length(CAST(embeds AS BLOB))+length(CAST(attachments AS BLOB))+length(CAST(mentions AS BLOB))+length(CAST(author_roles AS BLOB))+coalesce(length(CAST(author_nick AS BLOB)),0)+coalesce(length(CAST(interaction AS BLOB)),0)+coalesce(length(CAST(reactions AS BLOB)),0)+256),0) FROM messages",[],|row|row.get(0))?
+				transaction.query_row("SELECT coalesce(sum(length(CAST(content AS BLOB))+length(CAST(name AS BLOB))+length(CAST(original_flags AS BLOB))+length(CAST(components AS BLOB))+length(CAST(sticker_items AS BLOB))+coalesce(length(CAST(application_id AS BLOB)),0)+length(CAST(embeds AS BLOB))+length(CAST(attachments AS BLOB))+length(CAST(mentions AS BLOB))+length(CAST(author_roles AS BLOB))+coalesce(length(CAST(author_nick AS BLOB)),0)+coalesce(length(CAST(interaction AS BLOB)),0)+coalesce(length(CAST(reactions AS BLOB)),0)+coalesce(length(CAST(hub_event AS BLOB)),0)+256),0) FROM messages",[],|row|row.get(0))?
 			};
 			if channels <= 20 && bytes <= 48 * 1024 * 1024 {
 				break;
@@ -1405,7 +1518,7 @@ impl LocalStore {
 			rusqlite::types::ValueRef::Integer(1) => true,
 			_ => return Err(StoreError::Incompatible),
 		};
-		let extra_content = row
+		let mut extra_content = row
 			.get_ref(13)?
 			.as_i64()
 			.ok()
@@ -1532,6 +1645,17 @@ impl LocalStore {
 			}
 			_ => return Err(StoreError::Incompatible),
 		};
+		let forwarded: bool = row.get(18)?;
+		if !forwarded
+			&& row.get::<_, u8>(14)? == 69
+			&& let rusqlite::types::ValueRef::Text(bytes) = row.get_ref(28)?
+			&& bytes.len() <= 2048
+		{
+			extra_content.hub = serde_json::from_slice::<model::HubEvent>(bytes)
+				.ok()
+				.filter(model::HubEvent::valid)
+				.map(Box::new);
+		}
 		let message = Message {
 			poll: None,
 			sticker_items: serde_json::from_str::<
@@ -1704,7 +1828,7 @@ impl LocalStore {
 		let mut bytes = 0;
 		while let Some(row) = rows.next()? {
 			let msg_channel = row
-				.get_ref(28)?
+				.get_ref(29)?
 				.as_str()
 				.map_err(|_| StoreError::Incompatible)?
 				.parse::<Id>()
@@ -1761,7 +1885,7 @@ impl LocalStore {
 			total += 1;
 			if idx >= offset && hits.len() < limit {
 				let msg_channel = row
-					.get_ref(28)?
+					.get_ref(29)?
 					.as_str()
 					.map_err(|_| StoreError::Incompatible)?
 					.parse::<Id>()
@@ -2368,6 +2492,41 @@ mod tests {
 	}
 
 	#[test]
+	fn hub_metadata_survives_upgrade_and_corruption_only_drops_the_preview() {
+		let path = std::env::temp_dir().join(format!("didcord-hub-{}.sqlite", std::process::id()));
+		let _ = std::fs::remove_file(&path);
+		let store = LocalStore::open(&path).unwrap();
+		store.0.execute_batch("ALTER TABLE messages DROP COLUMN hub_event; INSERT INTO messages(account,channel,id,author,name,content,edited,unsupported,message_kind) VALUES('1','2','100','4','Synthetic','',0,1,69);").unwrap();
+		drop(store);
+		let mut store = LocalStore::open(&path).unwrap();
+		let mut rows = store.load_channel(Id(1), Id(2)).unwrap();
+		assert!(rows[0].extra_content.hub.is_none());
+		rows[0].extra_content.hub = Some(Box::new(model::HubEvent::Winner(
+			Id(4),
+			model::Score::Days(4),
+		)));
+		store.save_channel(Id(1), Id(2), &rows, false).unwrap();
+		drop(store);
+		let store = LocalStore::open(&path).unwrap();
+		assert_eq!(
+			store.load_channel(Id(1), Id(2)).unwrap()[0].extra_content,
+			rows[0].extra_content
+		);
+		store
+			.0
+			.execute("UPDATE messages SET hub_event='{}'", [])
+			.unwrap();
+		assert!(
+			store.load_channel(Id(1), Id(2)).unwrap()[0]
+				.extra_content
+				.hub
+				.is_none()
+		);
+		drop(store);
+		let _ = std::fs::remove_file(path);
+	}
+
+	#[test]
 	fn forwarded_snapshot_survives_cache_reopen_and_upgrade() {
 		let path =
 			std::env::temp_dir().join(format!("didcord-forwarded-{}.sqlite", std::process::id()));
@@ -2640,6 +2799,9 @@ mod tests {
 			voice_muted: true,
 			voice_deafened: true,
 			voice_input: Some("synthetic microphone".into()),
+			screen_share_border_safe: true,
+			screen_share_amd_single_pass: true,
+			screen_share_amd_border_safe: true,
 			output_percent: 75,
 			gpu_preference: model::GpuPreference::PowerSaving,
 			graphics_api: model::GraphicsApi::OpenGl,

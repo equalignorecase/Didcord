@@ -1,5 +1,30 @@
 # Performance findings
 
+## Offline translation engine — January 2, 2027
+
+Measured on Debian 13 x86-64, Intel Core i7-7Y75 (4 threads), Rust 1.100.1 with the locked
+`fxtranslate 0.5.1` dependency built with `lean-embed`, `mmap` and `icu-segmenter` (the portable
+scalar kernel; no gemmology C++ fast path). The probe parsed the released Remote Settings catalog,
+installed the released `en→es` and `es→en` 3.0 model/vocab files (45,632,927 compressed bytes)
+through the bounded store with SHA-256 verification, loaded the `es→en` route once, and timed
+`translate_long` on three synthetic Spanish sentences in a release build with LTO disabled for the
+probe. Warm filesystem and CPU; one sample per sentence.
+
+| Metric | Result |
+| --- | ---: |
+| Catalog parse (114 released desktop pairs) | 3.4 ms |
+| Verified install + decompress, two model files and two vocab files (cold) | 12–18 s per model file in debug-profile `ruzstd`; release-build package install not re-timed |
+| `Engine::load_mmapped` for one direct route | 46.0 ms |
+| `translate_long`, 47-character sentence | 368.8 ms |
+| `translate_long`, 44-character sentence | 429.1 ms |
+| `translate_long`, 32-character sentence | 274.0 ms |
+
+The desktop app drops the engine after each translation job and keeps at most one job resident, so
+these numbers exclude any idle model memory. Process RSS and package-size deltas for the full
+desktop build were not measured in this environment; the scalar path was chosen to avoid the
+fxtranslate SIMD shim's AVX2/i8mm requirement on unsupported CPUs. Long or multi-sentence input is
+segmented by ICU and bounded to 16 KiB input / 32 KiB output.
+
 ## Voice endpoint routing (December 11, 2026)
 
 Compared `81c9a24` with the routing-path fix using standard voice-enabled

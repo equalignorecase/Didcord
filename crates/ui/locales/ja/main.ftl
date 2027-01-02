@@ -3,7 +3,7 @@
 language-system = システム
 language-group = 言語
 language-label = 表示言語
-language-description = セレインの言語を選択してください。 Discord のコンテンツは翻訳されません。
+language-description = Didcordの言語を選択してください。Discordのコンテンツは、リクエストしたときだけ翻訳されます。
 section-user = ユーザー設定
 section-app = アプリの設定
 section-customization = カスタマイズ
@@ -722,7 +722,6 @@ components-show-component-reveal-spoiler-media = ネタバレメディ​​ア�
 # Context: show_component
 components-show-component-submit-selection = 選択内容を送信
 # Context: show_component
-components-show-component-unsupported-component-type = サポートされていないコンポーネントの種類
 # Context: show_media
 components-show-media-open-media = オープンメディア
 # Context: show_media
@@ -2277,7 +2276,6 @@ screen-preview-paused-title = 配信は続行中です！
 # Context: body
 screen-preview-paused-body = リソースを節約するため、このプレビューを一時停止しました。
 # Context: body
-screen-body-quality-selection-does-not-require-nitro = 品質の選択にはニトロは必要ありません。
 # Context: body
 screen-body-refresh = リフレッシュ
 # Context: body
@@ -4177,7 +4175,6 @@ voice-microphone-preview-controls-hear-yourself-through-your-selected-speakers-u
 # Context: microphone_preview_controls
 voice-microphone-preview-controls-input-level = 入力レベル
 # Context: microphone_preview_controls
-voice-microphone-preview-controls-leave-the-call-to-test-your-microphone-locally = 通話を終了してマイクをローカルでテストします。
 # Context: microphone_preview_controls
 voice-microphone-preview-controls-microphone-test = マイクテスト
 # Context: microphone_preview_controls
@@ -4868,7 +4865,7 @@ badges-hide-levels = レベルを隠す
 # Context: badges
 badges-manage = バッジを管理
 page-language-time = 言語と時刻
-description-language-time = 表示言語と時刻の表示形式。
+description-language-time = 表示言語、オフライン翻訳モデル、時刻の表示形式。
 time-format-group = 時刻の形式
 time-format-auto = 自動
 time-format-12-hour = 12時間制
@@ -5007,3 +5004,93 @@ native-login-more-web = Webログイン
 native-login-web-detail = Discordのログインページを一時ウィンドウで開きます。セキュリティキーやパスキーを利用する場合に必要です。
 # Context: native_login
 native-login-web-open = Discordのログインページを開く
+
+voice-microphone-preview-controls-in-call-unavailable = モニタリングには接続中の通話と、ミュートされていない使用可能なマイクが必要です。
+voice-microphone-preview-controls-playing = 選択したスピーカーからマイクの音声を再生しています。
+timeline-unavailable-content = このメッセージはプレビューできません。
+hub-start = 新しいランキング大会が始まりました。
+hub-winner = { $actor }がランキング大会で優勝しました · { $score }
+hub-change = { $actor }が{ $target }を抜いてランキング1位になりました · { $score }
+hub-lead = { $actor }がランキング1位になりました · { $score }
+hub-song = 新しい人気曲 · { $value }
+hub-artist = 新しい人気アーティスト · { $value }
+hub-listener = { $actor }がトップリスナーになりました。
+hub-time = プレイ時間 { $hours }時間{ $minutes }分
+hub-days = プレイ日数 · { $count }
+hub-games = ゲームの種類 · { $count }
+timeline-preview-integration-added = 連携を追加しました
+timeline-preview-integration-removed = 連携を削除しました
+timeline-preview-referral = Nitro の紹介
+timeline-preview-prompt = 会話のきっかけ
+timeline-preview-gift = ギフト
+timeline-preview-stats = ゲームの統計
+timeline-preview-voice-invite = ボイスチャットへの招待
+timeline-preview-changelog = リリースノート
+timeline-preview-nitro = Nitro の通知
+timeline-preview-lobby = チャンネルをロビーにリンクしました
+timeline-preview-gift-prompt = ギフトの提案
+timeline-preview-in-game = ゲーム内メッセージ
+timeline-preview-join-accepted = 参加申請が承認されました
+timeline-preview-join-declined = 参加申請が拒否されました
+timeline-preview-join-withdrawn = 参加申請が取り下げられました
+timeline-preview-wallpaper-set = チャットの壁紙を設定しました
+timeline-preview-wallpaper-removed = チャットの壁紙を削除しました
+timeline-preview-emoji-added = 絵文字を追加しました
+timeline-preview-premium-invite = プレミアムグループへの招待
+timeline-preview-media-mention = メディアでのメンション
+timeline-preview-hub = サーバーハブの更新
+avatar-crop-hint = ドラッグまたは矢印キーで写真を移動します。スクロールまたはスライダーで拡大・縮小します。
+avatar-crop-title = 写真を編集
+friends-active-now = 現在のアクティビティ
+friends-no-activity = 現在、フレンドのアクティビティはありません。
+friends-activity-unavailable = 現在、フレンドのアクティビティを表示できません。
+main-sign-in-login-window-crashed = WebKit ウェブプロセスがクラッシュしました
+main-sign-in-login-window-memory-limit = WebKit ウェブプロセスがメモリ上限を超えました
+main-sign-in-login-window-unexpected-end = WebKit ウェブプロセスが予期せず終了しました
+main-sign-in-login-window-closed = サインインが完了する前にログインウィンドウが閉じられました
+main-sign-in-login-window-timed-out = サインインが完了する前にタイムアウトしました
+voice-panel-elapsed-since-join = 参加してから { $time }
+voice-panel-elapsed-since-start = 通話開始から { $time }
+voice-screen-share-developer = 画面共有（開発者向け）
+voice-screen-share-amd = AMD での緑帯対策
+voice-screen-share-automatic = オン（自動）
+voice-screen-share-amd-single-pass = AMD でのスケーリングを強制的に 1 パスにする
+voice-screen-share-amd-single-pass-description = AMD では標準で VA-API による処理を 2 回行います。視聴者に緑色の帯が見える場合はオフにしてください。変更を適用するには、画面共有を停止してから再開してください。
+voice-screen-share-border-safe = 他の GPU でも緑帯対策を強制する
+voice-screen-share-border-safe-description = Intel などで緑色の帯が出る場合に有効にすると、VA-API で 2 回処理するため GPU 負荷が増えます。変更を適用するには、画面共有を停止してから再開してください。
+screen-body-quality-follows-your-plan = 選択できる品質はアカウントによって異なり、サーバーではブーストによっても変わります。
+timeline-message-actions-translate = 翻訳
+translation-settings = 翻訳
+translation-settings-models-link = Mozillaの翻訳モデル
+translation-settings-description = オンラインサービスに問い合わせず、メッセージをローカルで翻訳します。Didcordは{ $link }を使用します。
+translation-target-label = メッセージの翻訳先
+translation-target-description = メッセージで「翻訳」をクリックしたときに使う翻訳先の言語です。
+translation-follow-display = 表示言語と同じ（{ $language }）
+translation-download-languages = ダウンロード済みの言語
+translation-download-description = 各言語のダウンロードには、利用可能な場合は双方向のモデルが含まれます。モデルはこのデバイスで { $size } を使用します。
+translation-download-select = 言語を選択
+translation-download-option = { $language }（{ $size }）
+translation-download-empty = ダウンロード済みの言語はまだありません。上で言語を選んでモデルをダウンロードしてください。
+translation-download-progress = { $total } 中 { $received } をダウンロード中
+translation-download-progress-starting = ダウンロードを準備中…
+translation-download-failed = { $language } をダウンロードできませんでした。
+translation-download-delete-confirm = { $language }（{ $size }）を削除しますか？
+translation-languages-loading = 利用可能な言語を読み込み中…
+translation-languages-error = 翻訳言語の一覧を読み込めませんでした。接続を確認して、もう一度お試しください。
+timeline-translation-translated-from = { $language } から翻訳
+timeline-translation-translating = 翻訳中…
+timeline-translation-show-original = 原文を表示
+timeline-translation-truncated = メッセージの先頭部分だけが翻訳されました。
+timeline-translation-missing = このメッセージを翻訳するには、{ $language } のモデル（{ $size }）をダウンロードしてください。
+timeline-translation-missing-title = 翻訳モデルをダウンロード
+timeline-translation-missing-generic = このメッセージの翻訳モデルはダウンロードされていません。
+timeline-translation-open-settings = 翻訳設定を開く
+timeline-translation-same-language = このメッセージはすでに { $language } です。
+timeline-translation-failed-unsupported = このメッセージの言語はオフライン翻訳に対応していません。
+timeline-translation-failed-no-route = これらの言語を結ぶオフラインモデルがありません。
+timeline-translation-failed-catalog = 翻訳言語の一覧を利用できません。
+timeline-translation-failed-model = 翻訳モデルを利用できません。
+timeline-translation-failed-engine = オフライン翻訳エンジンはこのメッセージを翻訳できませんでした。
+timeline-translation-failed-busy = 翻訳が多すぎて待機中です。しばらくしてからもう一度お試しください。
+channel-hidden-name = 非表示のチャンネル
+channel-hidden-access = アクセス権がありません

@@ -62,6 +62,8 @@ pub enum Event {
 		overwrites: Patch<Vec<p::Overwrite>>,
 	},
 	UnavailableGuild(Id),
+	/// The gateway reports an outage, not a membership departure.
+	TemporarilyUnavailableGuild(Id),
 }
 impl Event {
 	pub fn bytes(&self) -> usize {
@@ -206,14 +208,18 @@ impl Permissions {
 			| Event::RoleRemoved { guild, .. }
 			| Event::Member { guild, .. }
 			| Event::Owner { guild, .. }
-			| Event::UnavailableGuild(guild) => [*guild].into(),
+			| Event::UnavailableGuild(guild)
+			| Event::TemporarilyUnavailableGuild(guild) => [*guild].into(),
 			Event::Members(members) => members.iter().map(|(guild, _, _)| *guild).collect(),
 			Event::Channel { .. } => BTreeSet::new(),
 		};
 		let mut channel_ids = BTreeSet::new();
 		if matches!(
 			&event,
-			Event::Snapshot(_) | Event::RoleRemoved { .. } | Event::UnavailableGuild(_)
+			Event::Snapshot(_)
+				| Event::RoleRemoved { .. }
+				| Event::UnavailableGuild(_)
+				| Event::TemporarilyUnavailableGuild(_)
 		) {
 			channel_ids.extend(
 				self.channels
@@ -386,7 +392,7 @@ impl Permissions {
 					}
 				}
 			}
-			Event::UnavailableGuild(guild) => {
+			Event::UnavailableGuild(guild) | Event::TemporarilyUnavailableGuild(guild) => {
 				next.guilds.remove(&guild);
 				next.channels.retain(|_, channel| channel.guild != guild);
 			}
@@ -654,6 +660,9 @@ impl State {
 
 	pub fn permission(&self, channel: Id, bits: u128) -> Option<bool> {
 		let channel = self.channel(channel)?;
+		if channel.obfuscated {
+			return None;
+		}
 		let Some(guild) = channel.guild else {
 			return matches!(channel.kind, 1 | 3).then_some(true);
 		};
@@ -700,7 +709,9 @@ impl State {
 		if matches!(channel.kind, 10..=12) {
 			let parent = channel.parent_id?;
 			self.channel(parent)
-				.filter(|c| c.guild == channel.guild && matches!(c.kind, 0 | 5 | 15 | 16))
+				.filter(|c| {
+					!c.obfuscated && c.guild == channel.guild && matches!(c.kind, 0 | 5 | 15 | 16)
+				})
 				.map(|c| c.id)
 		} else {
 			Some(channel.id)
@@ -883,7 +894,10 @@ impl State {
 		let Some(message) = self.timeline.get(message) else {
 			return false;
 		};
-		if message.channel != channel || message.reactions.is_none() {
+		if message.channel != channel
+			|| (message.reactions.is_none()
+				&& (emoji.is_some() || self.reactions.display(message).is_none()))
+		{
 			return false;
 		}
 		let existing = emoji.is_some_and(|emoji| {

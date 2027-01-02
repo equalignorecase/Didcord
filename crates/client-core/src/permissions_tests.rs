@@ -421,6 +421,7 @@ fn channel(id: u64, kind: u8, parent: Option<Id>) -> Channel {
 		recipients: vec![],
 		last_message: None,
 		icon: None,
+		obfuscated: false,
 		member_list_id: None,
 		tags: None,
 		message_count: None,
@@ -1360,6 +1361,7 @@ fn deleting_an_unassigned_role_prunes_its_overwrites_and_invalidates_cached_deci
 						guild: Id(10),
 						patch: ChannelPatch {
 							user_limit: Patch::Absent,
+							obfuscated: Patch::Absent,
 							slowmode: Patch::Absent,
 							icon: model::Patch::Absent,
 							id: Id(30),

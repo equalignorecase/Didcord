@@ -335,6 +335,13 @@ pub fn presentation_fingerprint(state: &State, message: &model::Message) -> u64 
 		state,
 		channel: message.channel,
 	};
+	if let Some(hub) = &message.extra_content.hub {
+		for id in hub.participants() {
+			find_user(id, &message.mentions, Some(&source))
+				.map(|u| &u.name)
+				.hash(&mut hasher);
+		}
+	}
 	let roles = known_roles(state, message.channel);
 	let content = &message.content[..message
 		.content
@@ -1700,6 +1707,7 @@ mod tests {
 				name: "Synthetic DM".into(),
 				kind,
 				recipients: vec![user(42, "Zoe")],
+				obfuscated: false,
 				member_list_id: None,
 				tags: None,
 				message_count: None,
@@ -2003,6 +2011,7 @@ mod tests {
 			parent_id: None,
 			position: 0,
 			recipients: vec![],
+			obfuscated: false,
 			member_list_id: None,
 			tags: None,
 			message_count: None,

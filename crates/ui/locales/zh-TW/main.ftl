@@ -3,7 +3,7 @@
 language-system = 系統
 language-group = 語言
 language-label = 顯示語言
-language-description = 選擇 Didcord 的語言。Discord 內容不會翻譯。
+language-description = 選擇 Didcord 的語言。Discord 內容僅在你要求時翻譯。
 section-user = 使用者設定
 section-app = 應用程式設定
 section-customization = 個人化
@@ -723,7 +723,6 @@ components-show-component-reveal-spoiler-media = 顯示遮罩媒體
 # Context: show_component
 components-show-component-submit-selection = 送出選取
 # Context: show_component
-components-show-component-unsupported-component-type = 不支援的元件類型
 # Context: show_media
 components-show-media-open-media = 開啟媒體
 # Context: show_media
@@ -2307,7 +2306,6 @@ screen-preview-paused-title = 你的直播仍在進行！
 # Context: body
 screen-preview-paused-body = 我們已暫停此預覽以節省資源。
 # Context: body
-screen-body-quality-selection-does-not-require-nitro = 選擇品質不需要 Nitro。
 # Context: body
 screen-body-refresh = 重新整理
 # Context: body
@@ -4215,7 +4213,6 @@ voice-microphone-preview-controls-hear-yourself-through-your-selected-speakers-u
 # Context: microphone_preview_controls
 voice-microphone-preview-controls-input-level = 輸入音量
 # Context: microphone_preview_controls
-voice-microphone-preview-controls-leave-the-call-to-test-your-microphone-locally = 請先離開通話，才能在本機測試麥克風。
 # Context: microphone_preview_controls
 voice-microphone-preview-controls-microphone-test = 麥克風測試
 # Context: microphone_preview_controls
@@ -4982,7 +4979,7 @@ badges-hide-levels = 隱藏等級
 # Context: badges
 badges-manage = 管理徽章
 page-language-time = 語言與時間
-description-language-time = 顯示語言和時間格式。
+description-language-time = 顯示語言、離線翻譯模型和時間格式。
 time-format-group = 時間格式
 time-format-auto = 自動
 time-format-12-hour = 12 小時制
@@ -5121,3 +5118,93 @@ native-login-more-web = 網頁登入
 native-login-web-detail = 在暫時視窗中開啟 Discord 的登入頁面。使用安全金鑰與通行金鑰時需要此方式。
 # Context: native_login
 native-login-web-open = 開啟 Discord 登入頁面
+
+voice-microphone-preview-controls-in-call-unavailable = 監聽需要已連線的通話與未靜音的可用麥克風。
+voice-microphone-preview-controls-playing = 正在透過選取的喇叭播放麥克風聲音。
+timeline-unavailable-content = 無法預覽此訊息。
+hub-start = 新一輪排行榜競賽已開始。
+hub-winner = { $actor }贏得了排行榜競賽 · { $score }
+hub-change = { $actor }超越{ $target }，登上排行榜首位 · { $score }
+hub-lead = { $actor }登上了排行榜首位 · { $score }
+hub-song = 新登頂歌曲 · { $value }
+hub-artist = 新登頂藝人 · { $value }
+hub-listener = { $actor }成為收聽最多的使用者。
+hub-time = 遊戲時間 { $hours } 小時 { $minutes } 分鐘
+hub-days = 遊戲天數 · { $count }
+hub-games = 不同遊戲數 · { $count }
+timeline-preview-integration-added = 已新增整合
+timeline-preview-integration-removed = 已移除整合
+timeline-preview-referral = Nitro 推薦
+timeline-preview-prompt = 聊天話題
+timeline-preview-gift = 禮物
+timeline-preview-stats = 遊戲統計
+timeline-preview-voice-invite = 語音聊天邀請
+timeline-preview-changelog = 版本說明
+timeline-preview-nitro = Nitro 通知
+timeline-preview-lobby = 頻道已連結至大廳
+timeline-preview-gift-prompt = 禮物建議
+timeline-preview-in-game = 遊戲內訊息
+timeline-preview-join-accepted = 加入申請已通過
+timeline-preview-join-declined = 加入申請已拒絕
+timeline-preview-join-withdrawn = 加入申請已撤回
+timeline-preview-wallpaper-set = 已設定聊天桌布
+timeline-preview-wallpaper-removed = 已移除聊天桌布
+timeline-preview-emoji-added = 已新增表情符號
+timeline-preview-premium-invite = 進階群組邀請
+timeline-preview-media-mention = 媒體提及
+timeline-preview-hub = 伺服器中心動態
+avatar-crop-hint = 拖曳圖片或使用方向鍵移動。捲動滾輪或拖曳滑桿進行縮放。
+avatar-crop-title = 編輯圖片
+friends-active-now = 目前動態
+friends-no-activity = 好友目前沒有動態。
+friends-activity-unavailable = 暫時無法查看好友動態。
+main-sign-in-login-window-crashed = WebKit 網頁程序已崩潰
+main-sign-in-login-window-memory-limit = WebKit 網頁程序超過記憶體上限
+main-sign-in-login-window-unexpected-end = WebKit 網頁程序意外結束
+main-sign-in-login-window-closed = 登入視窗在登入完成前已關閉
+main-sign-in-login-window-timed-out = 登入在完成前已逾時
+voice-panel-elapsed-since-join = 加入後已過 { $time }
+voice-panel-elapsed-since-start = 通話開始後已過 { $time }
+voice-screen-share-developer = 螢幕分享（開發者）
+voice-screen-share-amd = AMD 邊緣安全縮放
+voice-screen-share-automatic = 已開啟（自動）
+voice-screen-share-amd-single-pass = 在 AMD 顯示卡上強制使用單次縮放處理
+voice-screen-share-amd-single-pass-description = AMD 顯示卡預設會進行兩次 VA-API 處理。如果觀眾看到綠邊，請關閉此選項。請停止並重新開始螢幕分享以套用變更。
+voice-screen-share-border-safe = 在其他 GPU 上強制啟用邊緣安全縮放
+voice-screen-share-border-safe-description = 如果 Intel 或其他顯示卡出現綠邊，啟用此選項會增加一次 VA-API 處理，提高 GPU 負載。請停止並重新開始螢幕分享以套用變更。
+screen-body-quality-follows-your-plan = 可選畫質取決於你的帳號；在伺服器中，還取決於該伺服器的加成。
+timeline-message-actions-translate = 翻譯
+translation-settings = 翻譯
+translation-settings-models-link = Mozilla 翻譯模型
+translation-settings-description = 在本機翻譯訊息，不向線上服務傳送查詢。Didcord 使用 { $link }。
+translation-target-label = 將訊息翻譯為
+translation-target-description = 在訊息上按一下「翻譯」時使用的目標語言。
+translation-follow-display = 與顯示語言相同（{ $language }）
+translation-download-languages = 已下載的語言
+translation-download-description = 每次下載語言都會在可用時包含雙向模型。模型在此裝置上佔用 { $size }。
+translation-download-select = 選擇語言
+translation-download-option = { $language }（{ $size }）
+translation-download-empty = 尚未下載任何語言。在上方選擇一種語言以下載其模型。
+translation-download-progress = 正在下載 { $received } / { $total }
+translation-download-progress-starting = 正在準備下載…
+translation-download-failed = 無法下載 { $language }。
+translation-download-delete-confirm = 刪除 { $language }（{ $size }）？
+translation-languages-loading = 正在載入可用語言…
+translation-languages-error = 無法載入翻譯語言清單。請檢查連線後重試。
+timeline-translation-translated-from = 譯自{ $language }
+timeline-translation-translating = 正在翻譯…
+timeline-translation-show-original = 顯示原文
+timeline-translation-truncated = 僅翻譯了訊息的開頭部分。
+timeline-translation-missing = 下載 { $language } 模型（{ $size }）以翻譯此訊息。
+timeline-translation-missing-title = 下載翻譯模型
+timeline-translation-missing-generic = 此訊息的翻譯模型尚未下載。
+timeline-translation-open-settings = 開啟翻譯設定
+timeline-translation-same-language = 此訊息已經是{ $language }。
+timeline-translation-failed-unsupported = 不支援離線翻譯此訊息的語言。
+timeline-translation-failed-no-route = 沒有離線模型連接這些語言。
+timeline-translation-failed-catalog = 翻譯語言清單無法使用。
+timeline-translation-failed-model = 翻譯模型無法使用。
+timeline-translation-failed-engine = 離線翻譯引擎無法翻譯此訊息。
+timeline-translation-failed-busy = 排隊翻譯過多。請稍後重試。
+channel-hidden-name = 隱藏頻道
+channel-hidden-access = 你沒有存取權限

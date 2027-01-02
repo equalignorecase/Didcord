@@ -372,6 +372,7 @@ mod tests {
 				parent_id: None,
 				position: 0,
 				recipients: vec![],
+				obfuscated: false,
 				member_list_id: None,
 				tags: None,
 				message_count: None,
@@ -383,6 +384,7 @@ mod tests {
 	fn patch(name: &str) -> ChannelPatch {
 		ChannelPatch {
 			user_limit: Patch::Absent,
+			obfuscated: Patch::Absent,
 			slowmode: Patch::Absent,
 			id: Id(10),
 			name: Patch::Value(name.into()),

@@ -399,6 +399,7 @@ pub fn demo_state() -> State {
 					kind: 0,
 					recipients: vec![],
 					icon: None,
+					obfuscated: false,
 					member_list_id: Some("everyone".into()),
 					tags: None,
 					message_count: None,
@@ -416,6 +417,7 @@ pub fn demo_state() -> State {
 					kind: 0,
 					recipients: vec![],
 					icon: None,
+					obfuscated: false,
 					member_list_id: Some("everyone".into()),
 					tags: None,
 					message_count: None,
@@ -433,6 +435,7 @@ pub fn demo_state() -> State {
 					kind: 1,
 					recipients: vec![message(1, Id(22)).author],
 					icon: None,
+					obfuscated: false,
 					member_list_id: None,
 					tags: None,
 					message_count: None,
@@ -450,6 +453,7 @@ pub fn demo_state() -> State {
 					kind: 4,
 					recipients: vec![],
 					icon: None,
+					obfuscated: false,
 					member_list_id: None,
 					tags: None,
 					message_count: None,
@@ -476,6 +480,7 @@ pub fn demo_state() -> State {
 					}],
 					last_message: None,
 					icon: None,
+					obfuscated: false,
 					member_list_id: None,
 					tags: None,
 					message_count: None,
@@ -502,6 +507,7 @@ pub fn demo_state() -> State {
 					}],
 					last_message: Some(Id(900)),
 					icon: None,
+					obfuscated: false,
 					member_list_id: None,
 					tags: None,
 					message_count: None,
@@ -531,6 +537,7 @@ pub fn demo_state() -> State {
 					],
 					last_message: None,
 					icon: None,
+					obfuscated: false,
 					member_list_id: None,
 					tags: None,
 					message_count: None,
@@ -548,6 +555,7 @@ pub fn demo_state() -> State {
 					kind: 4,
 					recipients: vec![],
 					icon: None,
+					obfuscated: false,
 					member_list_id: None,
 					tags: None,
 					message_count: None,
@@ -565,6 +573,7 @@ pub fn demo_state() -> State {
 					kind: 2,
 					recipients: vec![],
 					icon: None,
+					obfuscated: false,
 					member_list_id: None,
 					tags: None,
 					message_count: None,
@@ -582,6 +591,7 @@ pub fn demo_state() -> State {
 					recipients: vec![],
 					last_message: None,
 					icon: None,
+					obfuscated: false,
 					member_list_id: None,
 					tags: Some(Box::new(forum_tags())),
 					message_count: None,
@@ -599,6 +609,7 @@ pub fn demo_state() -> State {
 					recipients: vec![],
 					last_message: Some(Id(1_542_322_755_993_600_000)),
 					icon: None,
+					obfuscated: false,
 					member_list_id: None,
 					tags: Some(Box::new(model::forum::Tags {
 						applied: vec![Id(2601)],
@@ -619,6 +630,7 @@ pub fn demo_state() -> State {
 					recipients: vec![],
 					last_message: Some(Id(1_546_671_410_380_800_000)),
 					icon: None,
+					obfuscated: false,
 					member_list_id: None,
 					tags: Some(Box::new(model::forum::Tags {
 						applied: vec![Id(2602), Id(2603), Id(2604), Id(2605)],
@@ -639,6 +651,7 @@ pub fn demo_state() -> State {
 					recipients: vec![],
 					last_message: Some(Id(1_547_722_335_191_040_000)),
 					icon: None,
+					obfuscated: false,
 					member_list_id: None,
 					tags: Some(Box::new(model::forum::Tags {
 						applied: vec![Id(2603), Id(2602)],
@@ -659,6 +672,7 @@ pub fn demo_state() -> State {
 					recipients: vec![],
 					last_message: Some(Id(1_547_722_335_191_040_000)),
 					icon: None,
+					obfuscated: false,
 					member_list_id: None,
 					tags: None,
 					message_count: Some(4),
@@ -880,6 +894,7 @@ pub fn voice_demo_state() -> State {
 		kind: 2,
 		recipients: vec![],
 		icon: None,
+		obfuscated: false,
 		member_list_id: None,
 		tags: None,
 		message_count: None,
@@ -1119,6 +1134,7 @@ pub fn seed_access_marks(state: &mut State) {
 		kind,
 		recipients: vec![],
 		icon: None,
+		obfuscated: false,
 		member_list_id: None,
 		tags: None,
 		message_count: None,
@@ -1458,6 +1474,20 @@ pub fn system_demo_state() -> State {
 		let mut m = message(i as u64 + 1, Id(20));
 		m.id = Id(((1_788_998_100_000u64 + i as u64 * 60_000 - 1_420_070_400_000) << 22) | 1);
 		m.kind = kind;
+		m.extra_content.hub = match (kind, i) {
+			(69, 17) => Some(model::HubEvent::LeadChanged(
+				m.author.id,
+				Some(Id(42)),
+				model::Score::Minutes(1390),
+			)),
+			(69, 18) => Some(model::HubEvent::Song("Midnight Arcade".into())),
+			(69, 19) => Some(model::HubEvent::Winner(
+				m.author.id,
+				model::Score::Games(12),
+			)),
+			_ => None,
+		}
+		.map(Box::new);
 		m.unsupported = true;
 		m.content = content.into();
 		m.embeds.clear();
@@ -1646,7 +1676,65 @@ pub fn friends_demo_state() -> State {
 				.collect(),
 		),
 	});
+	seed_friends_activity(&mut state);
 	state
+}
+
+fn seed_friends_activity(state: &mut State) {
+	use client_core::voice::{self, Participant, RosterEntry};
+	use model::{Id, Patch, RichActivity};
+
+	state.apply(Envelope {
+		generation: state.generation,
+		event: Event::DirectPresence(
+			[
+				(1001, 0, "Orbit Workshop"),
+				(1002, 0, "Lantern Trail"),
+				(1003, 2, "Local Radio"),
+			]
+			.into_iter()
+			.map(|(user, kind, name)| client_core::presence::Update {
+				user: Id(user),
+				avatar: Patch::Absent,
+				status: Patch::Absent,
+				custom_status: Patch::Absent,
+				activities: Patch::Value(vec![RichActivity {
+					kind,
+					name: name.into(),
+					details: None,
+					state: None,
+					image: None,
+					small_image: None,
+					started_at: None,
+					ends_at: None,
+					sync_id: None,
+				}]),
+				clients: Patch::Absent,
+			})
+			.collect(),
+		),
+	});
+	state.apply_voice(voice::Event::Snapshot {
+		partial: true,
+		guild: Some(Id(10)),
+		participants: [(1002, true), (1004, false)]
+			.into_iter()
+			.map(|(user, streaming)| RosterEntry {
+				guild: Id(10),
+				channel: Id(25),
+				participant: Participant {
+					user: Id(user),
+					streaming,
+					muted: false,
+					deafened: false,
+					server_muted: false,
+					server_deafened: false,
+					video: false,
+				},
+				member: None,
+			})
+			.collect(),
+	});
 }
 
 /// Original offline sticker catalog and one received message, used only by the sticker preview.

@@ -3779,6 +3779,7 @@ mod tests {
 				name: "Synthetic channel".into(),
 				kind: 1,
 				recipients: vec![],
+				obfuscated: false,
 				member_list_id: None,
 				tags: None,
 				message_count: None,

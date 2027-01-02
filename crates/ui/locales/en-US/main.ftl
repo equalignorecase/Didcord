@@ -3,7 +3,7 @@
 language-system = System
 language-group = Language
 language-label = Display language
-language-description = Choose Didcord's language. Discord content is never translated.
+language-description = Choose Didcord's language. Discord content is translated only when you ask.
 section-user = User settings
 section-app = App settings
 section-customization = Customization
@@ -128,6 +128,9 @@ friends-all = All
 friends-pending = Pending
 friends-blocked-ignored = Blocked & Ignored
 friends-add = Add Friend
+friends-active-now = Active Now
+friends-no-activity = No friend activity right now.
+friends-activity-unavailable = Friend activity is currently unavailable.
 friends-search = Search
 friends-add-description = You can add friends with their Discord username.
 friends-username = Username
@@ -347,6 +350,10 @@ attachments-viewer-copy-attachment-id = Copy Attachment ID
 attachments-viewer-scroll-to-zoom-drag-to-pan-double-click-to-reset = Scroll to zoom · Drag to pan · Double-click to reset
 
 ## crates/ui/src/audio.rs
+# Context: avatar crop dialog
+avatar-crop-hint = Drag the picture or use the arrow keys to move it. Scroll or use the slider to zoom.
+# Context: avatar crop dialog
+avatar-crop-title = Edit picture
 # Context: show
 audio-show-loading-audio = Loading audio…
 # Context: show
@@ -745,7 +752,6 @@ components-show-component-reveal-spoiler-media = Reveal spoiler media
 # Context: show_component
 components-show-component-submit-selection = Submit selection
 # Context: show_component
-components-show-component-unsupported-component-type = Unsupported component type
 # Context: show_media
 components-show-media-open-media = Open media
 # Context: show_media
@@ -811,6 +817,7 @@ dialog-module-this-cannot-be-undone = This cannot be undone.
 
 ## crates/ui/src/embeds.rs
 # Context: gallery
+embeds-show-additional-embed-content-is-not-supported = Additional embed content is not supported
 embeds-gallery-of = of
 # Context: gallery
 embeds-gallery-open-embed-image = Open embed image
@@ -821,7 +828,6 @@ embeds-image-preview-image-actions = Image actions
 # Context: link
 embeds-link-open-link = Open link…
 # Context: show
-embeds-show-additional-embed-content-is-not-supported = Additional embed content is not supported
 # Context: poll_result
 embeds-poll-result-winning-answer = Winning answer
 # Context: poll_result
@@ -1748,6 +1754,11 @@ main-sign-in-header-welcome-back = Welcome back
 main-sign-in-header-welcome-to-didcord = Welcome to Didcord
 # Context: sign_in_preview
 main-sign-in-status-copy-failure-details = Copy failure details
+main-sign-in-login-window-crashed = WebKit web process crashed
+main-sign-in-login-window-memory-limit = WebKit web process exceeded its memory limit
+main-sign-in-login-window-unexpected-end = WebKit web process ended unexpectedly
+main-sign-in-login-window-closed = Login window closed before sign-in finished
+main-sign-in-login-window-timed-out = Login window timed out before sign-in finished
 main-sign-in-preview-explore-the-offline-preview = Explore the offline preview
 # Context: sign_in_preview
 main-sign-in-preview-sample-conversations-no-discord-connection = Sample conversations, no Discord connection
@@ -2397,7 +2408,7 @@ screen-preview-paused-title = Your stream is still running!
 # Context: body
 screen-preview-paused-body = We've paused this preview to save your resources.
 # Context: body
-screen-body-quality-selection-does-not-require-nitro = Quality selection does not require Nitro.
+screen-body-quality-follows-your-plan = The quality you can choose depends on your account and, in a server, on its boosts.
 # Context: body
 screen-body-refresh = Refresh
 # Context: body
@@ -4029,7 +4040,7 @@ timeline-message-actions-mark-unread = Mark Unread
 timeline-message-actions-pin-message = Pin message
 # Context: message_actions
 timeline-message-actions-reply = Reply
-timeline-message-actions-translate = Translate (opens browser)
+timeline-message-actions-translate = Translate
 # Context: message_actions
 timeline-message-actions-unpin-message = Unpin message
 # Context: message_actions
@@ -4335,7 +4346,9 @@ voice-microphone-preview-controls-hear-yourself-through-your-selected-speakers-u
 # Context: microphone_preview_controls
 voice-microphone-preview-controls-input-level = Input level
 # Context: microphone_preview_controls
-voice-microphone-preview-controls-leave-the-call-to-test-your-microphone-locally = Leave the call to test your microphone locally.
+voice-microphone-preview-controls-in-call-unavailable = Monitoring requires a connected call with an available, unmuted microphone.
+# Context: microphone_preview_controls
+voice-microphone-preview-controls-playing = Playing your microphone through the selected speakers.
 # Context: microphone_preview_controls
 voice-microphone-preview-controls-microphone-test = Microphone test
 # Context: microphone_preview_controls
@@ -4498,6 +4511,20 @@ voice-voice-processing-controls-suppression-strength = Suppression strength
 # Context: voice_settings_content
 # Context: voice_settings_content
 voice-voice-settings-content-camera = Camera
+# Context: voice_settings_content
+voice-screen-share-developer = Screen share (developer)
+# Context: voice_settings_content
+voice-screen-share-amd = Border-safe scaling on AMD
+# Context: voice_settings_content
+voice-screen-share-automatic = On (automatic)
+# Context: voice_settings_content
+voice-screen-share-amd-single-pass = Force one-pass scaling on AMD
+# Context: voice_settings_content
+voice-screen-share-amd-single-pass-description = AMD uses two VA-API passes by default. If viewers see green bars, turn this off. Stop and restart your share to apply changes.
+# Context: voice_settings_content
+voice-screen-share-border-safe = Force border-safe scaling on non-AMD GPUs
+# Context: voice_settings_content
+voice-screen-share-border-safe-description = If you see green bars on Intel or another GPU, this adds a second VA-API pass and uses more GPU time. Stop and restart your share to apply changes.
 # Context: voice_settings_content
 voice-voice-settings-content-compare-with-the-other-participants-this-code-changes-with-the = Compare with the other participants. This code changes with the encrypted call group.
 # Context: voice_settings_content
@@ -5144,7 +5171,7 @@ badges-hide-levels = Hide levels
 # Context: badges
 badges-manage = Manage your badges
 page-language-time = Language & Time
-description-language-time = Display language and how times are shown.
+description-language-time = Display language, offline translation models and how times are shown.
 time-format-group = Time format
 time-format-auto = Auto
 time-format-12-hour = 12-hour
@@ -5439,3 +5466,73 @@ owner-badge-group-dm = Group DM Owner
 
 channel-permissions-role-fallback = Role { $id }
 channel-permissions-member-fallback = Member { $id }
+
+voice-panel-elapsed-since-join = { $time } since you joined
+voice-panel-elapsed-since-start = { $time } since the call started
+
+translation-settings = Translation
+translation-settings-models-link = Mozilla translation models
+translation-settings-description = Translate messages locally, without sending queries to online services. Didcord uses { $link }.
+translation-target-label = Translate messages into
+translation-target-description = The target language used when you click Translate on a message.
+translation-follow-display = Same as display language ({ $language })
+translation-download-languages = Downloaded languages
+translation-download-description = Each language download includes both directions when available. Models use { $size } on this device.
+translation-download-select = Choose a language
+translation-download-option = { $language } ({ $size })
+translation-download-empty = No languages are downloaded yet. Choose a language above to download its model.
+translation-download-progress = Downloading { $received } of { $total }
+translation-download-progress-starting = Preparing download…
+translation-download-failed = Could not download { $language }.
+translation-download-delete-confirm = Delete { $language } ({ $size })?
+translation-languages-loading = Loading available languages…
+translation-languages-error = Could not load the translation language list. Check the connection and try again.
+timeline-translation-translated-from = Translated from { $language }
+timeline-translation-translating = Translating…
+timeline-translation-show-original = Show original
+timeline-translation-truncated = Only the start of the message was translated.
+timeline-translation-missing = Download the { $language } model ({ $size }) to translate this message.
+timeline-translation-missing-title = Download translation model
+timeline-translation-missing-generic = The translation model for this message is not downloaded.
+timeline-translation-open-settings = Open translation settings
+timeline-translation-same-language = This message is already in { $language }.
+timeline-translation-failed-unsupported = This message's language is not supported for offline translation.
+timeline-translation-failed-no-route = No offline model connects these languages.
+timeline-translation-failed-catalog = The translation language list is unavailable.
+timeline-translation-failed-model = The translation model is unavailable.
+timeline-translation-failed-engine = The offline translation engine could not translate this message.
+timeline-translation-failed-busy = Too many translations are queued. Try again shortly.
+channel-hidden-name = Hidden channel
+channel-hidden-access = You don’t have access
+timeline-unavailable-content = This message can’t be previewed.
+hub-start = A new leaderboard competition has started.
+hub-winner = { $actor } won the leaderboard competition · { $score }
+hub-change = { $actor } took first place from { $target } on the leaderboard · { $score }
+hub-lead = { $actor } took first place on the leaderboard · { $score }
+hub-song = New top song · { $value }
+hub-artist = New top artist · { $value }
+hub-listener = { $actor } is the new top listener.
+hub-time = { $hours }h { $minutes }m of game time
+hub-days = Days played · { $count }
+hub-games = Distinct games · { $count }
+timeline-preview-integration-added = Integration added
+timeline-preview-integration-removed = Integration removed
+timeline-preview-referral = Nitro referral
+timeline-preview-prompt = Conversation starter
+timeline-preview-gift = Gift
+timeline-preview-stats = Gaming statistics
+timeline-preview-voice-invite = Voice hangout invite
+timeline-preview-changelog = Release notes
+timeline-preview-nitro = Nitro notification
+timeline-preview-lobby = Channel linked to a lobby
+timeline-preview-gift-prompt = Gift suggestion
+timeline-preview-in-game = In-game messaging
+timeline-preview-join-accepted = Join request accepted
+timeline-preview-join-declined = Join request declined
+timeline-preview-join-withdrawn = Join request withdrawn
+timeline-preview-wallpaper-set = Chat wallpaper set
+timeline-preview-wallpaper-removed = Chat wallpaper removed
+timeline-preview-emoji-added = Emoji added
+timeline-preview-premium-invite = Premium group invite
+timeline-preview-media-mention = Media mention
+timeline-preview-hub = Server Hub update

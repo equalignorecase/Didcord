@@ -130,6 +130,7 @@ impl Presentation {
 /// while mixed with the call, queued to the device and resampled for its output rate.
 #[derive(Clone, Debug)]
 pub struct PlaybackFrame {
+	pub(crate) monitor_tick: Option<u64>,
 	pub samples: crate::Frame,
 	pub presentation: Option<Presentation>,
 	// Stream invalidation must not discard participant speech already mixed in.
@@ -150,6 +151,17 @@ pub(crate) enum Lead {
 	Stream(Presentation),
 }
 impl PlaybackFrame {
+	/// A silent slot produced by the same transport PCM clock as remote audio.
+	pub(crate) fn monitor_tick(generation: u64) -> Self {
+		Self {
+			monitor_tick: Some(generation),
+			..Self::from([0.0; 960])
+		}
+	}
+	pub(crate) fn playback_slot(frame: Option<Self>, generation: u64) -> Option<Self> {
+		frame.or_else(|| (generation != 0).then(|| Self::monitor_tick(generation)))
+	}
+
 	pub(crate) fn mix(call: Option<crate::Frame>, stream: Option<Self>) -> Option<Self> {
 		let stream = stream.filter(|frame| {
 			frame
@@ -164,6 +176,7 @@ impl PlaybackFrame {
 				}
 				// Sums may exceed full scale; the transport limiter bounds them before playback.
 				Some(Self {
+					monitor_tick: None,
 					samples,
 					presentation: stream.presentation,
 					mixed: true,
@@ -178,6 +191,7 @@ impl PlaybackFrame {
 impl From<crate::Frame> for PlaybackFrame {
 	fn from(samples: crate::Frame) -> Self {
 		Self {
+			monitor_tick: None,
 			samples,
 			presentation: None,
 			mixed: false,

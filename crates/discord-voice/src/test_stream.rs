@@ -124,6 +124,7 @@ async fn exchange(rekey_timeout: bool) {
 			height: 240,
 			fps: 30,
 			cursor: false,
+			va_scaling: Default::default(),
 			audio: true,
 		},
 		frames,

@@ -2434,6 +2434,7 @@ async fn run_session(
 										let permissions=owner_id.map(|owner|channel_events::permission_metadata(packet.d.get().as_bytes(),owner)).transpose()?.flatten();
 										let update=channel_events::update(packet.d.get().as_bytes(),&mut inbox)?;
 										if let Some(channel)=update.restored {channel_events::admit_call(&channel,&known_guilds,&mut calls);emit(Event::ChannelRestored(channel))?;}
+										if let Event::ChannelChanged(patch)=&update.event && matches!(patch.obfuscated,model::Patch::Value(true)){calls.invalidate(patch.id);}
 										if let Event::Unavailable(id)=&update.event {calls.invalidate(*id);}
 										if let Event::ChannelChanged(patch)=&update.event && let model::Patch::Value(kind)=patch.kind && !matches!(kind,1..=3) {calls.invalidate(patch.id);}
 										emit(update.event)?;
@@ -2502,12 +2503,17 @@ async fn run_session(
 										if let Some(gate)=owner_id.and_then(|owner|onboarding::member(packet.d.get().as_bytes(),owner)) {emit(Event::Onboarding(client_core::onboarding::Event::Gates { snapshot: false, gates: vec![gate] }))?;}
 									}
 									"GUILD_DELETE" => {
-										let guild: GuildDto = decode(packet.d.get().as_bytes()).map_err(|_| Failure::Protocol)?;
+										let guild: GuildDeleteDto = decode(packet.d.get().as_bytes()).map_err(|_| Failure::Protocol)?;
 										let removed: Vec<_> = calls.allowed.iter().filter_map(|(channel, id)| (*id == Some(guild.id)).then_some(*channel)).collect();
 										for channel in removed { calls.invalidate(channel); emit(Event::Unavailable(channel))?; }
 										emit(Event::GuildStickers { guild: guild.id, stickers: Vec::new() })?;
 										emit(Event::GuildEmojis { guild: guild.id, emojis: Vec::new() })?;
-										emit(Event::Permissions(client_core::permissions::Event::UnavailableGuild(guild.id)))?;
+										let permissions = if matches!(guild.unavailable, model::Patch::Value(true)) {
+										client_core::permissions::Event::TemporarilyUnavailableGuild(guild.id)
+									} else {
+										client_core::permissions::Event::UnavailableGuild(guild.id)
+									};
+									emit(Event::Permissions(permissions))?;
 									}
 									"GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => {
 										let (guild,role)=permissions::role(packet.d.get().as_bytes()).map_err(|_|Failure::Protocol)?;

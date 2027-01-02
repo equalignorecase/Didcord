@@ -3,7 +3,7 @@
 language-system = Sistema
 language-group = Lingua
 language-label = Lingua di visualizzazione
-language-description = Scegli la lingua di Didcord. Il contenuto di Discord non viene mai tradotto.
+language-description = Scegli la lingua di Didcord. Il contenuto di Discord viene tradotto solo quando lo richiedi.
 section-user = Impostazioni utente
 section-app = Impostazioni dell'app
 section-customization = Personalizzazione
@@ -721,7 +721,6 @@ components-show-component-reveal-spoiler-media = Rivela i media spoiler
 # Context: show_component
 components-show-component-submit-selection = Invia la selezione
 # Context: show_component
-components-show-component-unsupported-component-type = Tipo di componente non supportato
 # Context: show_media
 components-show-media-open-media = Supporti aperti
 # Context: show_media
@@ -2276,7 +2275,6 @@ screen-preview-paused-title = Il tuo stream è ancora attivo!
 # Context: body
 screen-preview-paused-body = Abbiamo messo in pausa questa anteprima per risparmiare risorse.
 # Context: body
-screen-body-quality-selection-does-not-require-nitro = La selezione della qualità non richiede Nitro.
 # Context: body
 screen-body-refresh = Aggiorna
 # Context: body
@@ -4183,7 +4181,6 @@ voice-microphone-preview-controls-hear-yourself-through-your-selected-speakers-u
 # Context: microphone_preview_controls
 voice-microphone-preview-controls-input-level = Livello di ingresso
 # Context: microphone_preview_controls
-voice-microphone-preview-controls-leave-the-call-to-test-your-microphone-locally = Abbandona la chiamata per testare il microfono localmente.
 # Context: microphone_preview_controls
 voice-microphone-preview-controls-microphone-test = Prova del microfono
 # Context: microphone_preview_controls
@@ -4885,7 +4882,7 @@ badges-hide-levels = Nascondi livelli
 # Context: badges
 badges-manage = Gestisci i badge
 page-language-time = Lingua e ora
-description-language-time = Lingua dell'interfaccia e formato dell'ora.
+description-language-time = Lingua dell’interfaccia, modelli di traduzione offline e formato dell’ora.
 time-format-group = Formato ora
 time-format-auto = Automatico
 time-format-12-hour = 12 ore
@@ -5024,3 +5021,93 @@ native-login-more-web = Accesso web
 native-login-web-detail = Apre la pagina di accesso di Discord in una finestra temporanea. Necessario per chiavi di sicurezza e passkey.
 # Context: native_login
 native-login-web-open = Apri la pagina di accesso di Discord
+
+voice-microphone-preview-controls-in-call-unavailable = Il monitoraggio richiede una chiamata connessa e un microfono disponibile non silenziato.
+voice-microphone-preview-controls-playing = Riproduzione del microfono tramite gli altoparlanti selezionati.
+timeline-unavailable-content = Anteprima del messaggio non disponibile.
+hub-start = È iniziata una nuova gara per il primo posto in classifica.
+hub-winner = { $actor } ha vinto la gara per il primo posto in classifica · { $score }
+hub-change = { $actor } ha superato { $target } al primo posto in classifica · { $score }
+hub-lead = { $actor } ha conquistato il primo posto in classifica · { $score }
+hub-song = Nuovo brano più ascoltato · { $value }
+hub-artist = Nuovo artista più ascoltato · { $value }
+hub-listener = Ora { $actor } ascolta più musica di tutti.
+hub-time = { $hours } h { $minutes } min di gioco
+hub-days = Giorni di gioco · { $count }
+hub-games = Giochi diversi · { $count }
+timeline-preview-integration-added = Integrazione aggiunta
+timeline-preview-integration-removed = Integrazione rimossa
+timeline-preview-referral = Invito a Nitro
+timeline-preview-prompt = Spunto di conversazione
+timeline-preview-gift = Regalo
+timeline-preview-stats = Statistiche di gioco
+timeline-preview-voice-invite = Invito alla chat vocale
+timeline-preview-changelog = Note di rilascio
+timeline-preview-nitro = Notifica di Nitro
+timeline-preview-lobby = Canale collegato a una lobby
+timeline-preview-gift-prompt = Idea regalo
+timeline-preview-in-game = Messaggi in gioco
+timeline-preview-join-accepted = Richiesta di accesso accettata
+timeline-preview-join-declined = Richiesta di accesso rifiutata
+timeline-preview-join-withdrawn = Richiesta di accesso ritirata
+timeline-preview-wallpaper-set = Sfondo della chat impostato
+timeline-preview-wallpaper-removed = Sfondo della chat rimosso
+timeline-preview-emoji-added = Emoji aggiunta
+timeline-preview-premium-invite = Invito al gruppo premium
+timeline-preview-media-mention = Menzione multimediale
+timeline-preview-hub = Novità del server
+avatar-crop-hint = Trascina l'immagine o usa i tasti freccia per spostarla. Usa la rotellina del mouse o il cursore per lo zoom.
+avatar-crop-title = Modifica immagine
+friends-active-now = Attivi ora
+friends-no-activity = Nessuna attività degli amici al momento.
+friends-activity-unavailable = L’attività degli amici non è disponibile al momento.
+main-sign-in-login-window-crashed = Il processo web di WebKit si è bloccato
+main-sign-in-login-window-memory-limit = Il processo web di WebKit ha superato il limite di memoria
+main-sign-in-login-window-unexpected-end = Il processo web di WebKit si è terminato in modo imprevisto
+main-sign-in-login-window-closed = La finestra di accesso è stata chiusa prima del completamento dell’accesso
+main-sign-in-login-window-timed-out = L’accesso è scaduto prima del completamento
+voice-panel-elapsed-since-join = { $time } dall'ingresso nella chiamata
+voice-panel-elapsed-since-start = { $time } dall'inizio della chiamata
+voice-screen-share-developer = Condivisione schermo (sviluppatori)
+voice-screen-share-amd = Bordi sicuri su AMD
+voice-screen-share-automatic = Attivo (automatico)
+voice-screen-share-amd-single-pass = Forza il ridimensionamento in un solo passaggio su AMD
+voice-screen-share-amd-single-pass-description = Su AMD vengono usati due passaggi VA-API per impostazione predefinita. Se chi guarda vede barre verdi, disattiva questa opzione. Interrompi e riavvia la condivisione per applicare le modifiche.
+voice-screen-share-border-safe = Forza i bordi sicuri sulle altre GPU
+voice-screen-share-border-safe-description = Se vedi barre verdi su Intel o altre GPU, questa opzione aggiunge un secondo passaggio VA-API e aumenta il carico sulla GPU. Interrompi e riavvia la condivisione per applicare le modifiche.
+screen-body-quality-follows-your-plan = La qualità disponibile dipende dal tuo account e, in un server, dai suoi boost.
+timeline-message-actions-translate = Traduci
+translation-settings = Traduzione
+translation-settings-models-link = i modelli di traduzione di Mozilla
+translation-settings-description = Traduci i messaggi localmente, senza inviare richieste a servizi online. Didcord utilizza { $link }.
+translation-target-label = Traduci i messaggi in
+translation-target-description = Lingua di destinazione usata quando fai clic su Traduci su un messaggio.
+translation-follow-display = Come la lingua dell’interfaccia ({ $language })
+translation-download-languages = Lingue scaricate
+translation-download-description = Ogni download di lingua include entrambe le direzioni quando disponibili. I modelli occupano { $size } su questo dispositivo.
+translation-download-select = Scegli una lingua
+translation-download-option = { $language } ({ $size })
+translation-download-empty = Nessuna lingua scaricata. Scegli una lingua qui sopra per scaricarne il modello.
+translation-download-progress = Download di { $received } su { $total }
+translation-download-progress-starting = Preparazione del download…
+translation-download-failed = Impossibile scaricare { $language }.
+translation-download-delete-confirm = Eliminare { $language } ({ $size })?
+translation-languages-loading = Caricamento delle lingue disponibili…
+translation-languages-error = Impossibile caricare l’elenco delle lingue di traduzione. Controlla la connessione e riprova.
+timeline-translation-translated-from = Tradotto da { $language }
+timeline-translation-translating = Traduzione…
+timeline-translation-show-original = Mostra originale
+timeline-translation-truncated = È stato tradotto solo l’inizio del messaggio.
+timeline-translation-missing = Scarica il modello { $language } ({ $size }) per tradurre questo messaggio.
+timeline-translation-missing-title = Scarica il modello di traduzione
+timeline-translation-missing-generic = Il modello di traduzione per questo messaggio non è scaricato.
+timeline-translation-open-settings = Apri le impostazioni di traduzione
+timeline-translation-same-language = Questo messaggio è già in { $language }.
+timeline-translation-failed-unsupported = La lingua di questo messaggio non è supportata per la traduzione offline.
+timeline-translation-failed-no-route = Nessun modello offline collega queste lingue.
+timeline-translation-failed-catalog = L’elenco delle lingue di traduzione non è disponibile.
+timeline-translation-failed-model = Il modello di traduzione non è disponibile.
+timeline-translation-failed-engine = Il motore di traduzione offline non è riuscito a tradurre questo messaggio.
+timeline-translation-failed-busy = Troppe traduzioni in coda. Riprova tra poco.
+channel-hidden-name = Canale nascosto
+channel-hidden-access = Non hai accesso

@@ -947,6 +947,9 @@ pub struct State {
 	pub status: &'static str,
 	/// User-copyable cause of the last session failure, cleared by the next READY.
 	pub failure_detail: Option<Box<str>>,
+	/// Stable English wording of `failure_detail` for the copied report when the detail is a
+	/// Fluent key; `None` falls back to `failure_detail` itself.
+	pub failure_report: Option<Box<str>>,
 	pub drafts: BTreeMap<Id, String>,
 	pub pending: Vec<Pending>,
 	/// Discord rate-limited a send; the UI shows "sending too quickly" until dismissed.
@@ -1181,6 +1184,7 @@ impl Default for State {
 			freshness: Freshness::Stale,
 			status: "Disconnected",
 			failure_detail: None,
+			failure_report: None,
 			drafts: BTreeMap::new(),
 			pending: vec![],
 			send_throttled: false,
@@ -2810,6 +2814,49 @@ impl State {
 		if envelope.generation != self.generation {
 			return;
 		}
+		let mut envelope = envelope;
+		// A partial update can revoke access, but only a validated full object can restore it.
+		if let Event::ChannelChanged(patch) = &envelope.event
+			&& let Some(old) = self.channel(patch.id)
+		{
+			if matches!(patch.obfuscated, Patch::Value(true)) {
+				let Some(guild) = old.guild else {
+					return;
+				};
+				let kind = if let Patch::Value(kind) = patch.kind {
+					kind
+				} else {
+					old.kind
+				};
+				let parent = match patch.parent_id {
+					Patch::Value(id) => Some(id),
+					Patch::Null => None,
+					Patch::Absent => old.parent_id,
+				};
+				let position = if let Patch::Value(position) = patch.position {
+					position
+				} else {
+					old.position
+				};
+				envelope.event = Event::ChannelCreated(Channel::hidden_stub(
+					old.id, guild, kind, parent, position,
+				));
+			} else if old.obfuscated {
+				return;
+			}
+		}
+		if let Event::ChannelCreated(channel) = &envelope.event
+			&& channel.obfuscated
+			&& self.channel(channel.id).is_some()
+		{
+			self.apply(Envelope {
+				generation: self.generation,
+				event: Event::Unavailable(channel.id),
+			});
+			if self.selected == Some(channel.id) {
+				self.selected = None;
+			}
+		}
 		if self.handle_private_message_event(&envelope.event) {
 			return;
 		}
@@ -2870,6 +2917,7 @@ impl State {
 		if matches!(envelope.event, Event::Ready { .. } | Event::Resync) {
 			self.startup_warnings = Default::default();
 			self.failure_detail = None;
+			self.failure_report = None;
 		}
 		if matches!(envelope.event, Event::Resync) {
 			self.read_state.reset();
@@ -2960,7 +3008,9 @@ impl State {
 				|| !matches!(channel.kind, 0 | 2 | 4 | 5 | 13..=16)
 				|| !channel.guild.is_some_and(|guild| {
 					guild.0 != 0 && self.guilds.iter().any(|known| known.id == guild)
-				}) || self.channel(channel.id).is_some())
+				}) || self
+				.channel(channel.id)
+				.is_some_and(|old| !old.obfuscated || old.guild != channel.guild))
 		{
 			return;
 		}
@@ -3109,6 +3159,7 @@ impl State {
 					| permissions::Event::Member { guild, .. }
 					| permissions::Event::Owner { guild, .. }
 					| permissions::Event::UnavailableGuild(guild)
+					| permissions::Event::TemporarilyUnavailableGuild(guild)
 						if !known(*guild) =>
 					{
 						return;
@@ -3125,6 +3176,15 @@ impl State {
 					}
 					if guild.is_none() {
 						*guild = actual;
+					}
+				}
+				if let permissions::Event::UnavailableGuild(guild)
+				| permissions::Event::TemporarilyUnavailableGuild(guild) = &event
+				{
+					if matches!(&event, permissions::Event::TemporarilyUnavailableGuild(_)) {
+						self.suspend_server_onboarding(*guild);
+					} else {
+						self.forget_server_onboarding(*guild);
 					}
 				}
 				self.server_admin.permissions_changed(&event);
@@ -3779,6 +3839,7 @@ impl State {
 				{
 					self.cancel_history();
 					self.auth = auth::AuthState::Failed;
+					self.reset_onboarding();
 					self.status = "Different account rejected; log out before switching accounts";
 					return;
 				}
@@ -3857,7 +3918,17 @@ impl State {
 				self.channel_list.reset();
 				self.channel_actions.reset();
 				self.server_settings.reset();
-				self.reset_onboarding();
+				if self.freshness != Freshness::Stale
+					&& self.auth == auth::AuthState::Authenticated
+					&& self
+						.user
+						.as_ref()
+						.is_some_and(|previous| previous.id == user.id)
+				{
+					self.reconnect_onboarding(&guilds);
+				} else {
+					self.reset_onboarding();
+				}
 				self.server_admin.reset();
 				self.server_admin.preserve_cancelled_nickname();
 				self.server_members_shortcuts.clear();
@@ -4308,6 +4379,7 @@ impl State {
 			}
 			Event::FailureDetail(detail) => {
 				self.failure_detail = Some(detail);
+				self.failure_report = None;
 				Ok(())
 			}
 			Event::Disconnected => {
@@ -5143,6 +5215,7 @@ mod tests {
 					recipients: vec![],
 					last_message: None,
 					icon: None,
+					obfuscated: false,
 					member_list_id: None,
 					message_count: None,
 					user_limit: None,
@@ -5160,6 +5233,7 @@ mod tests {
 					recipients: vec![],
 					last_message: None,
 					icon: None,
+					obfuscated: false,
 					member_list_id: None,
 					message_count: None,
 					user_limit: None,
@@ -5177,6 +5251,7 @@ mod tests {
 					recipients: vec![],
 					last_message: None,
 					icon: None,
+					obfuscated: false,
 					member_list_id: None,
 					message_count: None,
 					user_limit: None,
@@ -5249,6 +5324,7 @@ mod tests {
 				recipients: vec![],
 				last_message: None,
 				icon: None,
+				obfuscated: false,
 				member_list_id: None,
 				tags: None,
 				message_count: None,
@@ -5335,6 +5411,7 @@ mod tests {
 				recipients: vec![],
 				last_message: None,
 				icon: None,
+				obfuscated: false,
 				member_list_id: None,
 				tags: None,
 				message_count: None,
@@ -5392,6 +5469,7 @@ mod tests {
 				recipients: vec![],
 				last_message: None,
 				icon: None,
+				obfuscated: false,
 				member_list_id: None,
 				tags: None,
 				message_count: None,
@@ -5523,6 +5601,7 @@ mod tests {
 				recipients: vec![],
 				last_message: None,
 				icon: None,
+				obfuscated: false,
 				member_list_id: None,
 				tags: None,
 				message_count: None,
@@ -5665,6 +5744,7 @@ mod tests {
 						recipients: vec![],
 						last_message: None,
 						icon: None,
+						obfuscated: false,
 						member_list_id: None,
 						tags: None,
 						message_count: None,
@@ -5886,6 +5966,7 @@ mod tests {
 				recipients: vec![],
 				last_message: Some(Id(80)),
 				icon: None,
+				obfuscated: false,
 				member_list_id: Some("known-list".into()),
 				tags: None,
 				message_count: None,
@@ -5918,6 +5999,7 @@ mod tests {
 				position: 0,
 				last_message: None,
 				icon: None,
+				obfuscated: false,
 				member_list_id: None,
 				tags: None,
 				message_count: None,
@@ -5932,6 +6014,7 @@ mod tests {
 				&mut state,
 				Event::ChannelChanged(ChannelPatch {
 					user_limit: Patch::Absent,
+					obfuscated: Patch::Absent,
 					slowmode: Patch::Absent,
 					icon: model::Patch::Absent,
 					id: Id(1),
@@ -5956,6 +6039,7 @@ mod tests {
 				&mut state,
 				Event::ChannelChanged(ChannelPatch {
 					user_limit: Patch::Absent,
+					obfuscated: Patch::Absent,
 					slowmode: Patch::Absent,
 					icon: model::Patch::Absent,
 					id: Id(1),
@@ -6075,6 +6159,7 @@ mod tests {
 				recipients: vec![],
 				last_message: None,
 				icon: None,
+				obfuscated: false,
 				member_list_id: None,
 				tags: None,
 				message_count: None,
@@ -6173,6 +6258,16 @@ mod tests {
 			}),
 		);
 		assert_eq!(state.timeline.get(id).unwrap().content, original_content);
+		assert!(state.timeline.get(id).unwrap().reactions.is_none());
+		assert!(
+			state
+				.reactions
+				.display(state.timeline.get(id).unwrap())
+				.is_some()
+		);
+		assert!(state.can_react(id, None, true));
+		assert!(!state.can_react(id, Some(&emoji), true));
+		assert!(state.prepare_reaction(id, emoji.clone()).is_none());
 		let Command::Reactions(R::Read { request, .. }) = state.next_reaction_read().unwrap()
 		else {
 			panic!()
@@ -6555,6 +6650,7 @@ mod tests {
 				kind: 0,
 				recipients: vec![],
 				icon: None,
+				obfuscated: false,
 				member_list_id: None,
 				tags: None,
 				message_count: None,
@@ -6567,6 +6663,7 @@ mod tests {
 				&mut state,
 				Event::ChannelChanged(ChannelPatch {
 					user_limit: Patch::Absent,
+					obfuscated: Patch::Absent,
 					slowmode: Patch::Absent,
 					icon: model::Patch::Absent,
 					last_message: model::Patch::Absent,
@@ -6590,6 +6687,7 @@ mod tests {
 				&mut state,
 				Event::ChannelChanged(ChannelPatch {
 					user_limit: Patch::Absent,
+					obfuscated: Patch::Absent,
 					slowmode: Patch::Absent,
 					icon: model::Patch::Absent,
 					last_message: model::Patch::Absent,
@@ -6606,6 +6704,16 @@ mod tests {
 			assert!(state.selected.is_none());
 			assert!(!state.history_pending);
 			assert!(state.select(Id(2)).is_none());
+			let original = state.channels[0].clone();
+			apply(
+				&mut state,
+				Event::ChannelCreated(Channel::hidden_stub(Id(2), Id(1), 4, None, 0)),
+			);
+			assert!(state.channels[0].obfuscated && !state.can_view(Id(2)));
+			assert!(!state.permissions.channels.contains_key(&Id(2)));
+			apply(&mut state, Event::ChannelRestored(original));
+			assert!(!state.channels[0].obfuscated);
+			assert!(!state.can_view(Id(2)));
 			apply(&mut state, Event::Unavailable(Id(2)));
 			assert!(state.channels.is_empty());
 			for id in 1..=MAX_NAV + 1 {
@@ -6623,6 +6731,7 @@ mod tests {
 						kind: 4,
 						recipients: vec![],
 						icon: None,
+						obfuscated: false,
 						member_list_id: None,
 						tags: None,
 						message_count: None,
@@ -6651,6 +6760,7 @@ mod tests {
 					recipients: vec![],
 					last_message: None,
 					icon: None,
+					obfuscated: false,
 					member_list_id: None,
 					tags: None,
 					message_count: None,
@@ -6845,6 +6955,7 @@ mod tests {
 				kind: 1,
 				recipients: vec![user.clone()],
 				icon: None,
+				obfuscated: false,
 				member_list_id: None,
 				tags: None,
 				message_count: None,
@@ -6988,6 +7099,7 @@ mod tests {
 			recipients: vec![],
 			last_message: None,
 			icon: None,
+			obfuscated: false,
 			member_list_id: None,
 			tags: None,
 			message_count: None,
@@ -7088,6 +7200,7 @@ mod tests {
 				recipients: vec![],
 				last_message: None,
 				icon: None,
+				obfuscated: false,
 				owner: None,
 				member_list_id: None,
 				tags: None,
@@ -7247,6 +7360,7 @@ mod tests {
 						kind: 1,
 						recipients: vec![],
 						icon: None,
+						obfuscated: false,
 						member_list_id: None,
 						tags: None,
 						message_count: None,

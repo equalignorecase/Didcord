@@ -82,6 +82,7 @@ mod tests {
 		let mut playout = Playout::default();
 		for _ in 0..3 {
 			send.send(PlaybackFrame {
+				monitor_tick: None,
 				samples: [0.8; 960],
 				presentation: Some(clock.stamp(std::time::Instant::now())),
 				mixed: false,

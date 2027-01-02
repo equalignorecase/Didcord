@@ -222,7 +222,7 @@ impl Lane {
 pub struct Source(Arc<str>);
 
 impl Source {
-	fn canonical(raw: &str) -> Option<Self> {
+	pub(crate) fn canonical(raw: &str) -> Option<Self> {
 		if raw.len() > MAX_SOURCE {
 			return None;
 		}
@@ -993,13 +993,6 @@ pub fn is_motion_video(url: &str) -> bool {
 	})
 }
 
-/// Whether the media worker may fetch this clip, mirroring its motion-video rule.
-fn fetchable_clip(url: &str) -> bool {
-	model::valid_discord_media_url(url)
-		|| model::valid_gif_url(url)
-		|| model::valid_gif_video_source(url)
-}
-
 fn pick(media: &model::EmbedMedia, animate: bool) -> Option<(&str, bool)> {
 	fn path(url: &str) -> &str {
 		url.split('?').next().unwrap_or(url)
@@ -1016,22 +1009,28 @@ fn pick(media: &model::EmbedMedia, animate: bool) -> Option<(&str, bool)> {
 	if let Some(video) = candidates
 		.into_iter()
 		.flatten()
-		.filter(|url| is_motion_video(url))
-		.min_by_key(|url| u8::from(!fetchable_clip(url)))
+		.find(|url| crate::media_proxy::is_clip_source(url))
 	{
 		return Some((video, animate));
 	}
 	let original_gif = media.url.as_deref().filter(|url| {
 		let p = path(url);
 		animate
-			&& (model::valid_gif_url(url)
+			&& crate::media_proxy::is_preview_source(url)
+			&& (crate::media_proxy::provider_image(url)
 				|| url.starts_with("https://cdn.discordapp.com/")
 				|| url.starts_with("https://media.discordapp.net/"))
 			&& (p.ends_with(".gif") || p.ends_with(".webp"))
 	});
 	let raw = original_gif
-		.or(media.proxy_url.as_deref())
-		.or(media.url.as_deref())?;
+		.or(media
+			.proxy_url
+			.as_deref()
+			.filter(|url| !is_motion_video(url) && crate::media_proxy::is_preview_source(url)))
+		.or(media
+			.url
+			.as_deref()
+			.filter(|url| !is_motion_video(url) && crate::media_proxy::is_preview_source(url)))?;
 	let may_animate = animate
 		&& path(raw).rsplit_once('.').is_some_and(|(_, extension)| {
 			extension.eq_ignore_ascii_case("gif") || extension.eq_ignore_ascii_case("webp")
@@ -1047,7 +1046,7 @@ mod retention_tests {
 	fn pick_prefers_playable_webp_over_still_proxy() {
 		let media = model::EmbedMedia {
 			url: Some("https://static.klipy.com/ii/synthetic/a1.webp".into()),
-			proxy_url: Some("https://images-ext-1.discordapp.net/external/xyz/still.png".into()),
+			proxy_url: Some("https://images-ext-1.discordapp.net/external/synthetic-proxy-hash/https/static.klipy.com/still.png".into()),
 			width: 320,
 			height: 240,
 			..Default::default()
@@ -1055,6 +1054,25 @@ mod retention_tests {
 		let picked = pick(&media, true).expect("playable webp selected");
 		assert_eq!(picked.0, "https://static.klipy.com/ii/synthetic/a1.webp");
 		assert!(picked.1);
+		let forwarded = model::EmbedMedia {
+			url: Some("https://cdn.discordapp.com/attachments/1/2/3/clip.mp4?hm=signed".into()),
+			proxy_url: None,
+			..media
+		};
+		assert_eq!(
+			pick(&forwarded, true),
+			forwarded.url.as_deref().map(|url| (url, true))
+		);
+		for malformed in [
+			"https://cdn.discordapp.com/attachments/1/not-an-id/3/clip.mp4",
+			"https://cdn.discordapp.com/attachments/1/2/3/4/clip.mp4",
+		] {
+			let invalid = model::EmbedMedia {
+				url: Some(malformed.into()),
+				..forwarded.clone()
+			};
+			assert_eq!(pick(&invalid, true), None);
+		}
 	}
 
 	fn load(library: &mut MediaLibrary, ctx: &egui::Context, index: usize) -> Rendition {
@@ -1090,7 +1108,7 @@ mod retention_tests {
 		let clip = model::EmbedMedia {
 			url: Some("https://www.example.org/reels/synthetic/clip.mp4".into()),
 			proxy_url: Some(
-				"https://images-ext-1.discordapp.net/external/synthetic/https/www.example.org/reels/synthetic/clip.mp4"
+				"https://images-ext-1.discordapp.net/external/synthetic-proxy-hash/https/www.example.org/reels/synthetic/clip.mp4"
 					.into(),
 			),
 			width: 640,
@@ -1106,6 +1124,21 @@ mod retention_tests {
 			clip.proxy_url.as_deref().map(|url| (url, false)),
 			"A still of a clip is its first frame"
 		);
+		let rejected = model::EmbedMedia {
+			proxy_url: None,
+			..clip.clone()
+		};
+		for animate in [false, true] {
+			assert_eq!(pick(&rejected, animate), None);
+			let with_poster = model::EmbedMedia {
+				proxy_url: Some("https://media.discordapp.net/attachments/1/2/poster.png".into()),
+				..rejected.clone()
+			};
+			assert_eq!(
+				pick(&with_poster, animate),
+				with_poster.proxy_url.as_deref().map(|url| (url, false))
+			);
+		}
 		let attachment = model::EmbedMedia {
 			url: Some("https://cdn.discordapp.com/attachments/1/2/clip.mp4".into()),
 			proxy_url: clip.proxy_url.clone(),
@@ -1257,7 +1290,7 @@ impl Avatars {
 			..Default::default()
 		};
 		!matches!(
-			self.paint_media(ui, &media, rect, native, demo, Surface::Tile),
+			self.paint_media(ui, &media, None, rect, native, demo, Surface::Tile),
 			Quality::Placeholder { .. }
 		)
 	}
@@ -1301,6 +1334,20 @@ impl Avatars {
 		demo: bool,
 		surface: Surface,
 	) -> Shown {
+		self.show_media_with(ui, media, None, max_size, demo, surface)
+	}
+
+	/// Like `show_media`, with `fallback` contributing cached stills only while the primary
+	/// source loads.
+	pub(crate) fn show_media_with(
+		&mut self,
+		ui: &mut egui::Ui,
+		media: &model::EmbedMedia,
+		fallback: Option<&model::EmbedMedia>,
+		max_size: egui::Vec2,
+		demo: bool,
+		surface: Surface,
+	) -> Shown {
 		let viewer = surface == Surface::Viewer;
 		let bound = surface.point_limit();
 		let max_size = egui::vec2(
@@ -1328,7 +1375,7 @@ impl Avatars {
 		};
 		let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
 		let quality = if ui.is_rect_visible(rect) {
-			self.paint_media(ui, media, rect, native, demo, surface)
+			self.paint_media(ui, media, fallback, rect, native, demo, surface)
 		} else {
 			Quality::Placeholder { failed: false }
 		};
@@ -1460,10 +1507,12 @@ impl Avatars {
 		false
 	}
 
+	#[allow(clippy::too_many_arguments)]
 	fn paint_media(
 		&mut self,
 		ui: &mut egui::Ui,
 		media: &model::EmbedMedia,
+		fallback: Option<&model::EmbedMedia>,
 		rect: egui::Rect,
 		native: Option<[u32; 2]>,
 		demo: bool,
@@ -1531,16 +1580,59 @@ impl Avatars {
 				.slot(&source)
 				.record(want.motion, want.size, Attempt::Pending);
 		}
-		let mut texture = |index| {
+		let mut base = choice.base.and_then(|index| {
 			self.media
 				.texture(&source, index, ui.ctx(), playing, lane, pass)
-		};
-		let base = choice.base.and_then(&mut texture);
-		let fade = choice
-			.fade
-			.and_then(|(index, progress)| Some((texture(index)?, progress)));
+		});
+		let mut quality = choice.quality;
+		// A different admitted moving source may still be loading. Reuse already
+		// decoded opening textures without requesting another source or replacing the
+		// primary request. Prefer the same display order as a normal still.
+		if base.is_none()
+			&& let Some(fallback) = fallback
+		{
+			for raw in [fallback.proxy_url.as_deref(), fallback.url.as_deref()]
+				.into_iter()
+				.flatten()
+			{
+				if !crate::media_proxy::is_preview_source(raw) {
+					continue;
+				}
+				let Some(fallback_source) = self.media.source(raw) else {
+					continue;
+				};
+				if fallback_source == source {
+					continue;
+				}
+				let index = self.media.slots.get(&fallback_source).and_then(|slot| {
+					choose(slot, Motion::Still, size, now)
+						.base
+						.or_else(|| choose(slot, Motion::Animated, size, now).base)
+				});
+				if let Some(index) = index {
+					base =
+						self.media
+							.texture(&fallback_source, index, ui.ctx(), playing, lane, pass);
+					if base.is_some() {
+						quality = if matches!(quality, Quality::Placeholder { failed: true }) {
+							Quality::Degraded
+						} else {
+							Quality::Upgrading
+						};
+						break;
+					}
+				}
+			}
+		}
+		let fade = choice.fade.and_then(|(index, progress)| {
+			Some((
+				self.media
+					.texture(&source, index, ui.ctx(), playing, lane, pass)?,
+				progress,
+			))
+		});
 		let loading = matches!(
-			choice.quality,
+			quality,
 			Quality::Upgrading | Quality::Placeholder { failed: false }
 		);
 		let dim = match fade {
@@ -1587,7 +1679,7 @@ impl Avatars {
 			);
 			ui.ctx().request_repaint();
 		}
-		choice.quality
+		quality
 	}
 
 	#[allow(clippy::too_many_arguments)]

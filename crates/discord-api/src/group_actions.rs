@@ -102,6 +102,7 @@ impl DiscordApi {
 		};
 		Ok(Some(ChannelPatch {
 			user_limit: Patch::Absent,
+			obfuscated: Patch::Absent,
 			slowmode: Patch::Absent,
 			id: channel,
 			name,

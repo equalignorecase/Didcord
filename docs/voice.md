@@ -520,13 +520,13 @@ not establish production readiness or superiority over Discord's processing.
 
 ## Screen sharing
 
-In a connected call, select **Share your screen**, choose a display/window, then a resolution and frame rate, cursor visibility and optional **Share system audio**, then select **Share screen**. The screen button changes to **Stop sharing** while starting/sharing; it also remains available in the compact call controls. Call microphone controls remain independent. All presets are selectable without Nitro, but Discord acceptance and sustained frame rate are not guaranteed.
+In a connected call, select **Share your screen**, choose a display/window, then a resolution and frame rate, cursor visibility and optional **Share system audio**, then select **Share screen**. The screen button changes to **Stop sharing** while starting/sharing; it also remains available in the compact call controls. Call microphone controls remain independent. The choices stop at what Discord lists for the account and the server: 720p at 30 fps, 720p at 60 fps in a server with Boost level 1, 1080p at 60 fps from level 2 or with Nitro Classic, and 2160p or Source at 60 fps with Nitro. Nitro Basic raises private calls to 1080p at 60 fps. Sustained frame rate is not guaranteed.
 
 Starting this device's share plays Discord's screen-share cue. Selecting **Stop sharing** plays the stop cue. Ending the share by leaving the call or logging out does not. The single screen-share sound switch governs both cues.
 
-Like Discord, the quality row offers every choice, smallest first: 480p (854×480), 720p (1280×720), 1080p (1920×1080), 1440p (2560×1440), 2160p (3840×2160), and Source. A preset is an upper bound: a source that fits inside it keeps its native size, rounded down to even pixels, and is never upscaled; a larger source is scaled into the preset. Source is the native size, limited to 3840×2160. The Linux portal picks its display only after Share, so the choice is sent as a bound and the capture worker narrows it to the picked stream's pixel size. The portal's optional `size` is only a first guess, because it is in logical coordinates and xdg-desktop-portal-hyprland omits it; the `pipewiresrc` negotiated caps decide, and the worker reopens the same encoder at the fitted size. A shared window that is resized is re-fitted once its new size holds for 500 ms, so a smaller window is not upscaled. An encoder that fails on the provisional bound before the size is known is retried at the fitted size rather than skipped. Other sources of unknown size (the macOS picker, the whole X11 desktop) keep 1080p, 720p, and 480p without Source. Frame rate is 15, 30, or 60. 90 and 120 appear only when that monitor's refresh rate is at least 90 Hz or 120 Hz. Windows reads the refresh rate with the current display mode. macOS and the Linux portal do not report it, so those paths keep 15/30/60.
+Like Discord, the quality row offers these choices, smallest first: 480p (854×480), 720p (1280×720), 1080p (1920×1080), 1440p (2560×1440), 2160p (3840×2160), and Source, within the plan and server limit. A preset is an upper bound: a source that fits inside it keeps its native size, rounded down to even pixels, and is never upscaled; a larger source is scaled into the preset. Source is the native size, limited to 3840×2160. The Linux portal picks its display only after Share, so the choice is sent as a bound and the capture worker narrows it to the picked stream's pixel size. The portal's optional `size` is only a first guess, because it is in logical coordinates and xdg-desktop-portal-hyprland omits it; the `pipewiresrc` negotiated caps decide, and the worker reopens the same encoder at the fitted size. A shared window that is resized is re-fitted once its new size holds for 500 ms, so a smaller window is not upscaled. An encoder that fails on the provisional bound before the size is known is retried at the fitted size rather than skipped. Other sources of unknown size (the macOS picker, the whole X11 desktop) keep 1080p, 720p, and 480p without Source. Frame rate is 15, 30, or 60. 90 and 120 are not offered, because no Discord plan includes them.
 
-Target bitrate is 2 Mbps at 480p, 4 Mbps at 720p, and 8 Mbps at 1080p for 15 and 30 fps. 60 fps doubles that, 90 fps triples it, and 120 fps quadruples it, with a ceiling of 16 Mbps. Above 1080p the 8 Mbps base scales with pixel count, up to 12 Mbps before the frame-rate multiplier; 2160p uses a 16 Mbps base. Encoder support for these sizes depends on the installed hardware and plugins, and the software fallback costs substantially more CPU.
+Target bitrate is 2 Mbps at 480p, 4 Mbps at 720p, and 8 Mbps at 1080p for 15 and 30 fps. 60 fps doubles that, with a ceiling of 16 Mbps. Above 1080p the 8 Mbps base scales with pixel count, up to 12 Mbps before the frame-rate multiplier; 2160p uses a 16 Mbps base. Encoder support for these sizes depends on the installed hardware and plugins, and the software fallback costs substantially more CPU.
 
 Capture uses macOS 14+ ScreenCaptureKit or Windows Graphics Capture. On macOS,
 Share Screen offers the native `SCContentSharingPicker` to choose one display or
@@ -898,6 +898,8 @@ TU-aligned native buffers additionally start with an empty temporal delimiter OB
 RTP senders normally omit that OBU; it is restored only after DAVE authentication,
 without changing authenticated wire framing or duplicating an existing leading delimiter.
 The two-byte delimiter remains inside the existing AU byte bound.
+GStreamer's `dav1ddec` disables the deblocking, CDEF and restoration filters by default. AV1
+predicts from filtered pictures, so Didcord enables all three to keep references exact.
 Neither RTP nor codec syntax can bypass transport/DAVE or keyframe gates. AU size,
 packet repair, playback queues and presentation tags retain their existing bounds.
 Each RTP packet has at most 64 OBU elements and each frame at most 256 OBUs. Reassembly
@@ -908,8 +910,8 @@ estimate is introduced. Codec preference does not promise a particular delivered
 Numeric `av1_packets`, `av1_frames` and `session_av1` distinguish admitted packets,
 decrypted frames and outgoing session-selection announcements, as for HEVC/H.264.
 
-Live H.264/H.265 reception accepts up to 4K (3840×2160), including 1440p and portrait/ultrawide
-pictures within the same pixel and per-side bounds. The original 1080p cap was introduced
+Live reception accepts up to 4K (3840×2160) worth of pixels with sides up to 7680, including
+1440p, portrait and ultrawide pictures such as 5120×1440. The original 1080p cap was introduced
 with the first RGBA receiver (`b0f57be`); its history identifies a frame-allocation bound,
 not a demonstrated decoder or protocol limit. Live output now uses native planar YUV and
 GPU conversion. Inline attachment playback and sending presets keep their own existing
@@ -931,7 +933,7 @@ HEVC reassembly implements RFC 7798 single NAL, aggregation and fragmentation pa
 for a single layer without DONL, as used by WebRTC. Transport authentication precedes
 packet routing; DAVE authentication precedes NAL inspection and native decoding. Keyframe detection recognizes IRAP types 16–21; a new
 HEVC decoder requires VPS/SPS/PPS with a recovery picture. SPS dimensions and bit depth
-are checked before native submission (8/10-bit 4:2:0, at most 3840×2160 visible pixels within a 3840-pixel square,
+are checked before native submission (8/10-bit 4:2:0, at most 3840×2160 worth of visible pixels with sides up to 7680,
 with bounded coding-block padding). Incoming codec selection uses each authenticated
 packet's advertised payload assignment independently per source. The session description's
 `video_codec` is an outgoing selection and does not filter received formats. Forward primary
@@ -1236,7 +1238,12 @@ input meter and local playback through the selected speaker. Use headphones to a
 The preview shares native device selection, microphone gain, speaker volume and the
 selected processing profile with calls. It opens no Discord transport and records nothing. Opening settings
 alone never opens streams. Leaving the voice settings page, joining a call, logout and exit
-stop the preview. Testing is disabled during calls and in offline demo mode.
+stop the preview. During a connected call, Start testing explicitly monitors the already
+processed, permitted microphone through the existing speaker stream. It does not create a
+second capture stream or transmit a second copy. The echo canceller receives actual speaker
+output, so monitoring can indirectly affect processed outgoing audio. Closing settings,
+muting, deafening, losing the microphone, changing devices or changing calls stops monitoring; it does not
+resume automatically. Testing remains disabled in offline demo mode.
 The existing eight-frame rings bound loopback PCM; meter state is one atomic value and is not
 persisted. The meter is measured before the sensitivity gate; playback follows the gate.
 `cargo run --locked -p didcord --features demo -- --demo --demo-check-mic-preview`

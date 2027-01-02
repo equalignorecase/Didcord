@@ -1,6 +1,7 @@
 //! Bounded capture/scale/encode pipeline; also exercised with an offline video source.
 use super::{MAX_ENCODED_BYTES, MAX_RAW_BYTES, RawFrame, Settings};
 use ::gstreamer as gst;
+use client_core::screen::VaScaling;
 use gst::prelude::*;
 use gstreamer_app as app;
 use gstreamer_video::{self as video, VideoFrameExt};
@@ -101,8 +102,51 @@ impl Mode {
 	}
 }
 
+/// READY opens the actual scaler's VA display, before any frames or caps negotiation.
+/// Return whether the AMD workaround is active, not just whether the device is AMD.
+fn configure_va_borders(
+	bin: &gst::Bin,
+	scaling: VaScaling,
+	vendor: impl FnOnce(&gst::Element) -> Option<String>,
+) -> Result<bool, &'static str> {
+	let scaler = bin.by_name("va-scale").ok_or(UNAVAILABLE)?;
+	let amd = vendor(&scaler).is_some_and(|id| id.trim() == "0x1002");
+	let two_pass = if amd {
+		!scaling.amd_single_pass
+	} else {
+		scaling.force_non_amd
+	};
+	if diagnostics_enabled() {
+		eprintln!("[Didcord voice screen] VA two-pass scaling: {two_pass}");
+	}
+	if !two_pass {
+		return Ok(false);
+	}
+	// Zeroed padding (Mesa radeonsi) is green in NV12 but black in RGB. Keep
+	// the original output caps and insert a borderless conversion on the same GPU.
+	let output = bin.by_name("va-output").ok_or(UNAVAILABLE)?;
+	let mut rgb = output.property::<gst::Caps>("caps");
+	// Intel can expose BGRx in system memory but only RGBx in VA memory.
+	rgb.make_mut()
+		.set("format", gst::List::new(["BGRx", "RGBx", "BGRA", "RGBA"]));
+	let convert = scaler
+		.factory()
+		.ok_or(UNAVAILABLE)?
+		.create()
+		.build()
+		.map_err(|_| UNAVAILABLE)?;
+	bin.add(&convert).map_err(|_| UNAVAILABLE)?;
+	scaler.unlink(&output);
+	scaler
+		.link_filtered(&convert, &rgb)
+		.map_err(|_| UNAVAILABLE)?;
+	convert.link(&output).map_err(|_| UNAVAILABLE)?;
+	Ok(amd)
+}
+
 pub(super) struct Capture {
 	pipeline: gst::Pipeline,
+	pub amd_border_safe: bool,
 	pub frames: app::AppSink,
 	pub preview: app::AppSink,
 	failed: Arc<AtomicBool>,
@@ -142,7 +186,7 @@ impl Capture {
 		let (scale, preview_scale) = match mode {
 			Mode::Va => (
 				format!(
-					"vapostproc add-borders=true ! video/x-raw(memory:VAMemory),format=NV12,{size}"
+					"vapostproc name=va-scale add-borders=true ! capsfilter name=va-output caps=\"video/x-raw(memory:VAMemory),format=NV12,{size}\""
 				),
 				format!("vapostproc add-borders=true ! video/x-raw,format=BGRA,{preview_size}"),
 			),
@@ -211,6 +255,9 @@ impl Capture {
 			appsink name=preview sync=false async=false max-buffers=1 drop=true enable-last-sample=false wait-on-eos=false",
 			settings.fps, settings.fps
 		);
+		if diagnostics_enabled() {
+			eprintln!("[Didcord voice screen] pipeline: {description}");
+		}
 		let bin = gst::parse::bin_from_description(&description, true).map_err(|_| UNAVAILABLE)?;
 		let pipeline = gst::Pipeline::new();
 		// pipewiresrc's clock never advances on some portals (xdg-desktop-portal-hyprland),
@@ -223,6 +270,7 @@ impl Capture {
 			let failed = failed.clone();
 			let changed = changed.clone();
 			move |_, message| {
+				log_bus_message(message);
 				if matches!(
 					message.view(),
 					gst::MessageView::Error(_) | gst::MessageView::Eos(_)
@@ -230,7 +278,8 @@ impl Capture {
 					failed.store(true, Ordering::Release);
 					changed.notify_one();
 				}
-				// Do not retain bus messages or expose native error text/source names.
+				// Do not retain bus messages; native text is only printed by the
+				// diagnostics logger below.
 				gst::BusSyncReply::Drop
 			}
 		});
@@ -296,14 +345,23 @@ impl Capture {
 				}
 				gst::PadProbeReturn::Ok
 			});
-		let capture = Self {
+		let mut capture = Self {
 			pipeline,
+			amd_border_safe: false,
 			frames,
 			preview,
 			failed,
 			changed,
 			preview_gate,
 		};
+		if mode == Mode::Va {
+			capture
+				.pipeline
+				.set_state(gst::State::Ready)
+				.map_err(|_| UNAVAILABLE)?;
+			capture.amd_border_safe =
+				configure_va_borders(&bin, settings.va_scaling, super::linux::va_vendor)?;
+		}
 		capture
 			.pipeline
 			.set_state(gst::State::Playing)
@@ -399,6 +457,84 @@ fn bound(pad: &gst::Pad, bytes: usize, failed: Arc<AtomicBool>) {
 			gst::PadProbeReturn::Ok
 		}
 	});
+}
+
+/// READY opens the actual scaler's VA display, before any frames or caps negotiation.
+/// Return whether the AMD workaround is active, not just whether the device is AMD.
+fn configure_va_borders(
+	bin: &gst::Bin,
+	scaling: VaScaling,
+	vendor: impl FnOnce(&gst::Element) -> Option<String>,
+) -> Result<bool, &'static str> {
+	let scaler = bin.by_name("va-scale").ok_or(UNAVAILABLE)?;
+	let amd = vendor(&scaler).is_some_and(|id| id.trim() == "0x1002");
+	let two_pass = if amd {
+		!scaling.amd_single_pass
+	} else {
+		scaling.force_non_amd
+	};
+	if diagnostics_enabled() {
+		eprintln!("[Didcord voice screen] VA two-pass scaling: {two_pass}");
+	}
+	if !two_pass {
+		return Ok(false);
+	}
+	// Zeroed padding (Mesa radeonsi) is green in NV12 but black in RGB. Keep
+	// the original output caps and insert a borderless conversion on the same GPU.
+	let output = bin.by_name("va-output").ok_or(UNAVAILABLE)?;
+	let mut rgb = output.property::<gst::Caps>("caps");
+	// Intel can expose BGRx in system memory but only RGBx in VA memory.
+	rgb.make_mut()
+		.set("format", gst::List::new(["BGRx", "RGBx", "BGRA", "RGBA"]));
+	let convert = scaler
+		.factory()
+		.ok_or(UNAVAILABLE)?
+		.create()
+		.build()
+		.map_err(|_| UNAVAILABLE)?;
+	bin.add(&convert).map_err(|_| UNAVAILABLE)?;
+	scaler.unlink(&output);
+	scaler
+		.link_filtered(&convert, &rgb)
+		.map_err(|_| UNAVAILABLE)?;
+	convert.link(&output).map_err(|_| UNAVAILABLE)?;
+	Ok(amd)
+}
+
+/// Log bus errors, warnings and EOS when diagnostics are enabled. The sync
+/// handler still drops every message, so native text is only printed by `DIDCORD_VOICE_DIAGNOSTICS=1`.
+fn diagnostics_enabled() -> bool {
+	std::env::var_os("DIDCORD_VOICE_DIAGNOSTICS").is_some_and(|value| value == "1")
+}
+
+fn log_bus_message(message: &gst::Message) {
+	if !diagnostics_enabled() {
+		return;
+	}
+	let source = message
+		.src()
+		.map(|src| src.property::<String>("name"))
+		.unwrap_or_else(|| "unknown".to_owned());
+	match message.view() {
+		gst::MessageView::Error(error) => eprintln!(
+			"[Didcord voice screen] {source} error: {} ({})",
+			error.error(),
+			error
+				.debug()
+				.map(|debug| debug.to_string())
+				.unwrap_or_default(),
+		),
+		gst::MessageView::Warning(warning) => eprintln!(
+			"[Didcord voice screen] {source} warning: {} ({})",
+			warning.error(),
+			warning
+				.debug()
+				.map(|debug| debug.to_string())
+				.unwrap_or_default(),
+		),
+		gst::MessageView::Eos(_) => eprintln!("[Didcord voice screen] {source} eos"),
+		_ => {}
+	}
 }
 
 pub(super) fn raw(sample: &gst::Sample) -> Result<RawFrame, &'static str> {
@@ -520,6 +656,7 @@ mod tests {
 			height: 720,
 			fps: 30,
 			cursor: true,
+			va_scaling: Default::default(),
 			audio: false,
 		};
 		Capture::new(
@@ -622,6 +759,7 @@ mod tests {
 				height,
 				fps: 30,
 				cursor: false,
+				va_scaling: Default::default(),
 				audio: false,
 			};
 			if !settings.valid() {

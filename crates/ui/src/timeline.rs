@@ -178,9 +178,20 @@ pub struct TimelineView {
 	pub(super) video: crate::video::VideoUi,
 	pub(super) opening: Option<String>,
 	pub(super) browser_opening: Option<String>,
-	/// The translation link whose message text was cut to fit. It applies only while it is
-	/// still the pending `browser_opening`, so any other link that replaces it drops the notice.
-	pub(super) truncated_translation: Option<String>,
+	preview_target: Option<(Id, Id)>,
+	/// Message translations keyed by message id; session-only, bounded by the UI state.
+	pub(super) translations:
+		std::sync::Arc<BTreeMap<Id, std::sync::Arc<crate::translation::MessageTranslation>>>,
+	/// A message's Translate action requested this frame.
+	pub(super) translate_request: Option<(Id, Id)>,
+	/// Toggle a message between original and translated text.
+	pub(super) translation_toggle: Option<Id>,
+	/// Missing-model popover anchor rect recorded for the row whose Translate
+	/// action produced a Missing result; synced with `translation.missing_prompt`.
+	pub(super) translation_anchor: Option<(Id, egui::Rect)>,
+	pub(super) translation_prompt_message: Option<Id>,
+	/// Download the translation model for one language (raised by the popover).
+	pub(super) translation_download: Option<String>,
 	/// Row whose menu Shift+F10 opened; it stays anchored to the row until it closes, even
 	/// after Shift is released and the More button returns.
 	keyboard_menu_row: Option<Id>,
@@ -517,12 +528,18 @@ pub(crate) fn group_gap(message_density: u8) -> i8 {
 	}
 }
 
-fn reserved_chrome(ui: &egui::Ui, message: &Message, width: f32) -> f32 {
+fn reserved_chrome(ui: &egui::Ui, state: &State, message: &Message, width: f32) -> f32 {
+	// Match the rendered strip, including its retained preview and inert add pill
+	// while a write or refresh is pending.
+	let show_add = state.gateway_connected
+		&& state.freshness == model::Freshness::Fresh
+		&& state.can_read_history(message.channel)
+		&& state.can_react(message.id, None, true);
 	let reactions = crate::reactions::estimated_height(
 		ui,
-		message.reactions.as_deref(),
+		state.reactions.display(message),
 		(width - 88.0).max(40.0),
-		false,
+		show_add,
 	);
 	let components = 40.0 * (message.components.len().min(5) as f32);
 	let stickers = 160.0 * (message.sticker_items.len().min(4) as f32);
@@ -660,6 +677,39 @@ fn timestamp(id: Id) -> time::OffsetDateTime {
 			.expect("snowflake timestamp is in range"),
 	)
 }
+#[derive(Default)]
+pub(crate) struct Coverage {
+	pub readable: bool,
+	pub missing: bool,
+}
+// Unofficial Discord Web message kinds. Only describe the category when
+// the server supplied no readable content. These are not interactive cards.
+fn empty_preview(kind: u8) -> &'static str {
+	match kind {
+		33 => "timeline-preview-integration-added",
+		34 => "timeline-preview-integration-removed",
+		35 => "timeline-preview-referral",
+		40 => "timeline-preview-prompt",
+		41 => "timeline-preview-gift",
+		42 => "timeline-preview-stats",
+		45 => "timeline-preview-voice-invite",
+		47 => "timeline-preview-changelog",
+		48 => "timeline-preview-nitro",
+		49 => "timeline-preview-lobby",
+		50 => "timeline-preview-gift-prompt",
+		51 => "timeline-preview-in-game",
+		52 => "timeline-preview-join-accepted",
+		53 => "timeline-preview-join-declined",
+		54 => "timeline-preview-join-withdrawn",
+		56 => "timeline-preview-wallpaper-set",
+		57 => "timeline-preview-wallpaper-removed",
+		63 => "timeline-preview-emoji-added",
+		64 => "timeline-preview-premium-invite",
+		68 => "timeline-preview-media-mention",
+		69 => "timeline-preview-hub",
+		_ => "timeline-unavailable-content",
+	}
+}
 /// Discord's Nitro boost pink; not part of any theme palette.
 const BOOST: egui::Color32 = egui::Color32::from_rgb(0xff, 0x73, 0xfa);
 /// Gutter glyph and tint for a system message type, mirroring Discord's system rows.
@@ -686,7 +736,7 @@ fn system_icon(kind: u8, colors: &crate::design::Palette) -> (crate::icons::Icon
 		67 => (Icon::Check, colors.positive),
 		25 | 26 | 32 => (Icon::Crown, colors.warning),
 		44 => (Icon::ShoppingCart, colors.accent),
-		46 => (Icon::ChartBar, colors.muted),
+		46 | 69 => (Icon::ChartBar, colors.muted),
 		_ => (Icon::Help, colors.muted),
 	}
 }
@@ -1469,9 +1519,26 @@ fn dm_intro(
 
 /// Main and thread-starter rows share the same opt-in presentation filter. Ignored authors are
 /// included only when the primary blocked filter is enabled, matching the dependent Chat control.
-fn message_visible(state: &State, author: Id, hide_blocked: bool, hide_ignored: bool) -> bool {
-	!(hide_blocked && state.user_blocked(author) == Some(true))
-		&& !(hide_blocked && hide_ignored && state.user_ignored(author) == Some(true))
+fn message_visible(
+	state: &State,
+	message: &Message,
+	hide_blocked: bool,
+	hide_ignored: bool,
+) -> bool {
+	!hide_blocked
+		|| participants(message).all(|author| {
+			state.user_blocked(author) != Some(true)
+				&& (!hide_ignored || state.user_ignored(author) != Some(true))
+		})
+}
+fn participants(message: &Message) -> impl Iterator<Item = Id> + '_ {
+	std::iter::once(message.author.id).chain(
+		message
+			.extra_content
+			.hub
+			.iter()
+			.flat_map(|h| h.participants()),
+	)
 }
 
 /// Loaded and private (ephemeral) messages of the selected conversation in id order. The
@@ -1498,7 +1565,7 @@ fn display_rows<'a>(
 		(Some(_), _) => shared.next(),
 		(None, _) => private.next(),
 	})
-	.filter(move |message| message_visible(state, message.author.id, hide_blocked, hide_ignored))
+	.filter(move |message| message_visible(state, message, hide_blocked, hide_ignored))
 }
 /// A row payload, including retained deleted bodies and private command responses.
 fn display_message(state: &State, id: Id) -> Option<&Message> {
@@ -1638,8 +1705,11 @@ fn row_height_key(
 	boundary: Option<Id>,
 	state: &State,
 	deleted: bool,
+	showing_translation: bool,
 ) -> u64 {
-	row_key(message, previous, boundary, state) ^ u64::from(deleted)
+	row_key(message, previous, boundary, state)
+		^ u64::from(deleted)
+		^ (showing_translation as u64).rotate_left(17)
 }
 fn divider(ui: &mut egui::Ui, label: String, unread: bool, compact: bool) {
 	let colors = crate::design::palette(ui);
@@ -1715,59 +1785,9 @@ fn action_button(ui: &mut egui::Ui, icon: crate::icons::Icon, label: &str) -> eg
 	crate::icons::button_immediate(ui, icon, 28.0, label)
 }
 
-/// Whether Translate has text to send. The URL itself is built only when Translate is
-/// clicked, so hovering a message never serializes its text.
+/// Whether Translate has text to translate. System rows and empty content have no message body.
 fn translatable(message: &Message) -> bool {
-	!crate::i18n::message_text(message).trim().is_empty()
-}
-
-/// Uses the existing reviewed external-link flow; no message text leaves Didcord silently.
-/// Very large messages are bounded before constructing a browser URL; the flag is true when
-/// only the start of the text fits, so the confirmation can say so.
-fn translation_url(message: &Message) -> Option<(String, bool)> {
-	fn candidate(text: &str) -> Option<String> {
-		let mut url = url::Url::parse("https://translate.google.com/").ok()?;
-		url.query_pairs_mut()
-			.append_pair("sl", "auto")
-			.append_pair("tl", "en")
-			.append_pair("op", "translate")
-			.append_pair("text", text);
-		Some(url.into())
-	}
-	let text = crate::i18n::message_text(message);
-	let text = text.trim();
-	if text.is_empty() {
-		return None;
-	}
-	let mut high = text.len().min(2048);
-	while !text.is_char_boundary(high) {
-		high -= 1;
-	}
-	let mut boundaries: Vec<usize> = text
-		.char_indices()
-		.map(|(index, _)| index)
-		.filter(|index| *index <= high)
-		.chain(std::iter::once(high))
-		.collect();
-	boundaries.dedup();
-	high = boundaries.len() - 1;
-	let mut low = 0;
-	while low < high {
-		let middle = (low + high).div_ceil(2);
-		let end = boundaries[middle];
-		if candidate(&text[..end])?.len() <= 2048 {
-			low = middle;
-		} else {
-			high = middle - 1;
-		}
-	}
-	(low > 0).then(|| {
-		let end = boundaries[low];
-		(
-			candidate(&text[..end]).expect("validated translation URL"),
-			end < text.len(),
-		)
-	})
+	message.system_message().is_none() && !message.content.trim().is_empty()
 }
 
 /// One transient confirmation for all direct copy actions; never retains copied text.
@@ -2009,6 +2029,7 @@ fn message_actions(
 	pin: (bool, bool, &mut Option<(Id, Id, bool)>),
 	thread: (bool, &mut Option<(Id, Id)>),
 	forward: (bool, &mut Option<Id>),
+	translate: (bool, &mut Option<(Id, Id)>),
 	edit_history: (bool, &mut Option<Id>),
 	view_reactions: Option<(
 		model::ReactionEmoji,
@@ -2098,6 +2119,14 @@ fn message_actions(
 			.clicked()
 		{
 			*forward.1 = Some(message.id);
+			ui.close();
+		}
+		if translate.0
+			&& ui
+				.button(crate::i18n::translate("timeline-message-actions-translate"))
+				.clicked()
+		{
+			*translate.1 = Some((message.channel, message.id));
 			ui.close();
 		}
 		if can_thread
@@ -2564,6 +2593,19 @@ fn show_system(
 	}
 }
 impl TimelineView {
+	/// Re-measure and re-layout a message row after translation state changed.
+	pub(super) fn invalidate_height(&mut self, id: Id) {
+		self.heights.remove(&id);
+		self.measured_rows.remove(&id);
+		self.revision = u64::MAX;
+	}
+	pub(super) fn invalidate_all_heights(&mut self) {
+		self.heights.clear();
+		self.measured_rows.clear();
+		self.pending_heights.clear();
+		self.revision = u64::MAX;
+	}
+
 	pub(super) fn show_fullscreen_video(&mut self, ctx: &egui::Context, state: &State) -> bool {
 		if self.video.is_fullscreen() {
 			// Runs before the timeline lays out, so the tweak is read directly.
@@ -2587,8 +2629,7 @@ impl TimelineView {
 						})
 						.filter(|message| {
 							state.selected == Some(*channel)
-								&& !(hide_blocked
-									&& state.user_blocked(message.author.id) == Some(true))
+								&& message_visible(state, message, hide_blocked, false)
 								&& message.channel == *channel
 								&& crate::video::holds(message, attachment, origin)
 								&& self.fullscreen_consent(message, attachment, origin)
@@ -2650,6 +2691,21 @@ impl TimelineView {
 	pub(super) fn viewing_latest(&self, channel: Id) -> bool {
 		self.channel == Some(channel) && self.following && self.at_current_latest
 	}
+	/// Revalidate the destination every frame while the confirmation is open.
+	pub(super) fn confirm_preview(&mut self, ctx: &egui::Context, state: &State) {
+		let Some((channel, id)) = self.preview_target else {
+			return;
+		};
+		let mut url = state
+			.channel(channel)
+			.filter(|c| state.can_view(c.id))
+			.and_then(|c| discord_url(c, Some(id)));
+		crate::markdown::confirm_external_link_noting(ctx, &mut url, true, false, true);
+		if url.is_none() {
+			self.preview_target = None;
+		}
+	}
+
 	/// An explicit "Mark unread" starts a new section at the chosen message.
 	pub(super) fn reset_unread_divider(&mut self) {
 		self.unread_boundary = None;
@@ -2856,7 +2912,7 @@ impl TimelineView {
 				},
 				opening: self.opening.take(),
 				browser_opening: self.browser_opening.take(),
-				truncated_translation: self.truncated_translation.take(),
+				translations: self.translations.clone(),
 				pending_viewer: self.pending_viewer.take(),
 				jump: following,
 				leave_read: self.channel.zip(self.seen_latest),
@@ -2971,9 +3027,7 @@ impl TimelineView {
 		let starter = state
 			.thread_starter()
 			.filter(|_| history_complete(state))
-			.filter(|message| {
-				message_visible(state, message.author.id, hide_blocked, hide_ignored)
-			});
+			.filter(|message| message_visible(state, message, hide_blocked, hide_ignored));
 		let starter_id = starter.map(|m| m.id);
 		let has_messages = state.timeline.display_iter().next().is_some();
 		let intro_empty = !has_messages
@@ -3076,7 +3130,19 @@ impl TimelineView {
 				.map(|m| {
 					let prior = previous;
 					let deleted = state.timeline.is_deleted(m.id);
-					let key = row_height_key(m, prior, self.unread_boundary, state, deleted);
+					let showing_translation = self
+						.translations
+						.get(&m.id)
+						.filter(|entry| entry.matches(m))
+						.is_some_and(|entry| entry.showing_translation());
+					let key = row_height_key(
+						m,
+						prior,
+						self.unread_boundary,
+						state,
+						deleted,
+						showing_translation,
+					);
 					previous = Some(m);
 					let lines = m
 						.content
@@ -3099,7 +3165,20 @@ impl TimelineView {
 					if self.message_density == 1 || grouped(prior, m, self.unread_boundary) {
 						estimate = (estimate - GROUPED_ROW_SAVINGS).max(24.0);
 					}
-					estimate += reserved_chrome(ui, m, width);
+					estimate += reserved_chrome(ui, state, m, width);
+					if self.translations.get(&m.id).is_some_and(|entry| {
+						entry.matches(m)
+							&& !(matches!(
+								entry.state,
+								crate::translation::MessageState::Done { .. }
+							) && entry.show_original)
+							&& !matches!(
+								entry.state,
+								crate::translation::MessageState::Missing { .. }
+							)
+					}) {
+						estimate += 24.0;
+					}
 					let height = match self.heights.get(&m.id) {
 						Some((old_key, height)) if *old_key == key => *height,
 						Some(_) => {
@@ -3575,6 +3654,7 @@ impl TimelineView {
 							self.unread_boundary,
 							state,
 							state.timeline.is_deleted(id),
+							false,
 						),
 						response.rect.height(),
 					));
@@ -3595,6 +3675,14 @@ impl TimelineView {
 					.checked_sub(1)
 					.and_then(|i| display_message(state, self.rows[i].0));
 				let deleted = state.timeline.is_deleted(id);
+				let translation = self
+					.translations
+					.get(&id)
+					.filter(|entry| entry.matches(message))
+					.cloned();
+				let showing_translation = translation
+					.as_ref()
+					.is_some_and(|entry| entry.showing_translation());
 				// ponytail: reuse only settled ordinary text; dynamic media, references,
 				// spoilers and reactions need explicit layout invalidation before caching.
 				if index < anchor
@@ -3615,10 +3703,17 @@ impl TimelineView {
 						.display(message)
 						.is_some_and(<[_]>::is_empty)
 					&& state.interactions.pending.is_none()
+					&& translation.is_none()
 					&& let Some(&(key, height)) = self.heights.get(&id)
 					&& key
-						== row_height_key(message, previous, self.unread_boundary, state, deleted)
-				{
+						== row_height_key(
+							message,
+							previous,
+							self.unread_boundary,
+							state,
+							deleted,
+							showing_translation,
+						) {
 					ui.add_space(height);
 					// Keep one result per row: visible height updates below zip by index.
 					measurements.push((id, key, height));
@@ -3743,7 +3838,7 @@ impl TimelineView {
 									// Reuse only loaded content; never fetch a thread while painting.
 									let blocked = self.hidden_blocked
 										&& state.timeline.get(reply).is_some_and(|original| {
-											state.user_blocked(original.author.id) == Some(true)
+											!message_visible(state, original, true, false)
 										});
 									if blocked {
 										let label = ui.add(
@@ -3975,7 +4070,17 @@ impl TimelineView {
 									}
 								});
 							}
-							let system = message.system_message();
+							let system = message.system_message_with(|id| {
+								crate::mentions::find_user(
+									id,
+									&message.mentions,
+									Some(&crate::mentions::MentionSource {
+										state,
+										channel: message.channel,
+									}),
+								)
+								.cloned()
+							});
 							let author_colors = state.message_author_colors(message);
 							let name_color = author_colors.map_or(colors.text_strong, |role| {
 								crate::design::role_name_color(
@@ -4272,8 +4377,20 @@ impl TimelineView {
 											} else {
 												None
 											};
-											let formatted =
-												self.formatted.get(id, &message.content);
+											let translated_text =
+												translation.as_ref().and_then(|entry| match &entry
+													.state
+												{
+													crate::translation::MessageState::Done {
+														text,
+														..
+													} if entry.showing_translation() => Some(text.as_str()),
+													_ => None,
+												});
+											let formatted = match translated_text {
+												Some(text) => self.formatted.get_part(id, 1, text),
+												None => self.formatted.get(id, &message.content),
+											};
 											let reveal = self
 												.revealed
 												.get(&id)
@@ -4412,10 +4529,57 @@ impl TimelineView {
 													.color(colors.muted),
 												);
 											}
+											if let Some(entry) = translation.as_ref()
+												&& message.system_message().is_none()
+											{
+												match crate::translation::message_footer(
+													ui,
+													&mut surface,
+													entry,
+												) {
+													Some(
+														crate::translation::MessageAction::Toggle,
+													) => {
+														self.translation_toggle = Some(id);
+													}
+													Some(
+														crate::translation::MessageAction::Download(
+															language,
+														),
+													) => {
+														self.translation_download = Some(language);
+													}
+													None => {}
+												}
+											}
 											let blur_spoilers = self.spoiler_media_style
 												== model::SpoilerMediaStyle::Blur;
 											let is_blur_media = |a: &model::Attachment| {
 												a.is_image() || a.is_video()
+											};
+											let extra_content = &message.extra_content;
+											let mut coverage = Coverage {
+												readable: system.is_some()
+													|| !message.content.trim().is_empty()
+													|| (!extra_content.components_v2
+														&& !message.attachments.is_empty())
+													|| message.poll.is_some() || !message
+													.sticker_items
+													.is_empty(),
+												missing: (message.unsupported && system.is_none())
+													|| message.kind == 69 || (extra_content
+													.poll
+													&& message.poll.is_none()) || message
+													.poll
+													.as_ref()
+													.is_some_and(|p| p.layout != 1)
+													|| ((extra_content.sticker_items
+														|| extra_content.stickers) && message
+														.sticker_items
+														.is_empty()) || ((extra_content
+													.components
+													|| extra_content.components_v2)
+													&& message.components.is_empty()),
 											};
 											let embed_concealed =
 												crate::embeds::has_embed_spoilers(message)
@@ -4475,6 +4639,7 @@ impl TimelineView {
 													revealed_attachments.clear();
 												}
 											}
+											coverage.readable |= show_reveal_button;
 											if !embed_concealed {
 												let invite_top = ui.cursor().top();
 												crate::invites::show(
@@ -4505,7 +4670,7 @@ impl TimelineView {
 												{
 													self.request_reply_target(poll);
 												}
-												let (gif, first_card_rect) = crate::embeds::show(
+												let (gif, first_card_rect, incomplete) = crate::embeds::show(
 													ui,
 													message,
 													&mut self.formatted,
@@ -4518,6 +4683,9 @@ impl TimelineView {
 													crate::design::MessageCardSurface::Conversation,
 													self.hide_media_links,
 												);
+												coverage.missing |= incomplete;
+												coverage.readable |= first_card_rect.is_some()
+													|| ui.cursor().top() > embed_top;
 												if let Some(gif) = gif {
 													self.gif_favorite = Some(gif);
 												}
@@ -4682,6 +4850,7 @@ impl TimelineView {
 														avatars,
 														&mut self.opening,
 														&mut crate::components::MediaUi {
+															coverage: &mut coverage,
 															component_viewing: &mut self
 																.component_viewing,
 															viewing: &mut self.viewing,
@@ -4754,6 +4923,11 @@ impl TimelineView {
 											}
 
 											for sticker in &message.sticker_items {
+												if !matches!(sticker.format_type, 1..=4) {
+													coverage.missing = true;
+													ui.label(&sticker.name);
+													continue;
+												}
 												let response = ui
 													.push_id(sticker.id, |ui| {
 														crate::stickers::message(
@@ -4777,74 +4951,31 @@ impl TimelineView {
 													self.poll_action = Some((message.id, action));
 												}
 											}
-											let unknown_system = message.unsupported
-												&& message.system_summary().is_none();
-											if unknown_system
-												|| (message.extra_content.poll
-													&& message.poll.is_none()) || ((message
-												.extra_content
-												.sticker_items
-												|| message.extra_content.stickers)
-												&& message.sticker_items.is_empty()) || ((message
-												.extra_content
-												.components
-												|| message.extra_content.components_v2)
-												&& message.components.is_empty())
-											{
-												if unknown_system {
+											if coverage.missing {
+												if !coverage.readable {
 													ui.label(
-														RichText::new(format!(
-															"Unsupported message type {} · Preview unavailable",
-															message.kind
+														RichText::new(crate::i18n::translate(
+															empty_preview(message.kind),
 														))
 														.small()
 														.color(colors.muted),
 													);
 												}
-												for (present, label) in [
-													(
-														message.extra_content.poll
-															&& message.poll.is_none(),
-														"Poll · Preview unavailable",
-													),
-													(
-														(message.extra_content.sticker_items
-															|| message.extra_content.stickers)
-															&& message.sticker_items.is_empty(),
-														"Sticker · Preview unavailable",
-													),
-													(
-														(message.extra_content.components
-															|| message.extra_content.components_v2)
-															&& message.components.is_empty(),
-														"Components · Preview unavailable",
-													),
-												] {
-													if present {
-														ui.label(
-															RichText::new(label)
-																.small()
-																.color(colors.muted),
-														);
-													}
-												}
 												let target = state
-													.channels
-													.iter()
-													.find(|c| {
-														c.id == message.channel
-															&& state.can_view(c.id)
+													.channel(message.channel)
+													.filter(|c| {
+														!message.ephemeral && state.can_view(c.id)
 													})
 													.and_then(|c| discord_url(c, Some(message.id)));
-												let open = ui.add_enabled(
-													target.is_some(),
-													egui::Button::new(crate::i18n::translate(
+												if target.is_some() {
+													let open = ui.button(crate::i18n::translate(
 														"timeline-show-with-scroll-open-in-discord",
-													)),
-												);
-												surface.keep(&open);
-												if open.clicked() {
-													self.browser_opening = target;
+													));
+													surface.keep(&open);
+													if open.clicked() {
+														self.preview_target =
+															Some((message.channel, message.id));
+													}
 												}
 											}
 										});
@@ -4888,13 +5019,17 @@ impl TimelineView {
 														.and_then(|channel| channel.message_count)
 												})
 											});
-										// A blocked author's latest reply stays out of the card
+										// A latest reply with a blocked participant stays out of the card
 										// while the tweak hides their messages.
 										let loaded =
 											preview.as_ref().and_then(|preview| preview.last);
 										let last = loaded.filter(|reply| {
-											!self.hidden_blocked
-												|| state.user_blocked(reply.author.id) != Some(true)
+											message_visible(
+												state,
+												reply,
+												self.hidden_blocked,
+												false,
+											)
 										});
 										// The hidden reply's own ID is no fallback for the
 										// card's activity time either.
@@ -5012,6 +5147,15 @@ impl TimelineView {
 							surface.finish(ui);
 						});
 					let rect = row.response.rect;
+					if self.translation_prompt_message == Some(id)
+						&& translation.as_ref().is_some_and(|entry| {
+							matches!(
+								entry.state,
+								crate::translation::MessageState::Missing { .. }
+							)
+						}) {
+						self.translation_anchor = Some((id, rect));
+					}
 					// A group start's toolbar rises into the gap above it but stops short of the
 					// previous message, as in Discord.
 					let toolbar_top = rect.top() - if compact { 10.0 } else { 12.0 };
@@ -5126,6 +5270,18 @@ impl TimelineView {
 						&& retained_toolbar.is_none_or(|(active, _)| active == id);
 					if hovered {
 						self.name_hover = Some(id);
+					}
+					// The add pill tracks the pointer even while a popup (the reaction
+					// tooltip, a menu) is open, unlike the name/toolbar hover above:
+					// the tooltip that opens on the click pass must not blank the pill
+					// beside it on the next pass (#1612). While a popup is open the pill
+					// is inert anyway (the picker owns the pointer), so showing it there
+					// only keeps the painted frame stable.
+					if allow_hover
+						&& (ui.rect_contains_pointer(rect) || toolbar_hover)
+						&& !other_toolbar_hover
+						&& retained_toolbar.is_none_or(|(active, _)| active == id)
+					{
 						self.add_reaction_hover = Some(id);
 					}
 					let pointer_menu = (ui.rect_contains_pointer(rect) || toolbar_hover)
@@ -5364,18 +5520,6 @@ impl TimelineView {
 								{
 									selected_reply = Some(id);
 								}
-								if translate
-									&& action_button(
-										&mut toolbar,
-										crate::icons::Icon::Globe,
-										"timeline-message-actions-translate",
-									)
-									.clicked() && let Some((url, truncated)) =
-									translation_url(message)
-								{
-									self.truncated_translation = truncated.then(|| url.clone());
-									self.browser_opening = Some(url);
-								}
 							}
 							if react && !shift {
 								let quick = self
@@ -5408,23 +5552,23 @@ impl TimelineView {
 									egui::Stroke::new(1.0, colors.border),
 								);
 							}
-							if !shift
-								&& translate && action_button(
-								&mut toolbar,
-								crate::icons::Icon::Globe,
-								"timeline-message-actions-translate",
-							)
-							.clicked() && let Some((url, truncated)) = translation_url(message)
-							{
-								self.truncated_translation = truncated.then(|| url.clone());
-								self.browser_opening = Some(url);
-							}
 							if let Some((anchor, trigger)) = crate::reactions::add_button(
 								&mut toolbar,
 								react,
 								state.reactions.busy(),
 							) {
 								self.reaction_picker = Some((id, anchor, trigger));
+							}
+							if translate {
+								let response = action_button(
+									&mut toolbar,
+									crate::icons::Icon::Globe,
+									"timeline-message-actions-translate",
+								);
+								if response.clicked() {
+									self.translation_anchor = Some((id, response.rect));
+									self.translate_request = Some((message.channel, id));
+								}
 							}
 							let can_reply = state.can_send(message.channel) && !message.ephemeral;
 							let can_edit =
@@ -5534,6 +5678,7 @@ impl TimelineView {
 							}
 							let can_clear_embeds =
 								!message.unsupported && state.can_clear_embeds(message.channel, id);
+							let prev_translate = self.translate_request;
 							message_actions(
 								popup,
 								(
@@ -5562,6 +5707,7 @@ impl TimelineView {
 									&mut self.thread_request,
 								),
 								(state.can_forward(id), &mut self.forward_request),
+								(translate, &mut self.translate_request),
 								(
 									state.timeline.has_edit_history(id),
 									&mut self.view_edit_history,
@@ -5575,6 +5721,9 @@ impl TimelineView {
 										(reaction.emoji.clone(), &mut self.reaction_users)
 									}),
 							);
+							if prev_translate.is_none() && self.translate_request.is_some() {
+								self.translation_anchor = Some((id, toolbar_rect));
+							}
 							self.toolbar = Some((id, toolbar_rect));
 						}
 					}
@@ -5593,7 +5742,14 @@ impl TimelineView {
 				});
 				measurements.push((
 					id,
-					row_height_key(message, previous, self.unread_boundary, state, deleted),
+					row_height_key(
+						message,
+						previous,
+						self.unread_boundary,
+						state,
+						deleted,
+						showing_translation,
+					),
 					response.response.rect.height(),
 				));
 			}
@@ -6046,8 +6202,7 @@ impl TimelineView {
 			let allowed = !state.timeline.is_deleted(*message)
 				&& display_message(state, *message).is_some_and(|source| {
 					!source.embeds_suppressed
-						&& !(self.hidden_blocked
-							&& state.user_blocked(source.author.id) == Some(true))
+						&& message_visible(state, source, self.hidden_blocked, false)
 						&& Revealed::fingerprint(source) == *fingerprint
 						&& (!crate::embeds::has_embed_spoilers(source)
 							|| self
@@ -6088,7 +6243,7 @@ impl TimelineView {
 						.find(|message| message.id == message_id)
 				})
 				// A viewer closes with its row when the tweak hides a blocked author.
-				.filter(|m| !(self.hidden_blocked && state.user_blocked(m.author.id) == Some(true)))
+				.filter(|m| message_visible(state, m, self.hidden_blocked, false))
 				.filter(|m| {
 					if let Some(identity) = self.component_viewing {
 						identity
@@ -6361,6 +6516,14 @@ mod tests {
 		assert_eq!(ids(&state, true), vec![Id(3)]);
 		assert_eq!(state.timeline.display_iter().count(), 3);
 		assert_eq!(state.user_blocked(Id(4)), Some(false));
+		let mut reply = text_message(5);
+		reply.author.id = Id(4);
+		reply.kind = 69;
+		reply.extra_content.hub = Some(Box::new(model::HubEvent::Listener(Id(2))));
+		assert!(!message_visible(&state, &reply, true, false));
+		assert!(message_visible(&state, &reply, false, false));
+		reply.extra_content.hub = Some(Box::new(model::HubEvent::Listener(Id(3))));
+		assert!(message_visible(&state, &reply, true, false));
 	}
 
 	#[test]
@@ -6730,6 +6893,7 @@ mod tests {
 				name: "Synthetic unread conversation".into(),
 				kind: 1,
 				recipients: vec![],
+				obfuscated: false,
 				member_list_id: None,
 				tags: None,
 				message_count: None,
@@ -6765,11 +6929,15 @@ mod tests {
 
 	#[test]
 	fn embed_lightbox_reuses_viewer_and_closes_when_source_is_hidden_or_changed() {
-		for reason in [0, 1, 2] {
+		for reason in [0, 1, 2, 3] {
 			let mut state = loading_unread_channel(false);
 			state.freshness = model::Freshness::Fresh;
 			state.history_pending = false;
 			let mut message = text_message(20);
+			if reason == 3 {
+				message.kind = 69;
+				message.extra_content.hub = Some(Box::new(model::HubEvent::Listener(Id(701))));
+			}
 			let media = model::EmbedMedia {
 				url: Some("https://cdn.discordapp.com/attachments/1/2/synthetic.png".into()),
 				width: 100,
@@ -6825,6 +6993,24 @@ mod tests {
 				view.embed_viewing.is_some() && view.viewing.is_none(),
 				"an embed replaces the ordinary attachment viewer"
 			);
+			if reason == 3 {
+				view.hide_blocked_messages = true;
+				state.apply(client_core::Envelope {
+					generation: state.generation,
+					event: client_core::Event::UserAction(
+						client_core::user_actions::Event::Relationship {
+							user: Id(701),
+							blocked: true,
+						},
+					),
+				});
+				banner_frame(&ctx, &mut view, &mut state, vec![], false);
+				assert!(view.embed_viewing.is_none());
+				view.pending_viewer = Some((message.id, Id(10)));
+				banner_frame(&ctx, &mut view, &mut state, vec![], false);
+				assert!(view.viewing.is_none());
+				continue;
+			}
 			if reason == 1 {
 				message.embeds_suppressed = true;
 			} else {
@@ -7128,6 +7314,7 @@ mod tests {
 				name: "Synthetic complete channel".into(),
 				kind: 1,
 				recipients: vec![],
+				obfuscated: false,
 				member_list_id: None,
 				tags: None,
 				message_count: None,
@@ -7497,6 +7684,7 @@ mod tests {
 							(&mut None, &mut None),
 							(false, false, &mut None),
 							(own, &mut thread_request),
+							(false, &mut None),
 							(false, &mut None),
 							(false, &mut None),
 							None,
@@ -8193,6 +8381,7 @@ mod tests {
 						name: "Synthetic private thread".into(),
 						recipients: vec![],
 						last_message: Some(reply.id),
+						obfuscated: false,
 						member_list_id: None,
 						tags: None,
 						message_count: Some(3),
@@ -8382,7 +8571,10 @@ mod tests {
 	fn unsupported_message_fallback_only_requests_confirmation() {
 		fn button(shape: &egui::Shape) -> Option<egui::Rect> {
 			match shape {
-				egui::Shape::Text(t) if t.galley.job.text == "Open in Discord" => {
+				egui::Shape::Text(t)
+					if t.galley.job.text
+						== crate::i18n::translate("timeline-show-with-scroll-open-in-discord") =>
+				{
 					Some(t.galley.rect.translate(t.pos.to_vec2()))
 				}
 				egui::Shape::Vec(shapes) => shapes.iter().find_map(button),
@@ -8449,9 +8641,11 @@ mod tests {
 			for _ in 0..3 {
 				render(&mut view, vec![]);
 			}
-			let point = render(&mut view, vec![])
-				.expect("Unsupported message has a fallback")
-				.center();
+			let button = render(&mut view, vec![]);
+			assert_eq!(button.is_some(), allowed);
+			let Some(point) = button.map(|b| b.center()) else {
+				continue;
+			};
 			assert!(view.opening.is_none());
 			for pressed in [true, false] {
 				render(
@@ -8467,14 +8661,25 @@ mod tests {
 					],
 				);
 			}
-			assert_eq!(
-				view.browser_opening,
-				if allowed {
-					discord_url(&channel, Some(Id(42)))
-				} else {
-					None
-				}
+			assert_eq!(view.preview_target, Some((channel.id, Id(42))));
+			let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+				view.confirm_preview(ui.ctx(), &state)
+			});
+			assert!(
+				!output
+					.platform_output
+					.commands
+					.iter()
+					.any(|cmd| matches!(cmd, egui::OutputCommand::OpenUrl(_)))
 			);
+			output.drop_without_applying_deltas();
+			assert!(view.preview_target.is_some());
+			state.channels.clear();
+			let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+				view.confirm_preview(ui.ctx(), &state)
+			});
+			output.drop_without_applying_deltas();
+			assert!(view.preview_target.is_none());
 		}
 	}
 
@@ -8545,6 +8750,7 @@ mod tests {
 			texts
 		};
 		let all = model::ExtraContent {
+			hub: None,
 			poll: true,
 			sticker_items: true,
 			stickers: true,
@@ -8553,7 +8759,11 @@ mod tests {
 		};
 		let mut full_height = None;
 		for extra in [
-			all,
+			model::ExtraContent {
+				components: true,
+				..Default::default()
+			},
+			all.clone(),
 			model::ExtraContent {
 				sticker_items: true,
 				..Default::default()
@@ -8568,7 +8778,30 @@ mod tests {
 			},
 			model::ExtraContent::default(),
 		] {
-			message.extra_content = extra;
+			message.extra_content = extra.clone();
+			if extra.components {
+				message.components = vec![model::Component {
+					kind: 17,
+					components: vec![
+						model::Component {
+							kind: 10,
+							content: Some("Nested text".into()),
+							..Default::default()
+						},
+						model::Component {
+							kind: 240,
+							..Default::default()
+						},
+						model::Component {
+							kind: 241,
+							..Default::default()
+						},
+					],
+					..Default::default()
+				}];
+			} else {
+				message.components.clear();
+			}
 			assert_eq!(layout_key(&message) == plain_key, !extra.any());
 			let mut previous = message.clone();
 			previous.id = Id(41);
@@ -8588,35 +8821,22 @@ mod tests {
 					.iter()
 					.any(|(text, _)| text.trim_end() == "Supported text remains")
 			);
-			for (label, present) in [
-				("Poll · Preview unavailable", extra.poll),
-				(
-					"Sticker · Preview unavailable",
-					extra.sticker_items || extra.stickers,
-				),
-				(
-					"Components · Preview unavailable",
-					extra.components || extra.components_v2,
-				),
-				("Open in Discord", extra.any()),
-			] {
-				assert_eq!(
-					texts.iter().filter(|(text, _)| text == label).count(),
-					usize::from(present),
-					"{label}"
-				);
-			}
-			assert!(
-				!texts
-					.iter()
-					.any(|(text, _)| text == "System content · Preview unavailable")
+			let open = crate::i18n::translate("timeline-show-with-scroll-open-in-discord");
+			assert_eq!(
+				texts.iter().filter(|(text, _)| text == &open).count(),
+				usize::from(extra.any())
 			);
+			let empty = crate::i18n::translate("timeline-unavailable-content");
+			assert!(!texts.iter().any(|(text, _)| text == &empty));
 			assert!(view.opening.is_none());
+			if extra.components {
+				assert!(texts.iter().any(|(text, _)| text.contains("Nested text")));
+			}
 			if extra == all {
 				full_height = Some(view.heights[&message.id].1);
 				let point = texts
 					.iter()
-					.find(|(text, _)| text == "Open in Discord")
+					.find(|(text, _)| text == &open)
 					.unwrap()
 					.1
 					.center();
@@ -8635,11 +8855,8 @@ mod tests {
 						],
 					);
 				}
-				assert_eq!(
-					view.browser_opening,
-					discord_url(&channel, Some(message.id))
-				);
-				view.browser_opening = None;
+				assert_eq!(view.preview_target, Some((channel.id, message.id)));
+				view.preview_target = None;
 			}
 			if !extra.any() {
 				assert!(
@@ -8648,6 +8865,22 @@ mod tests {
 				);
 			}
 		}
+		message.content.clear();
+		message.extra_content.components = true;
+		message.components = vec![model::Component {
+			kind: 13,
+			file: Some(model::ComponentMedia {
+				url: "attachment://missing.png".into(),
+				..Default::default()
+			}),
+			..Default::default()
+		}];
+		state.timeline.clear();
+		state.timeline.insert(message, false, false).unwrap();
+		state.revision += 1;
+		let texts = render(&mut view, &mut state, vec![]);
+		let empty = crate::i18n::translate("timeline-unavailable-content");
+		assert!(texts.iter().any(|(text, _)| text == &empty));
 	}
 
 	#[test]
@@ -8674,6 +8907,7 @@ mod tests {
 		let id = Id(60_000 << 22);
 		let mut message = text_message(id.0);
 		message.content = "Short".into();
+		let channel = message.channel;
 		state.user = Some(message.author.clone());
 		state.timeline.insert(message, false, false).unwrap();
 		let mut view = TimelineView {
@@ -8767,18 +9001,16 @@ mod tests {
 		assert_eq!(view.reaction.take(), Some((id, Some(rocket.clone()))));
 		assert_eq!(view.quick_reaction_used.take(), Some("🚀"));
 
-		// Translate follows the three quick reactions and precedes Add Reaction.
-		for events in click(toolbar.left_center() + egui::vec2(104.0, 0.0), none) {
+		// Translate follows Add Reaction, after the three quick reactions.
+		for events in click(toolbar.left_center() + egui::vec2(134.0, 0.0), none) {
 			render(&mut view, &mut state, events, none);
 		}
-		let translate = view.browser_opening.take().expect("translation proposal");
-		let translate = url::Url::parse(&translate).unwrap();
-		assert_eq!(translate.host_str(), Some("translate.google.com"));
-		assert!(
-			translate
-				.query_pairs()
-				.any(|(key, value)| key == "text" && value == "Short")
+		assert_eq!(
+			view.translate_request.take(),
+			Some((channel, id)),
+			"Translate requests an offline translation without opening a browser"
 		);
+		assert!(view.browser_opening.is_none());
 
 		// Shift hides quick reactions and More, adds direct utilities, and keeps Delete last.
 		let shift = egui::Modifiers::SHIFT;
@@ -8881,23 +9113,92 @@ mod tests {
 		assert_eq!(ctx.memory(|memory| memory.area_rect(menu_id)), anchored);
 	}
 	#[test]
-	fn translation_urls_include_encoded_text_and_fit_native_external_link_limits() {
-		let mut short = text_message(42);
-		short.content = "hola".into();
-		assert!(!translation_url(&short).expect("short text fits").1);
-		for content in ["x".repeat(4000), "🦀".repeat(1000)] {
-			let mut message = text_message(42);
-			message.content = content;
-			let (target, truncated) = translation_url(&message).expect("some text should fit");
-			assert!(truncated, "a shortened translation must be disclosed");
-			assert!(target.len() <= 2048, "{} bytes", target.len());
-			let target = url::Url::parse(&target).unwrap();
-			assert!(
-				target
-					.query_pairs()
-					.any(|(key, value)| { key == "text" && value.chars().next().is_some() })
+	fn translated_message_replaces_body_and_invalidates_height() {
+		let mut state = test_support::chat_demo_state();
+		let message = test_support::message(1, model::Id(20));
+		state.timeline.clear();
+		state.selected = Some(message.channel);
+		state
+			.timeline
+			.insert(message.clone(), false, false)
+			.unwrap();
+		let mut view = TimelineView {
+			channel: state.selected,
+			..Default::default()
+		};
+		let text = crate::i18n::message_text(&message).into_owned();
+		let mut results = BTreeMap::new();
+		results.insert(
+			message.id,
+			std::sync::Arc::new(crate::translation::MessageTranslation {
+				channel: message.channel,
+				original_hash: crate::translation::text_hash(&text),
+				source_text: text,
+				target: "en".into(),
+				show_original: false,
+				state: crate::translation::MessageState::Done {
+					source: "es".into(),
+					source_name: "Español".into(),
+					target_name: "English".into(),
+					text: "Synthetic translated body".into(),
+					truncated: false,
+				},
+			}),
+		);
+		view.translations = std::sync::Arc::new(results);
+		let mut images = crate::avatars::Avatars::default();
+		let ctx = egui::Context::default();
+		let mut painted = Vec::new();
+		let mut render = |view: &mut TimelineView| {
+			let output = ctx.run_ui(
+				egui::RawInput {
+					screen_rect: Some(egui::Rect::from_min_size(
+						egui::Pos2::ZERO,
+						egui::vec2(900.0, 600.0),
+					)),
+					..Default::default()
+				},
+				|ui| {
+					view.show(
+						ui,
+						&mut state,
+						&mut None,
+						&mut None,
+						(&mut images, &mut crate::profiles::ProfileSession::default()),
+						None,
+					);
+				},
 			);
+			painted.clear();
+			fn collect(shape: &egui::Shape, out: &mut Vec<String>) {
+				match shape {
+					egui::Shape::Text(text) => out.push(text.galley.job.text.clone()),
+					egui::Shape::Vec(shapes) => {
+						for shape in shapes {
+							collect(shape, out);
+						}
+					}
+					_ => {}
+				}
+			}
+			for shape in &output.shapes {
+				collect(&shape.shape, &mut painted);
+			}
+			output.drop_without_applying_deltas();
+		};
+		for _ in 0..4 {
+			render(&mut view);
 		}
+		assert!(
+			painted
+				.iter()
+				.any(|text| text.contains("Synthetic translated body")),
+			"translated body is painted: {painted:?}"
+		);
+		assert!(
+			painted.iter().any(|text| text.contains("Translated from")),
+			"translation footer is painted: {painted:?}"
+		);
 	}
 
 	#[test]
@@ -8935,6 +9236,7 @@ mod tests {
 					name: "Synthetic reply conversation".into(),
 					kind: 1,
 					recipients: vec![],
+					obfuscated: false,
 					member_list_id: None,
 					tags: None,
 					message_count: None,
@@ -9071,6 +9373,7 @@ mod tests {
 				name: format!("synthetic-{id}"),
 				kind: 0,
 				recipients: vec![],
+				obfuscated: false,
 				member_list_id: None,
 				tags: None,
 				message_count: None,
@@ -9355,6 +9658,7 @@ mod tests {
 					name: "Synthetic unread conversation".into(),
 					kind,
 					recipients: vec![],
+					obfuscated: false,
 					member_list_id: None,
 					tags: None,
 					message_count: None,
@@ -9458,6 +9762,7 @@ mod tests {
 				name: "Synthetic unread conversation".into(),
 				kind: 1,
 				recipients: vec![],
+				obfuscated: false,
 				member_list_id: None,
 				tags: None,
 				message_count: None,
@@ -9565,6 +9870,7 @@ mod tests {
 				name: "Synthetic live conversation".into(),
 				kind: 1,
 				recipients: vec![],
+				obfuscated: false,
 				member_list_id: None,
 				tags: None,
 				message_count: None,
@@ -9808,6 +10114,7 @@ mod tests {
 				name: "Synthetic DM".into(),
 				kind: 1,
 				recipients: vec![],
+				obfuscated: false,
 				member_list_id: None,
 				tags: None,
 				message_count: None,
@@ -11039,6 +11346,7 @@ mod tests {
 			parent_id: None,
 			position: 0,
 			recipients: vec![],
+			obfuscated: false,
 			member_list_id: None,
 			tags: None,
 			message_count: None,
@@ -11128,6 +11436,7 @@ mod tests {
 			generation: state.generation,
 			event: client_core::Event::ChannelChanged(model::ChannelPatch {
 				user_limit: model::Patch::Absent,
+				obfuscated: model::Patch::Absent,
 				slowmode: model::Patch::Absent,
 				id: Id(4),
 				name: model::Patch::Value("a-much-longer-channel-reference".into()),
@@ -11309,7 +11618,7 @@ mod tests {
 				title: Some("||Hidden title||".into()),
 				description: Some("Embed description".into()),
 				image: Some(model::EmbedMedia {
-					url: Some("https://example.com/image.png".into()),
+					url: Some("https://cdn.discordapp.com/attachments/1/2/image.png".into()),
 					width: 320,
 					height: 120,
 					..Default::default()
@@ -11851,6 +12160,7 @@ mod tests {
 				name: "general".into(),
 				kind: 1,
 				recipients: vec![],
+				obfuscated: false,
 				member_list_id: None,
 				tags: None,
 				message_count: None,
@@ -12120,7 +12430,14 @@ mod tests {
 
 		// Clearing LOADING via Event::Patch updates state and invalidates row height key.
 		state.timeline.seed_cache(vec![message]).unwrap();
-		let before_key = row_height_key(state.timeline.get(id).unwrap(), None, None, &state, false);
+		let before_key = row_height_key(
+			state.timeline.get(id).unwrap(),
+			None,
+			None,
+			&state,
+			false,
+			false,
+		);
 		let patch = model::MessagePatch {
 			id,
 			channel,
@@ -12144,7 +12461,7 @@ mod tests {
 		});
 		let updated = state.timeline.get(id).unwrap();
 		assert!(!updated.is_loading());
-		let after_key = row_height_key(updated, None, None, &state, false);
+		let after_key = row_height_key(updated, None, None, &state, false, false);
 		assert_ne!(before_key, after_key);
 	}
 

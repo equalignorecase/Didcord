@@ -46,6 +46,7 @@ mod extension_server_actions;
 mod extensions_ui;
 mod folded_media;
 mod interface_tweaks;
+pub mod media_proxy;
 mod new_message;
 pub mod proxy_auth;
 mod rich_presence;
@@ -71,6 +72,7 @@ mod group_menu;
 mod guild_folders;
 mod highlight;
 pub mod icons;
+pub mod image_crop;
 mod inbox;
 mod invites;
 pub mod local_time;
@@ -141,6 +143,7 @@ mod timeline;
 #[cfg(test)]
 mod title_bar_tests;
 pub mod toasts;
+pub mod translation;
 mod typing;
 pub mod updates;
 mod user_direct;
@@ -331,6 +334,9 @@ pub struct MessagingUi {
 	pub silent_typing_locations_error: bool,
 	/// Device preference: a confirmed friend's private nickname wins over a server nickname.
 	pub prefer_friend_nickname: bool,
+	pub screen_share_va: client_core::screen::VaScaling,
+	/// Remember observed AMD scaling separately from the manual overrides.
+	pub screen_share_amd_border_safe: bool,
 	/// Device preference: request a conversation's page while the pointer rests on it.
 	pub preload_on_hover: bool,
 	preload: preload::Preload,
@@ -496,6 +502,10 @@ pub struct MessagingUi {
 	/// Set by "Add it!"; the desktop app answers in `running_processes`.
 	pub running_processes_request: bool,
 	pub running_processes: Option<Vec<String>>,
+	/// Offline translation settings, model packages and session-only message translations.
+	pub translation: translation::TranslationUi,
+	/// Explicit translation target tag; `None` follows the display language.
+	pub translation_target: Option<String>,
 	reading_sidebar_applied: Option<u16>,
 	reading_sidebar_constrained: bool,
 	reading_zoom_pending: bool,
@@ -632,6 +642,7 @@ pub struct MessagingUi {
 	pub voice_processing: model::voice_settings::VoiceProcessing,
 	pub soundboard: soundboard::SoundboardUi,
 	pub voice_preview_requested: bool,
+	pub voice_call_preview_available: bool,
 	pub voice_preview_level: Option<f32>,
 	pub voice_preview_status: &'static str,
 	/// Device-local application shortcuts; the desktop host mirrors the global binding.
@@ -901,6 +912,21 @@ impl MessagingUi {
 	/// Pending profile picture selection: (generation, own user, editor revision).
 	pub fn take_profile_picture_request(&mut self) -> Option<(u64, Id, u64)> {
 		self.settings.editor.avatar_request.take()
+	}
+	/// Opens the framing dialog on the picture chosen for `request`.
+	pub fn frame_profile_picture(
+		&mut self,
+		ctx: &egui::Context,
+		request: (u64, Id, u64),
+		result: Result<Option<image_crop::CropSource>, &'static str>,
+	) {
+		if let Err(error) = self.settings.editor.frame_avatar(ctx, request, result) {
+			self.toasts.push(design::Level::Error, error);
+		}
+	}
+	/// The applied framing, for the desktop shell to encode away from the UI thread.
+	pub fn take_profile_crop_request(&mut self) -> Option<image_crop::CropRequest> {
+		self.settings.editor.crop_request.take()
 	}
 	pub fn accept_profile_picture(
 		&mut self,
@@ -1429,6 +1455,14 @@ impl MessagingUi {
 			graphics_api_env_override: self.graphics_api_env_override,
 			// G-SYNC belongs to the device, and the desktop hands its finding over only once.
 			gsync_detected: self.gsync_detected,
+			// Translation model settings and downloaded packages belong to the device; message
+			// translations belong to the account and are dropped.
+			translation: {
+				let mut translation = std::mem::take(&mut self.translation);
+				translation.clear_account();
+				translation
+			},
+			translation_target: std::mem::take(&mut self.translation_target),
 			..Self::default()
 		};
 		self.timeline.video.fullscreen_request = video_fullscreen_request;
@@ -5461,17 +5495,12 @@ impl MessagingUi {
 				Err(message) => state.status = message,
 			}
 		}
-		let truncated = self.timeline.truncated_translation.is_some()
-			&& self.timeline.truncated_translation == self.timeline.browser_opening;
-		markdown::confirm_external_link_noting(
+		markdown::confirm_external_link(
 			&ctx,
 			&mut self.timeline.browser_opening,
 			self.reading_preferences.confirm_external_links,
-			truncated,
 		);
-		if !truncated || self.timeline.browser_opening.is_none() {
-			self.timeline.truncated_translation = None;
-		}
+		self.timeline.confirm_preview(&ctx, state);
 		markdown::confirm_external_link(
 			&ctx,
 			&mut self.timeline.opening,
@@ -5617,7 +5646,7 @@ impl MessagingUi {
 		let layered = design::layered_sections(ui);
 		let navigation = egui::Panel::left("navigation")
 			.resizable(true)
-			.show_separator_line(!design::has_window_background(ui))
+			.show_separator_line(false)
 			.default_size(rail + f32::from(self.reading_preferences.sidebar_width).min(sidebar_max))
 			.size_range(rail + 190.0..=rail + sidebar_max)
 			.frame(
@@ -6201,6 +6230,9 @@ impl MessagingUi {
 						self.timeline.instant_scrolling =
 							!self.reading_preferences.smooth_scrolling;
 						self.timeline.extension_actions = self.extensions.message_actions();
+						self.timeline.translations = self.translation.results.clone();
+						self.timeline.translation_prompt_message =
+							self.translation.missing_prompt.map(|(id, _)| id);
 						self.timeline.quick_reactions =
 							Some(self.reaction_picker.quick_reactions(state));
 						self.timeline.reaction_picker_open = self.reaction_picker.reaction_target();
@@ -6266,6 +6298,40 @@ impl MessagingUi {
 							&mut self.avatars,
 							&mut commands,
 						);
+						// Missing-model popover: anchored to the row that asked to translate.
+						if let Some((prompt_message, stored_anchor)) =
+							self.translation.missing_prompt
+							&& let Some((_, live_anchor)) = self
+								.timeline
+								.translation_anchor
+								.filter(|(id, _)| *id == prompt_message)
+						{
+							let anchor = if live_anchor.is_positive() {
+								live_anchor
+							} else {
+								stored_anchor
+							};
+							let mut prompt_ref = Some((prompt_message, anchor));
+							if let Some(action) = crate::translation::missing_popover(
+								ui,
+								&mut prompt_ref,
+								&self.translation,
+								prompt_message,
+								anchor,
+							) {
+								match action {
+									crate::translation::MessageAction::Download(language) => {
+										self.timeline.translation_download = Some(language);
+									}
+									crate::translation::MessageAction::Toggle => {}
+								}
+							}
+							if prompt_ref.is_none() {
+								self.translation.missing_prompt = None;
+							} else {
+								self.translation.missing_prompt = prompt_ref;
+							}
+						}
 						if let Some((message, emoji, open)) = self.timeline.reaction_users.take()
 							&& let Some(command) =
 								state.request_reaction_users(message, emoji, open)
@@ -6525,7 +6591,7 @@ impl MessagingUi {
 		self.thread_create.show(&ctx, state, &mut commands);
 		self.new_message
 			.show(&ctx, state, &mut self.avatars, &mut commands);
-		self.screen.show(&ctx, state);
+		self.screen.show(&ctx, state, self.screen_share_va);
 		if let Some(id) = self.timeline.channel_reference_load.take()
 			&& state.channel(id).is_none()
 			&& state.channel_reference_name(id).is_none()
@@ -6596,6 +6662,26 @@ impl MessagingUi {
 				// A suppressed action never reached the worker; allow it after the overlay closes.
 				self.timeline.auto_read_attempt = None;
 			}
+		}
+
+		if let Some((channel, message)) = self.timeline.translate_request.take() {
+			self.request_message_translation(state, channel, message);
+			if let Some((id, anchor)) = self.timeline.translation_anchor
+				&& id == message
+			{
+				self.arm_missing_prompt(message, anchor);
+			}
+			ui.ctx().request_repaint();
+		}
+		if let Some(id) = self.timeline.translation_toggle.take()
+			&& self.translation.toggle_translation(id)
+		{
+			self.timeline.invalidate_height(id);
+			ui.ctx().request_repaint();
+		}
+		if let Some(language) = self.timeline.translation_download.take() {
+			self.request_translation_download(language);
+			ui.ctx().request_repaint();
 		}
 
 		if let Some(message) = self.timeline.forward_request.take() {
@@ -7742,6 +7828,7 @@ mod composer_tests {
 				position: 0,
 				recipients: vec![],
 				last_message: None,
+				obfuscated: false,
 				member_list_id: None,
 				tags: None,
 				message_count: None,
@@ -9705,6 +9792,7 @@ mod composer_tests {
 				parent_id: None,
 				position: 0,
 				recipients: vec![],
+				obfuscated: false,
 				member_list_id: None,
 				tags: None,
 				message_count: None,
@@ -9781,6 +9869,7 @@ mod composer_tests {
 				name: "Synthetic".into(),
 				kind: 0,
 				recipients: Vec::new(),
+				obfuscated: false,
 				member_list_id: Some("everyone".into()),
 				tags: None,
 				message_count: None,
@@ -9977,6 +10066,7 @@ mod composer_tests {
 				name: "Synthetic".into(),
 				kind: 1,
 				recipients: Vec::new(),
+				obfuscated: false,
 				member_list_id: None,
 				tags: None,
 				message_count: None,
@@ -10550,6 +10640,7 @@ mod composer_tests {
 					name: "Open conversation".into(),
 					kind: if guild.is_some() { 0 } else { 1 },
 					recipients: vec![user.clone()],
+					obfuscated: false,
 					member_list_id: None,
 					tags: None,
 					message_count: None,
@@ -11043,6 +11134,7 @@ mod composer_tests {
 				name: "Synthetic".into(),
 				kind: 1,
 				recipients: Vec::new(),
+				obfuscated: false,
 				member_list_id: None,
 				tags: None,
 				message_count: None,

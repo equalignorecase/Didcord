@@ -77,6 +77,19 @@ impl OnboardingUi {
 				key: Some((guild, state.generation)),
 				..Self::default()
 			};
+		} else if self.seeded
+			&& state
+				.onboarding
+				.flow
+				.as_ref()
+				.is_some_and(|flow| flow.form.is_none())
+		{
+			// A suspended submission can finish after its form was invalidated.
+			// Any fresh form needs its own answers, especially positional rules fields.
+			*self = Self {
+				key: self.key,
+				..Self::default()
+			};
 		}
 		if let Some(command) = state.load_onboarding() {
 			commands.push(command);

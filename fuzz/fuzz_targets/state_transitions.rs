@@ -41,6 +41,7 @@ fn ready() -> Event {
 				kind: 0,
 				name: "Synthetic".into(),
 				icon: None,
+				obfuscated: false,
 				position: 0,
 				recipients: vec![],
 				last_message: None,
