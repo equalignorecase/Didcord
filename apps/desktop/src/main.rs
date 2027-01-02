@@ -1675,7 +1675,7 @@ fn demo_members(
 	let started_at = u64::try_from(now_ms)
 		.unwrap_or_default()
 		.saturating_sub(30_000);
-	let ends_at = started_at + 210_000;
+	let _ends_at = started_at + 210_000;
 	let mut members = vec![
 		model::Member {
 			user: test_support::message(2, channel).author,
