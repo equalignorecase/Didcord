@@ -3713,8 +3713,7 @@ impl TimelineView {
 							state,
 							deleted,
 							showing_translation,
-						)
-				{
+						) {
 					ui.add_space(height);
 					// Keep one result per row: visible height updates below zip by index.
 					measurements.push((id, key, height));
@@ -4564,22 +4563,23 @@ impl TimelineView {
 													|| !message.content.trim().is_empty()
 													|| (!extra_content.components_v2
 														&& !message.attachments.is_empty())
-													|| message.poll.is_some()
-													|| !message.sticker_items.is_empty(),
+													|| message.poll.is_some() || !message
+													.sticker_items
+													.is_empty(),
 												missing: (message.unsupported && system.is_none())
-													|| message.kind == 69
-													|| (extra_content.poll
-														&& message.poll.is_none())
-													|| message
-														.poll
-														.as_ref()
-														.is_some_and(|p| p.layout != 1)
+													|| message.kind == 69 || (extra_content
+													.poll
+													&& message.poll.is_none()) || message
+													.poll
+													.as_ref()
+													.is_some_and(|p| p.layout != 1)
 													|| ((extra_content.sticker_items
-														|| extra_content.stickers)
-														&& message.sticker_items.is_empty())
-													|| ((extra_content.components
-														|| extra_content.components_v2)
-														&& message.components.is_empty()),
+														|| extra_content.stickers) && message
+														.sticker_items
+														.is_empty()) || ((extra_content
+													.components
+													|| extra_content.components_v2)
+													&& message.components.is_empty()),
 											};
 											let embed_concealed =
 												crate::embeds::has_embed_spoilers(message)

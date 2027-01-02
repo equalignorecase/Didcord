@@ -869,11 +869,10 @@ fn patch_bytes(patch: &MessagePatch) -> usize {
 		+ match &patch.extra_content.hub {
 			Patch::Value(h) => h.bytes(),
 			_ => 0,
-		}
-		+ match &patch.poll {
-			Patch::Value(Some(poll)) => poll.bytes(),
-			_ => 0,
-		} + content
+		} + match &patch.poll {
+		Patch::Value(Some(poll)) => poll.bytes(),
+		_ => 0,
+	} + content
 		+ match &patch.sticker_items {
 			Patch::Value(s) => model::sticker_bytes(s),
 			_ => 0,

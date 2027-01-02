@@ -3188,11 +3188,13 @@ mod tests {
 			"https://cdn.discordapp.com/guilds/1/users/2/avatars/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png?size=2048",
 			2048,
 		).is_some());
-		assert!(embed_url(
-			"https://cdn.discordapp.com/guilds/1/users/2/avatars/invalid.png",
-			2048,
-		)
-		.is_none());
+		assert!(
+			embed_url(
+				"https://cdn.discordapp.com/guilds/1/users/2/avatars/invalid.png",
+				2048,
+			)
+			.is_none()
+		);
 		// Raw image/gifv embeds use the same public GIF route in both modes, including
 		// media-host emoji URLs whose static form previously lacked a worker route.
 		for (source, expected) in [

@@ -6299,7 +6299,8 @@ impl MessagingUi {
 							&mut commands,
 						);
 						// Missing-model popover: anchored to the row that asked to translate.
-						if let Some((prompt_message, stored_anchor)) = self.translation.missing_prompt
+						if let Some((prompt_message, stored_anchor)) =
+							self.translation.missing_prompt
 							&& let Some((_, live_anchor)) = self
 								.timeline
 								.translation_anchor

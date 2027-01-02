@@ -809,8 +809,10 @@ mod tests {
 			})
 			.collect();
 		let catalog = Catalog::parse(&serde_json::json!({ "data": records }).to_string()).unwrap();
-		let root =
-			std::env::temp_dir().join(format!("didcord-translation-removal-{}", std::process::id()));
+		let root = std::env::temp_dir().join(format!(
+			"didcord-translation-removal-{}",
+			std::process::id()
+		));
 		let mut worker = ModelWorker::new(root.clone()).unwrap();
 		let install = |language| {
 			for pair in catalog.package("en", language).unwrap().pairs {

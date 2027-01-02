@@ -771,8 +771,7 @@ pub(super) fn run(
 					let mut remaining = delay;
 					while remaining > Duration::ZERO {
 						if stop.load(Ordering::Acquire)
-							|| send.is_closed()
-							|| portal.as_mut().is_some_and(Portal::is_closed)
+							|| send.is_closed() || portal.as_mut().is_some_and(Portal::is_closed)
 						{
 							break;
 						}

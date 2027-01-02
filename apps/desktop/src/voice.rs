@@ -364,11 +364,7 @@ struct Rejoin {
 	departure_confirmed: bool,
 }
 
-fn microphone_muted(
-	state: &State,
-	call: &client_core::voice::Call,
-	ui: &ui::MessagingUi,
-) -> bool {
+fn microphone_muted(state: &State, call: &client_core::voice::Call, ui: &ui::MessagingUi) -> bool {
 	let deafened = call.deafened || call.server_deafened;
 	call.muted
 		|| permission_mutes_microphone(

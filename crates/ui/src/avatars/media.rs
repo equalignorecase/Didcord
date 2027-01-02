@@ -993,8 +993,6 @@ pub fn is_motion_video(url: &str) -> bool {
 	})
 }
 
-/// Service dimensions of `media`, when it reports both.
-
 fn pick(media: &model::EmbedMedia, animate: bool) -> Option<(&str, bool)> {
 	fn path(url: &str) -> &str {
 		url.split('?').next().unwrap_or(url)
@@ -1582,9 +1580,10 @@ impl Avatars {
 				.slot(&source)
 				.record(want.motion, want.size, Attempt::Pending);
 		}
-		let mut base = choice
-			.base
-			.and_then(|index| self.media.texture(&source, index, ui.ctx(), playing, lane, pass));
+		let mut base = choice.base.and_then(|index| {
+			self.media
+				.texture(&source, index, ui.ctx(), playing, lane, pass)
+		});
 		let mut quality = choice.quality;
 		// A different admitted moving source may still be loading. Reuse already
 		// decoded opening textures without requesting another source or replacing the
@@ -1611,9 +1610,9 @@ impl Avatars {
 						.or_else(|| choose(slot, Motion::Animated, size, now).base)
 				});
 				if let Some(index) = index {
-					base = self
-						.media
-						.texture(&fallback_source, index, ui.ctx(), playing, lane, pass);
+					base =
+						self.media
+							.texture(&fallback_source, index, ui.ctx(), playing, lane, pass);
 					if base.is_some() {
 						quality = if matches!(quality, Quality::Placeholder { failed: true }) {
 							Quality::Degraded

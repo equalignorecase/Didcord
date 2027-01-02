@@ -194,14 +194,12 @@ impl Onboarding {
 						.options
 						.iter()
 						.filter(|option| chosen.contains(&option.id))
-						.count()
-						<= 1
-			})
-			&& chosen.iter().all(|id| {
-				self.prompts
-					.iter()
-					.any(|prompt| prompt.options.iter().any(|option| option.id == *id))
-			})
+						.count() <= 1
+			}) && chosen.iter().all(|id| {
+			self.prompts
+				.iter()
+				.any(|prompt| prompt.options.iter().any(|option| option.id == *id))
+		})
 	}
 	pub fn complete(&self, chosen: &[Id]) -> bool {
 		self.valid_draft(chosen)

@@ -1018,8 +1018,7 @@ fn sanitize_fenced_ansi(input: &str) -> String {
 				} else {
 					let run = rest.bytes().take_while(|&b| b == state.marker).count();
 					(run >= state.len
-						&& indent <= 3
-						&& rest[run..].bytes().all(|b| matches!(b, b' ' | b'\t')))
+						&& indent <= 3 && rest[run..].bytes().all(|b| matches!(b, b' ' | b'\t')))
 					.then_some((at_content, false))
 				};
 				if let Some((at, inline)) = close {
@@ -1136,7 +1135,6 @@ fn sanitize_fenced_ansi(input: &str) -> String {
 		None => input.to_owned(),
 	}
 }
-
 
 /// Insert a newline before a closing ``` that ends a line of fenced content and after one that
 /// is followed by more text, so CommonMark sees the fence Discord would. A fence whose opening
@@ -6810,8 +6808,7 @@ mod tests {
 				.nodes
 				.iter()
 				.any(|(_, node)| {
-					node.role() == egui::accesskit::Role::Button
-						&& node.label() == Some(copy_label)
+					node.role() == egui::accesskit::Role::Button && node.label() == Some(copy_label)
 				});
 			output.drop_without_applying_deltas();
 			assert!(

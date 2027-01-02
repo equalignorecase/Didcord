@@ -1301,8 +1301,7 @@ impl PreparedOutput {
 		self.queued
 			.iter()
 			.filter(|entry| entry.is_none_or(|tag| tag == epoch))
-			.count()
-			< REMOTE_PLAYBACK_CAPACITY
+			.count() < REMOTE_PLAYBACK_CAPACITY
 	}
 	fn push(&mut self, frame: PreparedPlayback) -> Result<(), ()> {
 		let local = frame.remote.monitor_tick.is_some();

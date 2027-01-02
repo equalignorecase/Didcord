@@ -276,15 +276,13 @@ impl AppPreferences {
 					&& language
 						.bytes()
 						.all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-			})
-			&& self.translation_target.as_ref().is_none_or(|target| {
-				!target.is_empty()
-					&& target.len() <= 16
-					&& target
-						.bytes()
-						.all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-			})
-			&& self.transparency <= 100
+			}) && self.translation_target.as_ref().is_none_or(|target| {
+			!target.is_empty()
+				&& target.len() <= 16
+				&& target
+					.bytes()
+					.all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+		}) && self.transparency <= 100
 			&& self.blur <= 100
 			&& self.input_percent <= 200
 			&& self.output_percent <= 200
