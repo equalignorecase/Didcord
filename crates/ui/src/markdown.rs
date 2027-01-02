@@ -6801,7 +6801,7 @@ mod tests {
 			let output = ctx.run_ui(Default::default(), |ui| {
 				parsed.show(ui, &mut None);
 			});
-			let copy_label = crate::i18n::translate("markdown-copy-code");
+			let copy_label = "Copy code";
 			let has_copy = output
 				.platform_output
 				.accesskit_update
@@ -6811,7 +6811,7 @@ mod tests {
 				.iter()
 				.any(|(_, node)| {
 					node.role() == egui::accesskit::Role::Button
-						&& node.label() == Some(copy_label.as_str())
+						&& node.label() == Some(copy_label)
 				});
 			output.drop_without_applying_deltas();
 			assert!(

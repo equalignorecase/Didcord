@@ -3,7 +3,7 @@
 language-system = 시스템 설정
 language-group = 언어
 language-label = 표시 언어
-language-description = Didcord의 언어를 선택하세요. Discord 콘텐츠는 번역하지 않습니다.
+language-description = Didcord의 언어를 선택하세요. Discord 콘텐츠는 요청할 때만 번역됩니다.
 section-user = 사용자 설정
 section-app = 앱 설정
 section-customization = 사용자 지정
@@ -739,7 +739,6 @@ components-show-component-reveal-spoiler-media = 스포일러 미디어 표시
 # Context: show_component
 components-show-component-submit-selection = 선택 사항 제출
 # Context: show_component
-components-show-component-unsupported-component-type = 지원하지 않는 구성 요소 유형
 # Context: show_media
 components-show-media-open-media = 미디어 열기
 # Context: show_media
@@ -2331,7 +2330,6 @@ screen-preview-paused-title = 방송은 계속 진행 중이에요!
 # Context: body
 screen-preview-paused-body = 리소스를 절약하기 위해 미리보기를 일시 중지했습니다.
 # Context: body
-screen-body-quality-selection-does-not-require-nitro = 품질 선택에는 Nitro가 필요하지 않습니다.
 # Context: body
 screen-body-refresh = 새로고침
 # Context: body
@@ -3946,7 +3944,7 @@ timeline-message-actions-mark-unread = 읽지 않음으로 표시
 timeline-message-actions-pin-message = 메시지 고정
 # Context: message_actions
 timeline-message-actions-reply = 답장
-timeline-message-actions-translate = 번역(브라우저에서 열기)
+timeline-message-actions-translate = 번역
 # Context: message_actions
 timeline-message-actions-unpin-message = 메시지 고정 해제
 # Context: message_actions
@@ -4245,7 +4243,6 @@ voice-microphone-preview-controls-hear-yourself-through-your-selected-speakers-u
 # Context: microphone_preview_controls
 voice-microphone-preview-controls-input-level = 입력 레벨
 # Context: microphone_preview_controls
-voice-microphone-preview-controls-leave-the-call-to-test-your-microphone-locally = 로컬에서 마이크를 테스트하려면 통화를 나가세요.
 # Context: microphone_preview_controls
 voice-microphone-preview-controls-microphone-test = 마이크 테스트
 # Context: microphone_preview_controls
@@ -5024,7 +5021,7 @@ badges-hide-levels = 레벨 숨기기
 # Context: badges
 badges-manage = 배지 관리
 page-language-time = 언어 및 시간
-description-language-time = 표시 언어와 시간 표시 방식입니다.
+description-language-time = 표시 언어, 오프라인 번역 모델 및 시간 표시 방식입니다.
 time-format-group = 시간 형식
 time-format-auto = 자동
 time-format-12-hour = 12시간제
@@ -5401,3 +5398,92 @@ owner-badge-group-dm = Group DM Owner
 
 channel-permissions-role-fallback = 역할 { $id }
 channel-permissions-member-fallback = 멤버 { $id }
+
+voice-microphone-preview-controls-in-call-unavailable = 모니터링하려면 연결된 통화와 음소거되지 않은 사용 가능한 마이크가 필요합니다.
+voice-microphone-preview-controls-playing = 선택한 스피커로 마이크 소리를 재생 중입니다.
+timeline-unavailable-content = 이 메시지는 미리 볼 수 없어요.
+hub-start = 새 순위 경쟁이 시작됐어요.
+hub-winner = { $actor } 님이 순위 경쟁에서 우승했어요 · { $score }
+hub-change = { $actor } 님이 { $target } 님을 제치고 순위표 1위에 올랐어요 · { $score }
+hub-lead = { $actor } 님이 순위표 1위에 올랐어요 · { $score }
+hub-song = 새 인기곡 · { $value }
+hub-artist = 새 인기 아티스트 · { $value }
+hub-listener = { $actor } 님이 가장 많이 들은 사람이 됐어요.
+hub-time = 게임 시간 { $hours }시간 { $minutes }분
+hub-days = 플레이한 일수 · { $count }
+hub-games = 서로 다른 게임 수 · { $count }
+timeline-preview-integration-added = 연동 추가됨
+timeline-preview-integration-removed = 연동 삭제됨
+timeline-preview-referral = Nitro 추천
+timeline-preview-prompt = 대화 주제
+timeline-preview-gift = 선물
+timeline-preview-stats = 게임 통계
+timeline-preview-voice-invite = 음성 채팅 초대
+timeline-preview-changelog = 출시 정보
+timeline-preview-nitro = Nitro 알림
+timeline-preview-lobby = 채널을 로비에 연결함
+timeline-preview-gift-prompt = 선물 추천
+timeline-preview-in-game = 게임 내 메시지
+timeline-preview-join-accepted = 가입 요청 승인됨
+timeline-preview-join-declined = 가입 요청 거절됨
+timeline-preview-join-withdrawn = 가입 요청 취소됨
+timeline-preview-wallpaper-set = 채팅 배경 설정됨
+timeline-preview-wallpaper-removed = 채팅 배경 삭제됨
+timeline-preview-emoji-added = 이모지 추가됨
+timeline-preview-premium-invite = 프리미엄 그룹 초대
+timeline-preview-media-mention = 미디어 멘션
+timeline-preview-hub = 서버 허브 소식
+avatar-crop-hint = 드래그하거나 화살표 키를 눌러 사진을 옮기세요. 스크롤하거나 슬라이더를 움직여 확대/축소하세요.
+avatar-crop-title = 사진 편집
+friends-active-now = 현재 활동
+friends-no-activity = 지금은 친구의 활동이 없어요.
+friends-activity-unavailable = 지금은 친구의 활동을 확인할 수 없어요.
+main-sign-in-login-window-crashed = WebKit 웹 프로세스가 충돌했습니다
+main-sign-in-login-window-memory-limit = WebKit 웹 프로세스가 메모리 한도를 초과했습니다
+main-sign-in-login-window-unexpected-end = WebKit 웹 프로세스가 예기치 않게 종료되었습니다
+main-sign-in-login-window-closed = 로그인이 완료되기 전에 로그인 창이 닫혔습니다
+main-sign-in-login-window-timed-out = 로그인이 완료되기 전에 시간 초과되었습니다
+voice-panel-elapsed-since-join = 참여한 후 { $time }
+voice-panel-elapsed-since-start = 통화 시작 후 { $time }
+voice-screen-share-developer = 화면 공유 (개발자)
+voice-screen-share-amd = AMD 테두리 보호
+voice-screen-share-automatic = 켜짐(자동)
+voice-screen-share-amd-single-pass = AMD에서 단일 패스 크기 조정 강제 사용
+voice-screen-share-amd-single-pass-description = AMD에서는 기본적으로 VA-API로 두 번 처리합니다. 시청자에게 녹색 띠가 보이면 이 옵션을 끄세요. 변경 사항을 적용하려면 화면 공유를 중지한 후 다시 시작하세요.
+voice-screen-share-border-safe = 다른 GPU에서도 테두리 보호 강제 적용
+voice-screen-share-border-safe-description = Intel 등 다른 GPU에서 녹색 띠가 보일 때 이 옵션을 켜면 VA-API로 두 번 처리하므로 GPU 부하가 늘어납니다. 변경 사항을 적용하려면 화면 공유를 중지한 후 다시 시작하세요.
+screen-body-quality-follows-your-plan = 선택할 수 있는 품질은 계정에 따라 다르며, 서버에서는 서버 부스트에 따라서도 달라집니다.
+translation-settings = 번역
+translation-settings-models-link = Mozilla 번역 모델
+translation-settings-description = 온라인 서비스에 요청을 보내지 않고 메시지를 로컬에서 번역합니다. Didcord은 { $link }을(를) 사용합니다.
+translation-target-label = 메시지 번역 대상 언어
+translation-target-description = 메시지에서 번역을 클릭할 때 사용할 대상 언어입니다.
+translation-follow-display = 표시 언어와 동일 ({ $language })
+translation-download-languages = 다운로드한 언어
+translation-download-description = 각 언어 다운로드에는 가능한 경우 양방향 모델이 포함됩니다. 모델은 이 기기에서 { $size }을(를) 사용합니다.
+translation-download-select = 언어 선택
+translation-download-option = { $language } ({ $size })
+translation-download-empty = 다운로드한 언어가 아직 없습니다. 위에서 언어를 선택해 모델을 다운로드하세요.
+translation-download-progress = { $total } 중 { $received } 다운로드 중
+translation-download-progress-starting = 다운로드 준비 중…
+translation-download-failed = { $language }을(를) 다운로드하지 못했습니다.
+translation-download-delete-confirm = { $language } ({ $size })을(를) 삭제할까요?
+translation-languages-loading = 사용 가능한 언어 불러오는 중…
+translation-languages-error = 번역 언어 목록을 불러오지 못했습니다. 연결을 확인하고 다시 시도하세요.
+timeline-translation-translated-from = { $language }에서 번역됨
+timeline-translation-translating = 번역 중…
+timeline-translation-show-original = 원문 보기
+timeline-translation-truncated = 메시지의 시작 부분만 번역되었습니다.
+timeline-translation-missing = 이 메시지를 번역하려면 { $language } 모델({ $size })을(를) 다운로드하세요.
+timeline-translation-missing-title = 번역 모델 다운로드
+timeline-translation-missing-generic = 이 메시지의 번역 모델이 다운로드되지 않았습니다.
+timeline-translation-open-settings = 번역 설정 열기
+timeline-translation-same-language = 이 메시지는 이미 { $language }입니다.
+timeline-translation-failed-unsupported = 이 메시지의 언어는 오프라인 번역을 지원하지 않습니다.
+timeline-translation-failed-no-route = 이 언어들을 연결하는 오프라인 모델이 없습니다.
+timeline-translation-failed-catalog = 번역 언어 목록을 사용할 수 없습니다.
+timeline-translation-failed-model = 번역 모델을 사용할 수 없습니다.
+timeline-translation-failed-engine = 오프라인 번역 엔진이 이 메시지를 번역하지 못했습니다.
+timeline-translation-failed-busy = 대기 중인 번역이 너무 많습니다. 잠시 후 다시 시도하세요.
+channel-hidden-name = 숨겨진 채널
+channel-hidden-access = 접근 권한이 없습니다

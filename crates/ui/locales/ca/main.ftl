@@ -3,7 +3,7 @@
 language-system = Sistema
 language-group = Idioma
 language-label = Idioma de la interfície
-language-description = Tria l’idioma de Didcord. El contingut de Discord no es tradueix mai.
+language-description = Tria l’idioma de Didcord. El contingut de Discord només es tradueix quan ho demanes.
 section-app = Configuració de l’aplicació
 section-customization = Personalització
 page-account = El meu compte
@@ -2519,7 +2519,6 @@ screen-preview-paused-title = La transmissió continua en marxa!
 # Context: body
 screen-preview-paused-body = Hem posat en pausa aquesta previsualització per estalviar recursos.
 # Context: body
-screen-body-quality-selection-does-not-require-nitro = Triar la qualitat no requereix Nitro.
 # Context: body
 screen-body-refresh = Actualitza
 # Context: body
@@ -4171,7 +4170,7 @@ timeline-message-actions-mark-unread = Marca com a no llegit
 timeline-message-actions-pin-message = Fixa el missatge
 # Context: message_actions
 timeline-message-actions-reply = Respon
-timeline-message-actions-translate = Tradueix (obre el navegador)
+timeline-message-actions-translate = Tradueix
 # Context: message_actions
 timeline-message-actions-unpin-message = Deixa de fixar el missatge
 # Context: message_actions
@@ -5338,7 +5337,7 @@ badges-hide-levels = Amaga els nivells
 # Context: badges
 badges-manage = Gestiona les teves insígnies
 page-language-time = Idioma i hora
-description-language-time = Idioma de la interfície i com es mostren les hores.
+description-language-time = Idioma de la interfície, models de traducció fora de línia i com es mostren les hores.
 page-quick = Configuració ràpida
 description-quick = Les opcions que la gent canvia més, en un sol lloc.
 page-accessibility = Accessibilitat
@@ -7355,3 +7354,51 @@ inbox-mention-count =
     }
 inbox-unreads = No llegits
 inbox-mark-visible-read = Marca els visibles com a llegits
+
+main-sign-in-login-window-crashed = El procés web de WebKit s’ha estavellat
+main-sign-in-login-window-memory-limit = El procés web de WebKit ha superat el límit de memòria
+main-sign-in-login-window-unexpected-end = El procés web de WebKit ha finalitzat de manera inesperada
+main-sign-in-login-window-closed = La finestra d’inici de sessió s’ha tancat abans que l’inici de sessió hagi finalitzat
+main-sign-in-login-window-timed-out = L’inici de sessió ha expirat abans de finalitzar
+voice-screen-share-developer = Compartir pantalla (desenvolupador)
+voice-screen-share-amd = Escalat segur de vores en AMD
+voice-screen-share-automatic = Activat (automàtic)
+voice-screen-share-amd-single-pass = Força l’escalat en una sola passada en AMD
+voice-screen-share-amd-single-pass-description = AMD fa servir dues passades VA-API per defecte. Si els espectadors veuen barres verdes, desactiva-ho. Atura i reinicia la compartició perquè els canvis s’apliquin.
+voice-screen-share-border-safe = Força l’escalat segur de vores en GPU no AMD
+voice-screen-share-border-safe-description = Si veus barres verdes en Intel o en una altra GPU, això afegeix una segona passada VA-API i fa servir més temps de GPU. Atura i reinicia la compartició perquè els canvis s’apliquin.
+voice-panel-elapsed-since-join = { $time } des que hi has entrat
+voice-panel-elapsed-since-start = { $time } des de l’inici de la trucada
+screen-body-quality-follows-your-plan = La qualitat disponible depèn del teu compte i, en un servidor, de les seves millores.
+translation-settings = Traducció
+translation-settings-models-link = models de traducció de Mozilla
+translation-settings-description = Tradueix missatges localment, sense enviar consultes a serveis en línia. Didcord utilitza { $link }.
+translation-target-label = Tradueix els missatges a
+translation-target-description = Idioma de destinació que s’usa quan cliques Tradueix en un missatge.
+translation-follow-display = Igual que l’idioma de la interfície ({ $language })
+translation-download-languages = Idiomes descarregats
+translation-download-description = Cada descàrrega d’idioma inclou les dues direccions quan existeixen. Els models ocupen { $size } en aquest dispositiu.
+translation-download-select = Tria un idioma
+translation-download-option = { $language } ({ $size })
+translation-download-empty = Encara no hi ha cap idioma descarregat. Tria’n un a dalt per descarregar-ne el model.
+translation-download-progress = S’estan descarregant { $received } de { $total }
+translation-download-progress-starting = S’està preparant la descàrrega…
+translation-download-failed = No s’ha pogut descarregar { $language }.
+translation-download-delete-confirm = Vols suprimir { $language } ({ $size })?
+translation-languages-loading = S’estan carregant els idiomes disponibles…
+translation-languages-error = No s’ha pogut carregar la llista d’idiomes de traducció. Comprova la connexió i torna-ho a provar.
+timeline-translation-translated-from = Traduït de l’idioma { $language }
+timeline-translation-translating = S’està traduint…
+timeline-translation-show-original = Mostra l’original
+timeline-translation-truncated = Només s’ha traduït l’inici del missatge.
+timeline-translation-missing = Descarrega el model de { $language } ({ $size }) per traduir aquest missatge.
+timeline-translation-missing-title = Baixa el model de traducció
+timeline-translation-missing-generic = El model de traducció d’aquest missatge no està descarregat.
+timeline-translation-open-settings = Obre la configuració de traducció
+timeline-translation-same-language = Aquest missatge ja és en { $language }.
+timeline-translation-failed-unsupported = L’idioma d’aquest missatge no és compatible amb la traducció fora de línia.
+timeline-translation-failed-no-route = Cap model fora de línia connecta aquests idiomes.
+timeline-translation-failed-catalog = La llista d’idiomes de traducció no està disponible.
+timeline-translation-failed-model = El model de traducció no està disponible.
+timeline-translation-failed-engine = El motor de traducció fora de línia no ha pogut traduir aquest missatge.
+timeline-translation-failed-busy = Hi ha massa traduccions en cua. Torna-ho a provar aviat.

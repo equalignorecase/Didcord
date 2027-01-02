@@ -3,7 +3,7 @@
 language-system = Systém
 language-group = Jazyk
 language-label = Jazyk zobrazení
-language-description = Zvolte jazyk aplikace Didcord. Obsah Discordu se nepřekládá.
+language-description = Zvolte jazyk aplikace Didcord. Obsah Discordu se překládá jen tehdy, když o to požádáte.
 section-user = Uživatelská nastavení
 section-app = Nastavení aplikace
 section-customization = Přizpůsobení
@@ -738,7 +738,6 @@ components-show-component-reveal-spoiler-media = Odhalte spoilerová média
 # Context: show_component
 components-show-component-submit-selection = Odeslat výběr
 # Context: show_component
-components-show-component-unsupported-component-type = Nepodporovaný typ součásti
 # Context: show_media
 components-show-media-open-media = Otevřete médium
 # Context: show_media
@@ -2304,7 +2303,6 @@ screen-preview-paused-title = Váš stream stále běží!
 # Context: body
 screen-preview-paused-body = Náhled jsme pozastavili, abychom šetřili prostředky.
 # Context: body
-screen-body-quality-selection-does-not-require-nitro = Výběr kvality nevyžaduje Nitro.
 # Context: body
 screen-body-refresh = Obnovit
 # Context: body
@@ -4215,7 +4213,6 @@ voice-microphone-preview-controls-hear-yourself-through-your-selected-speakers-u
 # Context: microphone_preview_controls
 voice-microphone-preview-controls-input-level = Vstupní úroveň
 # Context: microphone_preview_controls
-voice-microphone-preview-controls-leave-the-call-to-test-your-microphone-locally = Opusťte hovor a otestujte svůj mikrofon lokálně.
 # Context: microphone_preview_controls
 voice-microphone-preview-controls-microphone-test = Test mikrofonu
 # Context: microphone_preview_controls
@@ -4987,7 +4984,7 @@ badges-hide-levels = Skrýt úrovně
 # Context: badges
 badges-manage = Spravovat odznaky
 page-language-time = Jazyk a čas
-description-language-time = Jazyk rozhraní a zobrazení času.
+description-language-time = Jazyk rozhraní, offline modely překladu a zobrazení času.
 time-format-group = Formát času
 time-format-auto = Automaticky
 time-format-12-hour = 12hodinový
@@ -5152,3 +5149,93 @@ native-login-more-web = Webové přihlášení
 native-login-web-detail = Otevře přihlašovací stránku Discordu v dočasném okně. Je potřeba pro bezpečnostní klíče a přístupové klíče.
 # Context: native_login
 native-login-web-open = Otevřít přihlašovací stránku Discordu
+
+voice-microphone-preview-controls-in-call-unavailable = Odposlech vyžaduje aktivní hovor a dostupný, neztlumený mikrofon.
+voice-microphone-preview-controls-playing = Přehrávání mikrofonu přes vybrané reproduktory.
+timeline-unavailable-content = Náhled zprávy není dostupný.
+hub-start = Začala nová soutěž v žebříčku.
+hub-winner = První místo v soutěži získává { $actor } · { $score }
+hub-change = { $actor } přebírá první místo v žebříčku po { $target } · { $score }
+hub-lead = První místo v žebříčku získává { $actor } · { $score }
+hub-song = Nová nejoblíbenější skladba · { $value }
+hub-artist = Nový nejoblíbenější interpret · { $value }
+hub-listener = Nejvíc teď poslouchá { $actor }.
+hub-time = { $hours } h { $minutes } min hraní
+hub-days = Odehrané dny · { $count }
+hub-games = Různé hry · { $count }
+timeline-preview-integration-added = Integrace přidána
+timeline-preview-integration-removed = Integrace odebrána
+timeline-preview-referral = Doporučení Nitra
+timeline-preview-prompt = Podnět ke konverzaci
+timeline-preview-gift = Dárek
+timeline-preview-stats = Herní statistiky
+timeline-preview-voice-invite = Pozvánka k hlasovému chatu
+timeline-preview-changelog = Poznámky k vydání
+timeline-preview-nitro = Oznámení Nitra
+timeline-preview-lobby = Kanál propojen s lobby
+timeline-preview-gift-prompt = Tip na dárek
+timeline-preview-in-game = Zprávy ve hře
+timeline-preview-join-accepted = Žádost o vstup přijata
+timeline-preview-join-declined = Žádost o vstup zamítnuta
+timeline-preview-join-withdrawn = Žádost o vstup stažena
+timeline-preview-wallpaper-set = Pozadí chatu nastaveno
+timeline-preview-wallpaper-removed = Pozadí chatu odstraněno
+timeline-preview-emoji-added = Emoji přidáno
+timeline-preview-premium-invite = Pozvánka do prémiové skupiny
+timeline-preview-media-mention = Zmínka v médiích
+timeline-preview-hub = Aktualizace centra serveru
+avatar-crop-hint = Obrázek přesunete tažením nebo klávesami se šipkami. Přiblížíte ho kolečkem myši nebo posuvníkem.
+avatar-crop-title = Upravit obrázek
+friends-active-now = Právě aktivní
+friends-no-activity = Přátelé teď nemají žádnou aktivitu.
+friends-activity-unavailable = Aktivita přátel je momentálně nedostupná.
+main-sign-in-login-window-crashed = WebKitový webový proces spadl
+main-sign-in-login-window-memory-limit = WebKitový webový proces překročil limit paměti
+main-sign-in-login-window-unexpected-end = WebKitový webový proces se neočekávaně ukončil
+main-sign-in-login-window-closed = Přihlašovací okno bylo zavřeno dříve, než bylo přihlášení dokončeno
+main-sign-in-login-window-timed-out = Přihlašování vypršelo dříve, než bylo dokončeno
+voice-panel-elapsed-since-join = { $time } od vašeho připojení
+voice-panel-elapsed-since-start = { $time } od začátku hovoru
+voice-screen-share-developer = Sdílení obrazovky (pro vývojáře)
+voice-screen-share-amd = Bezpečné okraje na AMD
+voice-screen-share-automatic = Zapnuto (automaticky)
+voice-screen-share-amd-single-pass = Vynutit škálování jedním průchodem na AMD
+voice-screen-share-amd-single-pass-description = Na AMD se ve výchozím nastavení používají dva průchody VA-API. Pokud diváci vidí zelené pruhy, tuto volbu vypněte. Aby se změny projevily, ukončete sdílení a spusťte ho znovu.
+voice-screen-share-border-safe = Vynutit bezpečné okraje na ostatních GPU
+voice-screen-share-border-safe-description = Pokud na Intelu nebo jiném GPU vidíte zelené pruhy, tato volba přidá druhý průchod VA-API a zvýší zátěž GPU. Aby se změny projevily, ukončete sdílení a spusťte ho znovu.
+screen-body-quality-follows-your-plan = Dostupná kvalita závisí na vašem účtu a na serveru také na jeho boostech.
+timeline-message-actions-translate = Přeložit
+translation-settings = Překlad
+translation-settings-models-link = překladové modely Mozilly
+translation-settings-description = Překládejte zprávy lokálně, bez odesílání dotazů online službám. Didcord používá { $link }.
+translation-target-label = Překládat zprávy do
+translation-target-description = Cílový jazyk použitý po kliknutí na Přeložit u zprávy.
+translation-follow-display = Stejně jako jazyk rozhraní ({ $language })
+translation-download-languages = Stažené jazyky
+translation-download-description = Stažení každého jazyka zahrnuje oba směry, pokud jsou dostupné. Modely zabírají { $size } v tomto zařízení.
+translation-download-select = Vyberte jazyk
+translation-download-option = { $language } ({ $size })
+translation-download-empty = Zatím není stažen žádný jazyk. Vyberte jazyk výše a stáhněte jeho model.
+translation-download-progress = Stahování: { $received } z { $total }
+translation-download-progress-starting = Příprava stahování…
+translation-download-failed = Nepodařilo se stáhnout { $language }.
+translation-download-delete-confirm = Smazat { $language } ({ $size })?
+translation-languages-loading = Načítání dostupných jazyků…
+translation-languages-error = Nepodařilo se načíst seznam jazyků překladu. Zkontrolujte připojení a zkuste to znovu.
+timeline-translation-translated-from = Přeloženo z jazyka { $language }
+timeline-translation-translating = Překládání…
+timeline-translation-show-original = Zobrazit originál
+timeline-translation-truncated = Přeložen byl pouze začátek zprávy.
+timeline-translation-missing = Stáhněte model { $language } ({ $size }) pro překlad této zprávy.
+timeline-translation-missing-title = Stáhnout model překladu
+timeline-translation-missing-generic = Model překladu pro tuto zprávu není stažen.
+timeline-translation-open-settings = Otevřít nastavení překladu
+timeline-translation-same-language = Tato zpráva je už v jazyce { $language }.
+timeline-translation-failed-unsupported = Jazyk této zprávy není podporován pro offline překlad.
+timeline-translation-failed-no-route = Tyto jazyky nespojuje žádný offline model.
+timeline-translation-failed-catalog = Seznam jazyků překladu není dostupný.
+timeline-translation-failed-model = Model překladu není dostupný.
+timeline-translation-failed-engine = Offline překladový modul nedokázal tuto zprávu přeložit.
+timeline-translation-failed-busy = Ve frontě je příliš mnoho překladů. Zkuste to za chvíli znovu.
+channel-hidden-name = Skrytý kanál
+channel-hidden-access = Nemáte přístup
