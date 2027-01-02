@@ -111,6 +111,7 @@ impl Settings {
 			hide_window_decorations: ui.hide_window_decorations,
 			custom_title_bar: ui.custom_title_bar,
 			show_server_list: !ui.hide_server_list,
+			split_chat_widths: ui.split_chat_widths,
 			gpu_preference: ui.gpu_preference,
 			graphics_api: ui.graphics_api,
 			steady_refresh_rate: ui.steady_refresh_rate,
@@ -188,6 +189,7 @@ impl Settings {
 		ui.hide_window_decorations = value.hide_window_decorations;
 		ui.custom_title_bar = value.custom_title_bar;
 		ui.hide_server_list = !value.show_server_list;
+		ui.split_chat_widths = value.split_chat_widths;
 		ui.gpu_preference = value.gpu_preference;
 		ui.graphics_api = value.graphics_api;
 		ui.steady_refresh_rate = value.steady_refresh_rate;
@@ -632,7 +634,7 @@ mod tests {
 	}
 
 	#[test]
-	fn hidden_server_list_restores_and_tracks_user_changes() {
+	fn layout_choices_restore_and_track_user_changes() {
 		let mut settings = Settings {
 			loaded: true,
 			..Default::default()
@@ -642,8 +644,10 @@ mod tests {
 		settings.apply(&mut ui);
 		assert!(!ui.hide_server_list);
 		settings.current.show_server_list = false;
+		settings.current.split_chat_widths = [480, 400];
 		settings.apply(&mut ui);
 		assert!(ui.hide_server_list);
+		assert_eq!(ui.split_chat_widths, [480, 400]);
 		settings.observe(&ui);
 		assert!(!settings.state.dirty);
 

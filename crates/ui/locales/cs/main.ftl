@@ -5239,3 +5239,7 @@ timeline-translation-failed-engine = Offline překladový modul nedokázal tuto 
 timeline-translation-failed-busy = Ve frontě je příliš mnoho překladů. Zkuste to za chvíli znovu.
 channel-hidden-name = Skrytý kanál
 channel-hidden-access = Nemáte přístup
+
+split-close-chat = Zavřít
+split-more = Další možnosti
+split-open-full-view = Otevřít v plném zobrazení

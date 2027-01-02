@@ -3143,3 +3143,7 @@ timeline-preview-emoji-added = เพิ่มอีโมจิแล้ว
 timeline-preview-premium-invite = คำเชิญกลุ่มพรีเมียม
 timeline-preview-media-mention = การกล่าวถึงสื่อ
 timeline-preview-hub = อัปเดต Server Hub
+
+split-close-chat = ปิด
+split-more = ตัวเลือกเพิ่มเติม
+split-open-full-view = เปิดแบบเต็มหน้าจอ

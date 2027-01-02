@@ -33,6 +33,7 @@ pub mod reactions;
 pub mod read_state;
 mod replies;
 pub use replies::{HistoryNavigation, LinkResolution, ParkedReplies, Reply, ReplyDeletions};
+pub mod beside;
 pub mod channel_list;
 pub mod group_actions;
 pub mod onboarding;
@@ -929,6 +930,8 @@ pub struct State {
 	#[doc(hidden)]
 	pub navigation_index: NavigationIndex,
 	pub selected: Option<Id>,
+	/// Secondary conversation kept beside the selected one (`with_beside` / split chat).
+	pub beside: Option<Id>,
 	/// Session-local last opened direct or group message.
 	#[doc(hidden)]
 	pub last_viewed_dm: Option<Id>,
@@ -1173,6 +1176,7 @@ impl Default for State {
 			channels: vec![],
 			navigation_index: NavigationIndex::default(),
 			selected: None,
+			beside: None,
 			last_viewed_dm: None,
 			last_viewed_channels: Vec::new(),
 			thread_info: BTreeMap::new(),
@@ -3051,7 +3055,9 @@ impl State {
 		self.timeline
 			.set_preserve_deleted_messages(self.preserve_deleted_messages);
 		self.timeline.set_keep_edit_history(self.keep_edit_history);
-		self.invalidate_resident_event(&envelope.event);
+		if !self.update_beside(&envelope.event) {
+			self.invalidate_resident_event(&envelope.event);
+		}
 		self.observe_channel_action(&envelope.event);
 		if let Event::ChannelCreated(channel) = &envelope.event {
 			self.observe_dm_reopened(channel.id);

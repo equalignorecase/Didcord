@@ -315,7 +315,7 @@ fn channel_welcome(ui: &mut egui::Ui, channel: &model::Channel, height: f32) {
 
 /// Placeholder rows standing in for a pending older page.
 const OLDER_ROWS: usize = 2;
-fn loading_messages(ui: &mut egui::Ui, compact: bool) {
+pub(super) fn loading_messages(ui: &mut egui::Ui, compact: bool) {
 	let height = ui.available_height().max(0.0);
 	let pitch = placeholder_pitch(compact);
 	// A partial last row fills the view; the region stops at `height` and clips it, so it never
@@ -2593,6 +2593,12 @@ fn show_system(
 	}
 }
 impl TimelineView {
+	pub(super) fn shows(&self, channel: Option<Id>) -> bool {
+		self.channel == channel
+	}
+	pub(super) fn trade_places(&mut self, other: &mut Self) {
+		std::mem::swap(self, other);
+	}
 	/// Re-measure and re-layout a message row after translation state changed.
 	pub(super) fn invalidate_height(&mut self, id: Id) {
 		self.heights.remove(&id);

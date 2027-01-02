@@ -5208,3 +5208,7 @@ timeline-translation-failed-engine = 離線翻譯引擎無法翻譯此訊息。
 timeline-translation-failed-busy = 排隊翻譯過多。請稍後重試。
 channel-hidden-name = 隱藏頻道
 channel-hidden-access = 你沒有存取權限
+
+split-close-chat = 關閉
+split-more = 更多選項
+split-open-full-view = 以完整檢視開啟

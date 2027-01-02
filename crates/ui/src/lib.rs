@@ -90,6 +90,7 @@ mod profiles;
 mod rtl;
 mod slash_builtin;
 mod slash_commands;
+mod split;
 mod stickers;
 mod timestamp_picker;
 /// Synthetic global profile used exclusively by the desktop's offline command adapter.
@@ -399,6 +400,7 @@ pub struct MessagingUi {
 	forum: forum::ForumUi,
 	scroll: scroll::Session,
 	side_press: scroll::SidePress,
+	split: split::Split,
 	timeline: timeline::TimelineView,
 	edit_modified: Option<(Id, Id, bool)>,
 	edit_undo_cleared: bool,
@@ -422,6 +424,9 @@ pub struct MessagingUi {
 	dm_profile_link: Option<String>,
 	profile_formatted: markdown::FormatCache,
 	pub reading_preferences: model::ReadingPreferences,
+	/// Dragged width of the column beside a conversation, for a thread or post and for a voice
+	/// channel's chat; 0 fits it to the window.
+	pub split_chat_widths: [u16; 2],
 	/// Local render filters only; neither changes relationships nor service-side read state.
 	pub hide_blocked_messages: bool,
 	pub hide_ignored_messages: bool,
@@ -1463,6 +1468,7 @@ impl MessagingUi {
 				translation
 			},
 			translation_target: std::mem::take(&mut self.translation_target),
+			split_chat_widths: self.split_chat_widths,
 			..Self::default()
 		};
 		self.timeline.video.fullscreen_request = video_fullscreen_request;
@@ -6013,7 +6019,10 @@ impl MessagingUi {
 				}
 				// In a DM call the header moves onto the call stage, shown while hovered.
 				let header_in_call = !search_open && self.dm_call_stage(state).is_some();
-				if !search_open && !header_in_call && dm_recipient.is_none() {
+				let split = (!search_open && !selected_voice && dm_recipient.is_none())
+					.then(|| self.sync_split(state, ui.available_width(), &mut commands))
+					.flatten();
+				if !search_open && !header_in_call && dm_recipient.is_none() && split.is_none() {
 					self.channel_header(
 						ui,
 						state,
@@ -6024,16 +6033,6 @@ impl MessagingUi {
 						&mut commands,
 					);
 				}
-				let message_fill = (design::has_section_background(ui)
-					&& state.selected.is_some()
-					&& !selected_voice
-					&& !selected_forum)
-					.then(|| {
-						(
-							ui.painter().add(egui::Shape::Noop),
-							ui.available_rect_before_wrap().top(),
-						)
-					});
 				// A docked DM profile already keeps the header above the call.
 				self.call_bar(
 					ui,
@@ -6060,6 +6059,81 @@ impl MessagingUi {
 					});
 					return;
 				};
+				if let Some(pair) = split {
+					self.split_thread(ui, state, pair, &ctx, message_surface, &mut commands);
+					if pair.forum {
+						if let Some(field) = self.forum.paste.take() {
+							self.menu_paste = Some(field);
+						}
+						if let Some(field) =
+							[forum::title_id(), forum::body_id()]
+								.into_iter()
+								.find(|id| {
+									self.menu_paste == Some(*id)
+										|| ui.ctx().memory(|m| m.has_focus(*id))
+								}) {
+							let ctx = ui.ctx().clone();
+							self.clipboard_paste(
+								&ctx,
+								state,
+								pair.parent,
+								field,
+								!egui::Popup::is_any_open(&ctx),
+							);
+						}
+						let textures = self.attachment_textures(ui.ctx());
+						let files = self.selected_files();
+						let view = shortcuts::ShortcutView::new(
+							&self.channel_preferences,
+							self.shortcuts_available(state),
+						);
+						let mut staged = forum::Staged {
+							files: &files,
+							textures: &textures,
+							choose: &mut self.attach_requested,
+							remove: &mut self.remove_attachment_index,
+							clear: &mut self.remove_attachment_requested,
+							busy: self.upload_busy,
+						};
+						self.forum.show(
+							ui,
+							state,
+							pair.parent,
+							&mut commands,
+							(&mut self.scroll, &mut staged, &mut self.avatars),
+							(&mut self.channel_menu, view, self.inbox.is_open()),
+						);
+					} else {
+						self.split_parent_header(
+							ui,
+							state,
+							pair,
+							show_members,
+							wide_members,
+							&mut commands,
+						);
+						if pair.open == pair.parent {
+							self.conversation(
+								ui,
+								state,
+								pair.parent,
+								&ctx,
+								message_surface,
+								true,
+								&mut commands,
+							);
+						} else {
+							self.other_column(
+								ui,
+								state,
+								pair.parent,
+								message_surface,
+								&mut commands,
+							);
+						}
+					}
+					return;
+				}
 				if selected_voice {
 					if !self.voice_chat_open {
 						self.voice_channel(ui, state, channel, &mut commands);
@@ -6067,15 +6141,17 @@ impl MessagingUi {
 					}
 					// Keep the existing conversation renderer beside the stage. On narrow
 					// windows chat takes the body; Hide chat returns to the full stage.
-					if ui.available_width() >= 720.0 {
-						let chat_width = (ui.available_width() * 0.4).clamp(320.0, 440.0);
-						egui::Panel::left("voice-stage")
-							.exact_size(ui.available_width() - chat_width)
-							.resizable(false)
-							.frame(egui::Frame::NONE)
-							.show(ui, |ui| {
-								self.voice_channel(ui, state, channel, &mut commands);
-							});
+					if ui.available_width() >= split::MIN_BODY {
+						self.split_voice_chat(
+							ui,
+							state,
+							channel,
+							&ctx,
+							message_surface,
+							&mut commands,
+						);
+						self.voice_channel(ui, state, channel, &mut commands);
+						return;
 					}
 				}
 				if selected_forum {
@@ -6125,366 +6201,17 @@ impl MessagingUi {
 					);
 					return;
 				}
-				egui::Panel::bottom("composer")
-					.show_separator_line(false)
-					.frame(
-						egui::Frame::new()
-							// The central panel already paints the chat surface; a second
-							// coat would band a darker strip under a see-through timeline.
-							.fill(if design::has_section_background(ui) {
-								design::section_surface(
-									ui,
-									background.chat,
-									design::ImageSection::Composer,
-								)
-							} else {
-								egui::Color32::TRANSPARENT
-							})
-							// The bottom inset matches the account card's, so the input and the
-							// account pill sit on one line across the window.
-							.inner_margin(egui::Margin {
-								left: 16,
-								right: 16,
-								top: 2,
-								bottom: 8,
-							}),
-					)
-					.show(ui, |ui| {
-						if state.message_request(channel) {
-							self.message_request_bar(ui, state, channel);
-						}
-						self.composer(ui, state, channel, &ctx, &mut commands);
-					});
-				if let Some((shape, top)) = message_fill {
-					let remaining = ui.available_rect_before_wrap();
-					ui.painter().set(
-						shape,
-						egui::Shape::rect_filled(
-							egui::Rect::from_min_max(
-								egui::pos2(remaining.left(), top),
-								remaining.right_bottom(),
-							),
-							0.0,
-							message_surface,
-						),
-					);
-				}
-				let notices: Vec<String> = [
-					match state.freshness {
-						Freshness::Fresh | Freshness::Loading => None,
-						Freshness::Stale => Some("Cached history · awaiting sync"),
-						Freshness::Unavailable => Some("Conversation unavailable"),
-					}
-					.map(str::to_owned),
-					state.read_state.status(channel).map(str::to_owned),
-					(state.archived_thread.is_some() && state.archived_thread == state.selected)
-						.then(|| "Opened from archive".to_owned()),
-				]
-				.into_iter()
-				.flatten()
-				.collect();
-				if !notices.is_empty() {
-					egui::Frame::new()
-						.inner_margin(egui::Margin::symmetric(16, 4))
-						.show(ui, |ui| {
-							ui.label(
-								RichText::new(notices.join(" · "))
-									.size(11.0)
-									.color(colors.muted),
-							);
-						});
-				}
-				egui::Frame::new()
-					.inner_margin(egui::Margin {
-						left: 0,
-						right: 0,
-						top: 4,
-						bottom: 0,
-					})
-					.show(ui, |ui| {
-						design::paint_chat_background(ui, ui.available_rect_before_wrap());
-						self.timeline.hide_media_links = self.reading_preferences.hide_media_links;
-						self.timeline.hide_blocked_messages = self.hide_blocked_messages;
-						self.timeline.hide_ignored_messages = self.hide_ignored_messages;
-						self.timeline.spoiler_media_style = self.spoiler_media_style;
-						self.timeline.link_media = self.link_media;
-						self.timeline.message_density =
-							match self.reading_preferences.message_density {
-								0 => 1,
-								2 => 2,
-								_ => 0,
-							};
-						self.timeline.show_avatars_in_compact =
-							self.reading_preferences.show_avatars_in_compact;
-						let font_scale =
-							f32::from(self.reading_preferences.message_text_percent) / 100.0;
-						let mut style = (**ui.style()).clone();
-						for font in style.text_styles.values_mut() {
-							font.size *= font_scale;
-						}
-						ui.set_style(style);
-						self.timeline.double_click_reaction = self
-							.reading_preferences
-							.double_click_reaction_enabled
-							.then_some(self.reading_preferences.double_click_emoji());
-						self.timeline.instant_scrolling =
-							!self.reading_preferences.smooth_scrolling;
-						self.timeline.extension_actions = self.extensions.message_actions();
-						self.timeline.translations = self.translation.results.clone();
-						self.timeline.translation_prompt_message =
-							self.translation.missing_prompt.map(|(id, _)| id);
-						self.timeline.quick_reactions =
-							Some(self.reaction_picker.quick_reactions(state));
-						self.timeline.reaction_picker_open = self.reaction_picker.reaction_target();
-						let mut seen = std::collections::BTreeSet::new();
-						let author_lookup: Vec<_> = state
-							.timeline
-							.iter()
-							.rev()
-							.filter(|message| !message.author.webhook)
-							.map(|message| message.author.id)
-							.filter(|id| seen.insert(*id))
-							.take(client_core::member_search::LIMIT)
-							.collect();
-						if let Some(command) = state.request_author_members(&author_lookup) {
-							commands.push(command);
-						}
-						self.timeline.show_with_scroll(
-							ui,
-							state,
-							&mut self.editing,
-							&mut self.deleting,
-							(&mut self.avatars, &mut self.profile),
-							self.pending_upload.as_ref(),
-							&mut self.scroll,
-						);
-						if let Some((id, action)) = self.timeline.poll_action.take()
-							&& let Some(command) = state.prepare_poll(Some(id), action)
-						{
-							commands.push(command);
-						}
-						if let Some(id) = self.timeline.sticker_request.take() {
-							if let Some(command) = state.request_sticker(id) {
-								commands.push(command);
-							}
-							if let Some(command) = state.request_sticker_packs() {
-								commands.push(command);
-							}
-						}
-						if let Some(sticker) = self.timeline.browse_sticker.take() {
-							self.emoji_picker.open_stickers(Some(&sticker));
-						}
-						if let Some(command) =
-							state.request_author_members(&self.timeline.visible_authors)
-						{
-							commands.push(command);
-						}
-						if let Some((action, text, target)) = self.timeline.extension_request.take()
-						{
-							self.extensions
-								.invoke_message(action, text, target, state, ui.ctx());
-						}
-						if let Some((message, anchor, trigger)) =
-							self.timeline.reaction_picker.take()
-						{
-							self.emoji_picker.dismiss(state, &mut commands);
-							self.reaction_picker
-								.open_reaction(state, message, anchor, trigger);
-						}
-						self.reaction_picker.hide_nitro_emojis = self.hide_nitro_emojis;
-						self.reaction_picker.show_reaction(
-							ui,
-							state,
-							&mut self.avatars,
-							&mut commands,
-						);
-						// Missing-model popover: anchored to the row that asked to translate.
-						if let Some((prompt_message, stored_anchor)) =
-							self.translation.missing_prompt
-							&& let Some((_, live_anchor)) = self
-								.timeline
-								.translation_anchor
-								.filter(|(id, _)| *id == prompt_message)
-						{
-							let anchor = if live_anchor.is_positive() {
-								live_anchor
-							} else {
-								stored_anchor
-							};
-							let mut prompt_ref = Some((prompt_message, anchor));
-							if let Some(action) = crate::translation::missing_popover(
-								ui,
-								&mut prompt_ref,
-								&self.translation,
-								prompt_message,
-								anchor,
-							) {
-								match action {
-									crate::translation::MessageAction::Download(language) => {
-										self.timeline.translation_download = Some(language);
-									}
-									crate::translation::MessageAction::Toggle => {}
-								}
-							}
-							if prompt_ref.is_none() {
-								self.translation.missing_prompt = None;
-							} else {
-								self.translation.missing_prompt = prompt_ref;
-							}
-						}
-						if let Some((message, emoji, open)) = self.timeline.reaction_users.take()
-							&& let Some(command) =
-								state.request_reaction_users(message, emoji, open)
-						{
-							commands.push(command);
-						}
-						if let Some(user) = crate::reactions::show_users(
-							ui.ctx(),
-							state,
-							&mut self.avatars,
-							&mut commands,
-						) {
-							self.profile.open_full(user);
-						}
-						if let Some((message, answer)) = self.timeline.polls.voters.take()
-							&& let Some(command) = state.request_poll_voters(message, answer)
-						{
-							commands.push(command);
-						}
-						if let Some(user) = crate::polls::show_voters(
-							ui.ctx(),
-							state,
-							&mut self.avatars,
-							&mut commands,
-						) {
-							self.profile.open_full(user);
-						}
-						if let Some((channel, message)) = self.timeline.quick_delete.take()
-							&& let Some(command) = state.prepare_delete(channel, message)
-						{
-							commands.push(command);
-						}
-						if let Some(pair) = self.timeline.clear_embeds.take() {
-							self.clearing_embeds = Some(pair);
-						}
-						if let Some((channel, message)) = self.timeline.clear_embeds_direct.take()
-							&& let Some(command) = state.prepare_clear_embeds(channel, message)
-						{
-							commands.push(command);
-						}
-						if let Some(id) = self.timeline.remove_preserved.take() {
-							state.discard_preserved_deleted(id);
-						}
-						if let Some(nonce) = self.timeline.restore_pending.take() {
-							if state
-								.pending
-								.iter()
-								.any(|p| p.nonce == nonce && p.sticker.is_some())
-							{
-								state.discard_pending_sticker(&nonce);
-							} else {
-								self.restore_pending(state, channel, &nonce);
-							}
-						}
-						if let Some(nonce) = self.timeline.dismiss_pending.take()
-							&& let Some(channel) = state.discard_pending(&nonce)
-						{
-							// The recovery draft may have been the dismissed caption; save it again.
-							self.draft_changes.push(channel);
-						}
-						self.cancel_upload_requested |=
-							std::mem::take(&mut self.timeline.cancel_upload);
-						if let Some(gif) = self.timeline.gif_favorite.take() {
-							state.toggle_gif_favorite(&gif);
-						}
-						match self.timeline.invite_action.take() {
-							Some(invites::Action::OpenGuild(guild))
-								if state.guild(guild).is_some() =>
-							{
-								self.guild = Some(guild);
-								if let Some(command) = state.select_guild(guild) {
-									commands.push(command);
-								}
-							}
-							Some(invites::Action::OpenChannel(channel))
-								if state.channel(channel).is_some() =>
-							{
-								if let Some(command) = state.select(channel) {
-									commands.push(command);
-								}
-							}
-							Some(invites::Action::JoinVoice(channel))
-								if state.channel(channel).is_some() =>
-							{
-								// The invite's button cannot know every call condition; say why
-								// a join did not start instead of ignoring the click.
-								if let Err(reason) = self.request_call_audio(
-									state,
-									channel,
-									false,
-									None,
-									&mut commands,
-								) {
-									self.toasts.push(design::Level::Error, reason);
-								}
-							}
-							Some(invites::Action::Join(code)) => {
-								if state.invite_join.code == code
-									&& state.invite_challenge().is_some()
-								{
-									self.verification.active = false;
-								} else if let Some(command) = state.join_invite(code) {
-									commands.push(command);
-								}
-							}
-							_ => {}
-						}
-						for code in std::mem::take(&mut self.timeline.invite_requests) {
-							if let Some(command) = state.request_invite(code) {
-								commands.push(command);
-							}
-						}
-						if std::mem::take(&mut self.timeline.edit_started) {
-							self.edit_modified = None;
-							self.edit_undo_cleared = false;
-							self.composer_edit = None;
-							self.edit_sent = None;
-						}
-						if std::mem::take(&mut self.timeline.reply_started) {
-							self.focus_switched_composer = true;
-							ctx.request_repaint();
-						}
-						if let Some(target) = self.timeline.reply_target.take() {
-							if let Some(command) = state.open_reply_target(target) {
-								commands.push(command);
-							}
-							ctx.request_repaint();
-						} else if std::mem::take(&mut self.timeline.unread_jump) {
-							if let Some(command) = state.open_unread() {
-								commands.push(command);
-							}
-							ctx.request_repaint();
-						} else if std::mem::take(&mut self.timeline.load_newer)
-							| (std::mem::take(&mut self.timeline.fill_newer)
-								// A scroll up outranks filling; it asks for older messages.
-								&& !self.timeline.load_older
-								// A history request cancels a loading search; only a scroll may.
-								&& !state.search.as_ref().is_some_and(|s| s.loading)
-								&& !state.archives.as_ref().is_some_and(|a| a.loading))
-						{
-							if let Some(command) = state.newer_history() {
-								commands.push(command);
-							}
-							ctx.request_repaint();
-						} else if std::mem::take(&mut self.timeline.latest) {
-							commands.push(state.history(None));
-						} else if std::mem::take(&mut self.timeline.load_older)
-							&& let Some(command) = state.older_history()
-						{
-							commands.push(command);
-						}
-					});
+				self.conversation(
+					ui,
+					state,
+					channel,
+					&ctx,
+					message_surface,
+					!selected_voice,
+					&mut commands,
+				);
 			});
+		self.finish_split(state, &mut commands);
 		if state
 			.archives
 			.as_ref()
@@ -7044,6 +6771,370 @@ impl MessagingUi {
 		}
 		commands
 	}
+}
+
+impl MessagingUi {
+	pub(crate) fn conversation_timeline(
+		&mut self,
+		ui: &mut egui::Ui,
+		state: &mut State,
+		message_surface: egui::Color32,
+		paint_message_fill: bool,
+	) {
+		let colors = design::palette(ui);
+		let Some(channel) = state.selected else {
+			return;
+		};
+		let message_fill = (paint_message_fill && design::has_section_background(ui)).then(|| {
+			(
+				ui.painter().add(egui::Shape::Noop),
+				ui.available_rect_before_wrap().top(),
+			)
+		});
+		if let Some((shape, top)) = message_fill {
+			let remaining = ui.available_rect_before_wrap();
+			ui.painter().set(
+				shape,
+				egui::Shape::rect_filled(
+					egui::Rect::from_min_max(
+						egui::pos2(remaining.left(), top),
+						remaining.right_bottom(),
+					),
+					0.0,
+					message_surface,
+				),
+			);
+		}
+		let notices: Vec<String> = [
+			match state.freshness {
+				Freshness::Fresh | Freshness::Loading => None,
+				Freshness::Stale => Some("Cached history · awaiting sync"),
+				Freshness::Unavailable => Some("Conversation unavailable"),
+			}
+			.map(str::to_owned),
+			state.read_state.status(channel).map(str::to_owned),
+			(state.archived_thread.is_some() && state.archived_thread == state.selected)
+				.then(|| "Opened from archive".to_owned()),
+		]
+		.into_iter()
+		.flatten()
+		.collect();
+		if !notices.is_empty() {
+			egui::Frame::new()
+				.inner_margin(egui::Margin::symmetric(16, 4))
+				.show(ui, |ui| {
+					ui.label(
+						RichText::new(notices.join(" · "))
+							.size(11.0)
+							.color(colors.muted),
+					);
+				});
+		}
+		egui::Frame::new()
+			.inner_margin(egui::Margin {
+				left: 0,
+				right: 0,
+				top: 4,
+				bottom: 0,
+			})
+			.show(ui, |ui| {
+				design::paint_chat_background(ui, ui.available_rect_before_wrap());
+				self.timeline.hide_media_links = self.reading_preferences.hide_media_links;
+				self.timeline.hide_blocked_messages = self.hide_blocked_messages;
+				self.timeline.hide_ignored_messages = self.hide_ignored_messages;
+				self.timeline.spoiler_media_style = self.spoiler_media_style;
+				self.timeline.link_media = self.link_media;
+				self.timeline.message_density = match self.reading_preferences.message_density {
+					0 => 1,
+					2 => 2,
+					_ => 0,
+				};
+				self.timeline.show_avatars_in_compact =
+					self.reading_preferences.show_avatars_in_compact;
+				let font_scale = f32::from(self.reading_preferences.message_text_percent) / 100.0;
+				let mut style = (**ui.style()).clone();
+				for font in style.text_styles.values_mut() {
+					font.size *= font_scale;
+				}
+				ui.set_style(style);
+				self.timeline.double_click_reaction = self
+					.reading_preferences
+					.double_click_reaction_enabled
+					.then_some(self.reading_preferences.double_click_emoji());
+				self.timeline.instant_scrolling = !self.reading_preferences.smooth_scrolling;
+				self.timeline.extension_actions = self.extensions.message_actions();
+				self.timeline.translations = self.translation.results.clone();
+				self.timeline.translation_prompt_message =
+					self.translation.missing_prompt.map(|(id, _)| id);
+				self.timeline.quick_reactions = Some(self.reaction_picker.quick_reactions(state));
+				self.timeline.reaction_picker_open = self.reaction_picker.reaction_target();
+				self.timeline.show_with_scroll(
+					ui,
+					state,
+					&mut self.editing,
+					&mut self.deleting,
+					(&mut self.avatars, &mut self.profile),
+					self.pending_upload.as_ref(),
+					&mut self.scroll,
+				);
+			});
+	}
+
+	#[allow(clippy::too_many_arguments)]
+	pub(crate) fn conversation(
+		&mut self,
+		ui: &mut egui::Ui,
+		state: &mut State,
+		channel: Id,
+		ctx: &egui::Context,
+		message_surface: egui::Color32,
+		paint_message_fill: bool,
+		commands: &mut Vec<Command>,
+	) {
+		let background = design::window_palette(ui);
+		egui::Panel::bottom("composer")
+			.show_separator_line(false)
+			.frame(
+				egui::Frame::new()
+					.fill(if design::has_section_background(ui) {
+						design::section_surface(ui, background.chat, design::ImageSection::Composer)
+					} else {
+						egui::Color32::TRANSPARENT
+					})
+					.inner_margin(egui::Margin {
+						left: 16,
+						right: 16,
+						top: 2,
+						bottom: 8,
+					}),
+			)
+			.show(ui, |ui| {
+				if state.message_request(channel) {
+					self.message_request_bar(ui, state, channel);
+				}
+				self.composer(ui, state, channel, ctx, commands);
+			});
+		let mut seen = std::collections::BTreeSet::new();
+		let author_lookup: Vec<_> = state
+			.timeline
+			.iter()
+			.rev()
+			.filter(|message| !message.author.webhook)
+			.map(|message| message.author.id)
+			.filter(|id| seen.insert(*id))
+			.take(client_core::member_search::LIMIT)
+			.collect();
+		if let Some(command) = state.request_author_members(&author_lookup) {
+			commands.push(command);
+		}
+		self.conversation_timeline(ui, state, message_surface, paint_message_fill);
+		if let Some((id, action)) = self.timeline.poll_action.take()
+			&& let Some(command) = state.prepare_poll(Some(id), action)
+		{
+			commands.push(command);
+		}
+		if let Some(id) = self.timeline.sticker_request.take() {
+			if let Some(command) = state.request_sticker(id) {
+				commands.push(command);
+			}
+			if let Some(command) = state.request_sticker_packs() {
+				commands.push(command);
+			}
+		}
+		if let Some(sticker) = self.timeline.browse_sticker.take() {
+			self.emoji_picker.open_stickers(Some(&sticker));
+		}
+		if let Some(command) = state.request_author_members(&self.timeline.visible_authors) {
+			commands.push(command);
+		}
+		if let Some((action, text, target)) = self.timeline.extension_request.take() {
+			self.extensions
+				.invoke_message(action, text, target, state, ui.ctx());
+		}
+		if let Some((message, anchor, trigger)) = self.timeline.reaction_picker.take() {
+			self.emoji_picker.dismiss(state, commands);
+			self.reaction_picker
+				.open_reaction(state, message, anchor, trigger);
+		}
+		self.reaction_picker.hide_nitro_emojis = self.hide_nitro_emojis;
+		self.reaction_picker
+			.show_reaction(ui, state, &mut self.avatars, commands);
+		if let Some((prompt_message, stored_anchor)) = self.translation.missing_prompt
+			&& let Some((_, live_anchor)) = self
+				.timeline
+				.translation_anchor
+				.filter(|(id, _)| *id == prompt_message)
+		{
+			let anchor = if live_anchor.is_positive() {
+				live_anchor
+			} else {
+				stored_anchor
+			};
+			let mut prompt_ref = Some((prompt_message, anchor));
+			if let Some(action) = crate::translation::missing_popover(
+				ui,
+				&mut prompt_ref,
+				&self.translation,
+				prompt_message,
+				anchor,
+			) {
+				match action {
+					crate::translation::MessageAction::Download(language) => {
+						self.timeline.translation_download = Some(language);
+					}
+					crate::translation::MessageAction::Toggle => {}
+				}
+			}
+			if prompt_ref.is_none() {
+				self.translation.missing_prompt = None;
+			} else {
+				self.translation.missing_prompt = prompt_ref;
+			}
+		}
+		if let Some((message, emoji, open)) = self.timeline.reaction_users.take()
+			&& let Some(command) = state.request_reaction_users(message, emoji, open)
+		{
+			commands.push(command);
+		}
+		if let Some(user) =
+			crate::reactions::show_users(ui.ctx(), state, &mut self.avatars, commands)
+		{
+			self.profile.open_full(user);
+		}
+		if let Some((message, answer)) = self.timeline.polls.voters.take()
+			&& let Some(command) = state.request_poll_voters(message, answer)
+		{
+			commands.push(command);
+		}
+		if let Some(user) = crate::polls::show_voters(ui.ctx(), state, &mut self.avatars, commands)
+		{
+			self.profile.open_full(user);
+		}
+		if let Some((channel, message)) = self.timeline.quick_delete.take()
+			&& let Some(command) = state.prepare_delete(channel, message)
+		{
+			commands.push(command);
+		}
+		if let Some(pair) = self.timeline.clear_embeds.take() {
+			self.clearing_embeds = Some(pair);
+		}
+		if let Some((channel, message)) = self.timeline.clear_embeds_direct.take()
+			&& let Some(command) = state.prepare_clear_embeds(channel, message)
+		{
+			commands.push(command);
+		}
+		if let Some(id) = self.timeline.remove_preserved.take() {
+			state.discard_preserved_deleted(id);
+		}
+		if let Some(nonce) = self.timeline.restore_pending.take() {
+			if state
+				.pending
+				.iter()
+				.any(|p| p.nonce == nonce && p.sticker.is_some())
+			{
+				state.discard_pending_sticker(&nonce);
+			} else {
+				self.restore_pending(state, channel, &nonce);
+			}
+		}
+		if let Some(nonce) = self.timeline.dismiss_pending.take()
+			&& let Some(channel) = state.discard_pending(&nonce)
+		{
+			self.draft_changes.push(channel);
+		}
+		self.cancel_upload_requested |= std::mem::take(&mut self.timeline.cancel_upload);
+		if let Some(gif) = self.timeline.gif_favorite.take() {
+			state.toggle_gif_favorite(&gif);
+		}
+		match self.timeline.invite_action.take() {
+			Some(invites::Action::OpenGuild(guild)) if state.guild(guild).is_some() => {
+				self.guild = Some(guild);
+				if let Some(command) = state.select_guild(guild) {
+					commands.push(command);
+				}
+			}
+			Some(invites::Action::OpenChannel(channel)) if state.channel(channel).is_some() => {
+				if let Some(command) = state.select(channel) {
+					commands.push(command);
+				}
+			}
+			Some(invites::Action::JoinVoice(channel)) if state.channel(channel).is_some() => {
+				if let Err(reason) = self.request_call_audio(state, channel, false, None, commands)
+				{
+					self.toasts.push(design::Level::Error, reason);
+				}
+			}
+			Some(invites::Action::Join(code)) => {
+				if state.invite_join.code == code && state.invite_challenge().is_some() {
+					self.verification.active = false;
+				} else if let Some(command) = state.join_invite(code) {
+					commands.push(command);
+				}
+			}
+			_ => {}
+		}
+		for code in std::mem::take(&mut self.timeline.invite_requests) {
+			if let Some(command) = state.request_invite(code) {
+				commands.push(command);
+			}
+		}
+		if std::mem::take(&mut self.timeline.edit_started) {
+			self.edit_modified = None;
+			self.edit_undo_cleared = false;
+			self.composer_edit = None;
+			self.edit_sent = None;
+		}
+		if std::mem::take(&mut self.timeline.reply_started) {
+			self.focus_switched_composer = true;
+			ctx.request_repaint();
+		}
+		if let Some(target) = self.timeline.reply_target.take() {
+			if let Some(command) = state.open_reply_target(target) {
+				commands.push(command);
+			}
+			ctx.request_repaint();
+		} else if std::mem::take(&mut self.timeline.unread_jump) {
+			if let Some(command) = state.open_unread() {
+				commands.push(command);
+			}
+			ctx.request_repaint();
+		} else if std::mem::take(&mut self.timeline.load_newer)
+			| (std::mem::take(&mut self.timeline.fill_newer)
+				&& !self.timeline.load_older
+				&& !state.search.as_ref().is_some_and(|s| s.loading)
+				&& !state.archives.as_ref().is_some_and(|a| a.loading))
+		{
+			if let Some(command) = state.newer_history() {
+				commands.push(command);
+			}
+			ctx.request_repaint();
+		} else if std::mem::take(&mut self.timeline.latest) {
+			commands.push(state.history(None));
+		} else if std::mem::take(&mut self.timeline.load_older)
+			&& let Some(command) = state.older_history()
+		{
+			commands.push(command);
+		}
+	}
+}
+
+pub(crate) fn composer_hint(state: &State, channel: Id) -> String {
+	if !state.can_send(channel) {
+		return "You don't have permission to send messages in this channel.".into();
+	}
+	state.channel(channel).map_or_else(
+		|| crate::i18n::translate("composer-placeholder"),
+		|c| {
+			if c.guild.is_some() {
+				crate::i18n::translate_args("composer-placeholder-channel", &[("channel", &c.name)])
+			} else {
+				crate::i18n::translate_args(
+					"composer-placeholder-direct",
+					&[("name", state.conversation_name(c))],
+				)
+			}
+		},
+	)
 }
 
 /// The private note's one read per profile card; it never locks the card's message actions.

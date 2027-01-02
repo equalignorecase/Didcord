@@ -202,6 +202,10 @@ pub struct AppPreferences {
 	/// Remember automatic AMD scaling without forcing two passes on other GPUs.
 	#[serde(skip_serializing)]
 	pub screen_share_amd_border_safe: bool,
+	/// Dragged width of the column beside a conversation, for a thread or post and for a voice
+	/// channel's chat; 0 fits it to the window.
+	#[serde(default)]
+	pub split_chat_widths: [u16; 2],
 }
 impl Default for AppPreferences {
 	fn default() -> Self {
@@ -264,6 +268,7 @@ impl Default for AppPreferences {
 			screen_share_border_safe: false,
 			screen_share_amd_single_pass: false,
 			screen_share_amd_border_safe: false,
+			split_chat_widths: [0; 2],
 		}
 	}
 }
@@ -2802,6 +2807,7 @@ mod tests {
 			screen_share_border_safe: true,
 			screen_share_amd_single_pass: true,
 			screen_share_amd_border_safe: true,
+			split_chat_widths: [480, 0],
 			output_percent: 75,
 			gpu_preference: model::GpuPreference::PowerSaving,
 			graphics_api: model::GraphicsApi::OpenGl,
