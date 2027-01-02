@@ -5114,3 +5114,7 @@ timeline-translation-failed-engine = El motor de traducción sin conexión no pu
 timeline-translation-failed-busy = Hay demasiadas traducciones en cola. Inténtelo de nuevo en un momento.
 channel-hidden-name = Canal oculto
 channel-hidden-access = No tienes acceso
+
+split-close-chat = Cerrar
+split-more = Más opciones
+split-open-full-view = Abrir en vista completa

@@ -5094,3 +5094,7 @@ timeline-translation-failed-engine = オフライン翻訳エンジンはこの�
 timeline-translation-failed-busy = 翻訳が多すぎて待機中です。しばらくしてからもう一度お試しください。
 channel-hidden-name = 非表示のチャンネル
 channel-hidden-access = アクセス権がありません
+
+split-close-chat = 閉じる
+split-more = その他のオプション
+split-open-full-view = 全画面表示で開く

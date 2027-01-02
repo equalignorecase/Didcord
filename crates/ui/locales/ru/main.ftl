@@ -5121,3 +5121,7 @@ timeline-translation-failed-engine = Офлайн-переводчик не см
 timeline-translation-failed-busy = В очереди слишком много переводов. Повторите попытку чуть позже.
 channel-hidden-name = Скрытый канал
 channel-hidden-access = Нет доступа
+
+split-close-chat = Закрыть
+split-more = Другие действия
+split-open-full-view = Открыть в полном виде

@@ -5536,3 +5536,7 @@ timeline-preview-emoji-added = Emoji added
 timeline-preview-premium-invite = Premium group invite
 timeline-preview-media-mention = Media mention
 timeline-preview-hub = Server Hub update
+
+split-close-chat = Close
+split-more = More options
+split-open-full-view = Open in Full View

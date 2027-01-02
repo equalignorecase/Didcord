@@ -72,6 +72,37 @@ impl Windows {
 	pub(crate) fn remove(&mut self, channel: Id) {
 		self.entries.retain(|entry| entry.identity.id != channel);
 	}
+	pub(crate) fn lend(&mut self, channel: Id) -> Option<(Timeline, bool)> {
+		let entry = self
+			.entries
+			.iter_mut()
+			.find(|entry| entry.identity.id == channel)?;
+		Some((std::mem::take(&mut entry.timeline), entry.older_exhausted))
+	}
+	pub(crate) fn give_back(&mut self, channel: Id, timeline: Timeline) {
+		if let Some(entry) = self
+			.entries
+			.iter_mut()
+			.find(|entry| entry.identity.id == channel)
+		{
+			entry.timeline = timeline;
+		}
+	}
+	pub(crate) fn window(&mut self, channel: Id) -> Option<&mut Timeline> {
+		self.entries
+			.iter_mut()
+			.find(|entry| entry.identity.id == channel)
+			.map(|entry| &mut entry.timeline)
+	}
+	pub(crate) fn outdate(&mut self, channel: Id) {
+		if let Some(entry) = self
+			.entries
+			.iter_mut()
+			.find(|entry| entry.identity.id == channel)
+		{
+			entry.stale = true;
+		}
+	}
 	/// Removes the oldest preloaded window, or the oldest window when none was preloaded.
 	fn evict(&mut self, speculative_only: bool) -> Option<Window> {
 		let index = self

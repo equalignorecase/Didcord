@@ -5113,3 +5113,7 @@ timeline-translation-failed-engine = Silnik tłumaczenia offline nie mógł prze
 timeline-translation-failed-busy = Zbyt wiele tłumaczeń oczekuje w kolejce. Spróbuj ponownie za chwilę.
 channel-hidden-name = Ukryty kanał
 channel-hidden-access = Nie masz dostępu
+
+split-close-chat = Zamknij
+split-more = Więcej opcji
+split-open-full-view = Otwórz w pełnym widoku

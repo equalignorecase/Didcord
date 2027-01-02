@@ -5487,3 +5487,7 @@ timeline-translation-failed-engine = 오프라인 번역 엔진이 이 메시지
 timeline-translation-failed-busy = 대기 중인 번역이 너무 많습니다. 잠시 후 다시 시도하세요.
 channel-hidden-name = 숨겨진 채널
 channel-hidden-access = 접근 권한이 없습니다
+
+split-close-chat = 닫기
+split-more = 추가 옵션
+split-open-full-view = 전체 보기로 열기

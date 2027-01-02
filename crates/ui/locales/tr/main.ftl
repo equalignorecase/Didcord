@@ -5097,3 +5097,7 @@ timeline-translation-failed-engine = Çevrimdışı çeviri motoru bu iletiyi ç
 timeline-translation-failed-busy = Kuyrukta çok fazla çeviri var. Biraz sonra yeniden deneyin.
 channel-hidden-name = Gizli kanal
 channel-hidden-access = Erişim izniniz yok
+
+split-close-chat = Kapat
+split-more = Diğer seçenekler
+split-open-full-view = Tam görünümde aç

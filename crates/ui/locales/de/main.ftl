@@ -5116,3 +5116,7 @@ timeline-translation-failed-engine = Die Offline-Übersetzungs-Engine konnte die
 timeline-translation-failed-busy = Zu viele Übersetzungen sind in der Warteschlange. Versuche es gleich noch einmal.
 channel-hidden-name = Verborgener Kanal
 channel-hidden-access = Kein Zugriff
+
+split-close-chat = Schließen
+split-more = Weitere Optionen
+split-open-full-view = In voller Ansicht öffnen

@@ -5111,3 +5111,7 @@ timeline-translation-failed-engine = Le moteur de traduction hors ligne n’a pa
 timeline-translation-failed-busy = Trop de traductions sont en attente. Réessayez dans un instant.
 channel-hidden-name = Salon masqué
 channel-hidden-access = Vous n’avez pas accès à ce salon
+
+split-close-chat = Fermer
+split-more = Plus d’options
+split-open-full-view = Ouvrir en pleine vue

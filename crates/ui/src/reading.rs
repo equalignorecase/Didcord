@@ -146,6 +146,7 @@ impl MessagingUi {
 		}
 		if reset {
 			self.set_server_list_hidden(false);
+			self.split_chat_widths = [0; 2];
 			let defaults = ReadingPreferences::default();
 			value.zoom_percent = defaults.zoom_percent;
 			value.rail_width = defaults.rail_width;

@@ -5111,3 +5111,7 @@ timeline-translation-failed-engine = O mecanismo de tradução offline não cons
 timeline-translation-failed-busy = Há muitas traduções na fila. Tente novamente em instantes.
 channel-hidden-name = Canal oculto
 channel-hidden-access = Você não tem acesso
+
+split-close-chat = Fechar
+split-more = Mais opções
+split-open-full-view = Abrir em tela cheia
