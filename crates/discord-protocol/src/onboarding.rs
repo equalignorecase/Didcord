@@ -280,10 +280,13 @@ struct WireOnboarding {
 	enabled: bool,
 	#[serde(default, deserialize_with = "null_default")]
 	prompts: List<WirePrompt, { m::MAX_PROMPTS }>,
+	#[serde(default)]
+	responses: Option<List<Id, { m::MAX_RESPONSES }>>,
 	#[serde(default, deserialize_with = "null_default")]
-	responses: List<Id, 750>,
+	default_channel_ids: List<Id, { m::MAX_DEFAULT_CHANNELS }>,
 }
-/// `GET /guilds/{id}/onboarding`; disabled onboarding or no onboarding prompts means nothing to ask.
+/// `GET /guilds/{id}/onboarding`: disabled onboarding returns None; enabled onboarding
+/// without questions still carries default channels.
 pub fn onboarding(bytes: &[u8]) -> Result<Option<m::Onboarding>, DecodeError> {
 	if bytes.len() > MAX_FORM_WIRE {
 		return Err(DecodeError);
@@ -320,13 +323,20 @@ pub fn onboarding(bytes: &[u8]) -> Result<Option<m::Onboarding>, DecodeError> {
 		})
 		.filter(|p| !p.options.is_empty())
 		.collect();
-	if prompts.is_empty() {
-		return Ok(None);
-	}
-	Ok(Some(m::Onboarding {
+	let mut onboarding = m::Onboarding {
 		prompts,
-		responses: wire.responses.0,
-	}))
+		responses_known: wire.responses.is_some(),
+		responses: wire.responses.map_or_else(Vec::new, |r| r.0),
+		default_channels: wire
+			.default_channel_ids
+			.0
+			.into_iter()
+			.collect::<std::collections::BTreeSet<_>>()
+			.into_iter()
+			.collect(),
+	};
+	onboarding.keep_known_responses();
+	Ok(Some(onboarding))
 }
 
 /// `PUT /guilds/{id}/requests/@me` body: every field echoed back with its response.
@@ -461,6 +471,27 @@ mod tests {
 		);
 	}
 
+	#[test]
+	fn onboarding_default_channels_and_response_presence_are_bounded() {
+		let explicit = onboarding(
+			br#"{ "enabled":true, "default_channel_ids":["5","5","7"], "responses":[] }"#,
+		)
+		.unwrap()
+		.unwrap();
+		assert_eq!(explicit.default_channels, [Id(5), Id(7)]);
+		assert!(explicit.prompts.is_empty());
+		assert!(explicit.responses_known && explicit.responses.is_empty());
+		for value in [
+			br#"{"enabled":true}"#.as_slice(),
+			br#"{"enabled":true,"responses":null}"#.as_slice(),
+		] {
+			assert!(!onboarding(value).unwrap().unwrap().responses_known);
+		}
+		assert!(onboarding(br#"{"enabled":true,"default_channel_ids":["0"]}"#).is_err());
+		let oversized =
+			json!({"enabled":true,"default_channel_ids":vec!["5";m::MAX_DEFAULT_CHANNELS+1]});
+		assert!(onboarding(&serde_json::to_vec(&oversized).unwrap()).is_err());
+	}
 	#[test]
 	fn guild_gate_decodes_over_four_mib_payload() {
 		let pad = "x".repeat(crate::MAX_WIRE + 1024);

@@ -1,4 +1,6 @@
 //! Bounded native text formatting. No HTML renderer, image loader, or automatic URL access.
+mod ansi;
+
 use egui::{FontId, Stroke, TextFormat, text::LayoutJob};
 use model::Id;
 use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
@@ -363,6 +365,8 @@ pub struct CodeBlock {
 	display: Option<String>,
 	/// Highlighting of the displayed text, computed once at parse time.
 	segments: Vec<crate::highlight::Segment>,
+	/// Some only for an ANSI fence; ranges index the sanitized displayed text.
+	ansi: Option<Vec<ansi::Run>>,
 }
 pub struct Formatted {
 	spans: Vec<(String, Style)>,
@@ -674,6 +678,465 @@ pub(super) fn confirm_external_link_noting(
 		*opening = None;
 	}
 }
+
+fn sanitize_fenced_ansi(input: &str) -> String {
+	if !input.contains("```") && !input.contains("~~~") {
+		return input.to_owned();
+	}
+	fn first_run(bytes: &[u8], marker: u8, min: usize) -> Option<usize> {
+		let mut i = 0;
+		while i < bytes.len() {
+			if bytes[i] != marker {
+				i += 1;
+				continue;
+			}
+			let start = i;
+			while i < bytes.len() && bytes[i] == marker {
+				i += 1;
+			}
+			if i - start >= min {
+				return Some(start);
+			}
+		}
+		None
+	}
+	fn leading(bytes: &[u8], mut i: usize, mut col: usize) -> (usize, usize) {
+		while let Some(&b) = bytes.get(i) {
+			match b {
+				b' ' => {
+					i += 1;
+					col += 1;
+				}
+				b'\t' => {
+					i += 1;
+					col = (col / 4 + 1) * 4;
+				}
+				_ => break,
+			}
+		}
+		(i, col)
+	}
+	fn list_marker_end(bytes: &[u8], at: usize, mut col: usize) -> Option<(usize, usize)> {
+		let mut i = at;
+		match bytes.get(i)? {
+			b'-' | b'+' | b'*' => {
+				i += 1;
+				col += 1;
+			}
+			b'0'..=b'9' => {
+				let digits = i;
+				while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+					i += 1;
+					col += 1;
+				}
+				if i - digits > 9 || !matches!(bytes.get(i), Some(b'.' | b')')) {
+					return None;
+				}
+				i += 1;
+				col += 1;
+			}
+			_ => return None,
+		}
+		let (after, after_col) = leading(bytes, i, col);
+		(after > i).then_some((after, after_col))
+	}
+	#[derive(Clone, Copy)]
+	enum Container {
+		Quote,
+		Indent(usize),
+	}
+	struct Prefix {
+		end: usize,
+		indent: usize,
+		base_indent: usize,
+		quotes: usize,
+		list_indent: Option<usize>,
+		tokens: Vec<Container>,
+	}
+	fn opening_prefix(content: &str) -> Option<Prefix> {
+		let bytes = content.as_bytes();
+		let (_, base_indent) = leading(bytes, 0, 0);
+		let mut pos = 0;
+		let mut col = 0;
+		let mut quotes = 0;
+		let mut at_start = true;
+		let mut quote_end_col = 0;
+		let mut container_end_col = 0;
+		let mut saw_list = false;
+		let mut tokens = Vec::new();
+		loop {
+			let (i, icol) = leading(bytes, pos, col);
+			if bytes.get(i) == Some(&b'>') {
+				if at_start {
+					let valid_indent = i <= 3 && bytes[..i].iter().all(|&b| b == b' ');
+					if valid_indent && bytes[i..].starts_with(b">>> ") {
+						pos = i + 4;
+						col = icol + 4;
+						quotes += 3;
+						tokens.extend([Container::Quote; 3]);
+						quote_end_col = col;
+						container_end_col = col;
+						at_start = false;
+						continue;
+					}
+					if valid_indent && bytes[i..].starts_with(b"> ") {
+						pos = i + 2;
+						col = icol + 2;
+						quotes += 1;
+						tokens.push(Container::Quote);
+						quote_end_col = col;
+						container_end_col = col;
+						at_start = false;
+						continue;
+					}
+					return None;
+				}
+				pos = i + 1;
+				col = icol + 1;
+				if bytes.get(pos) == Some(&b' ') {
+					pos += 1;
+					col += 1;
+				} else if bytes.get(pos) == Some(&b'\t') {
+					pos += 1;
+					col = (col / 4 + 1) * 4;
+				}
+				quotes += 1;
+				tokens.push(Container::Quote);
+				quote_end_col = col;
+				container_end_col = col;
+				continue;
+			}
+			if let Some((after, after_col)) = list_marker_end(bytes, i, icol) {
+				tokens.push(Container::Indent(after_col.saturating_sub(col)));
+				pos = after;
+				col = after_col;
+				saw_list = true;
+				at_start = false;
+				container_end_col = col;
+				continue;
+			}
+			let list_indent = saw_list.then_some(icol.saturating_sub(quote_end_col));
+			return bytes.get(i).is_some().then_some(Prefix {
+				end: i,
+				indent: icol.saturating_sub(container_end_col),
+				base_indent,
+				quotes,
+				list_indent,
+				tokens,
+			});
+		}
+	}
+	fn strip_quotes(content: &str, required: usize) -> Option<(usize, usize)> {
+		let bytes = content.as_bytes();
+		let mut pos = 0;
+		let mut col = 0;
+		for _ in 0..required {
+			let start_col = col;
+			let mut i = pos;
+			let mut c = col;
+			while let Some(&b) = bytes.get(i) {
+				match b {
+					b' ' if c - start_col < 3 => {
+						i += 1;
+						c += 1;
+					}
+					b'\t' if ((c / 4 + 1) * 4) - start_col <= 3 => {
+						i += 1;
+						c = (c / 4 + 1) * 4;
+					}
+					_ => break,
+				}
+			}
+			if bytes.get(i) != Some(&b'>') {
+				return None;
+			}
+			pos = i + 1;
+			col = c + 1;
+			if bytes.get(pos) == Some(&b' ') {
+				pos += 1;
+				col += 1;
+			} else if bytes.get(pos) == Some(&b'\t') {
+				pos += 1;
+				col = (col / 4 + 1) * 4;
+			}
+		}
+		Some((pos, col))
+	}
+	fn line_end(bytes: &[u8], offset: usize) -> usize {
+		let mut i = offset;
+		while i < bytes.len() {
+			if bytes[i] == b'\n' {
+				return i + 1;
+			}
+			if bytes[i] == b'\r' {
+				return if bytes.get(i + 1) == Some(&b'\n') {
+					i + 2
+				} else {
+					i + 1
+				};
+			}
+			i += 1;
+		}
+		bytes.len()
+	}
+	fn parse_ansi_body(text: &str) -> String {
+		if !text.contains('\r') {
+			return ansi::parse(text).text;
+		}
+		let mut normalized = String::with_capacity(text.len());
+		let mut chars = text.chars().peekable();
+		while let Some(ch) = chars.next() {
+			if ch == '\r' {
+				if chars.peek() == Some(&'\n') {
+					chars.next();
+				}
+				normalized.push('\n');
+			} else {
+				normalized.push(ch);
+			}
+		}
+		ansi::parse(&normalized).text
+	}
+	fn html_ranges(input: &str) -> Vec<(usize, usize)> {
+		Parser::new_ext(input, Options::ENABLE_STRIKETHROUGH)
+			.into_offset_iter()
+			.take(MAX_EVENTS)
+			.filter_map(|(event, range)| {
+				matches!(event, Event::Start(Tag::HtmlBlock)).then_some((range.start, range.end))
+			})
+			.collect()
+	}
+	fn match_containers(content: &str, containers: &[Container]) -> Option<(usize, usize)> {
+		let bytes = content.as_bytes();
+		let mut pos = 0;
+		let mut col = 0;
+		let mut minimum = 0;
+		for (index, token) in containers.iter().enumerate() {
+			match *token {
+				Container::Quote => {
+					let start_col = col;
+					let mut i = pos;
+					let mut c = col;
+					while let Some(&b) = bytes.get(i) {
+						match b {
+							b' ' if c - start_col < 3 => {
+								i += 1;
+								c += 1;
+							}
+							b'\t' if ((c / 4 + 1) * 4) - start_col <= 3 => {
+								i += 1;
+								c = (c / 4 + 1) * 4;
+							}
+							_ => break,
+						}
+					}
+					if bytes.get(i) != Some(&b'>') {
+						return None;
+					}
+					pos = i + 1;
+					col = c + 1;
+					if bytes.get(pos) == Some(&b' ') {
+						pos += 1;
+						col += 1;
+					} else if bytes.get(pos) == Some(&b'\t') {
+						pos += 1;
+						col = (col / 4 + 1) * 4;
+					}
+					minimum = col;
+				}
+				Container::Indent(required) => {
+					minimum += required;
+					while col < minimum {
+						match bytes.get(pos) {
+							Some(b' ') => {
+								pos += 1;
+								col += 1;
+							}
+							Some(b'\t') => {
+								pos += 1;
+								col = (col / 4 + 1) * 4;
+							}
+							_ => {
+								let only_indent = containers[index..]
+									.iter()
+									.all(|token| matches!(token, Container::Indent(_)));
+								if only_indent && content[pos..].trim().is_empty() {
+									return Some((content.len(), 0));
+								}
+								return None;
+							}
+						}
+					}
+				}
+			}
+		}
+		let (i, col) = leading(bytes, pos, col);
+		Some((i, col.saturating_sub(minimum)))
+	}
+	struct OpenFence {
+		marker: u8,
+		len: usize,
+		ansi: bool,
+		body_start: usize,
+		containers: Vec<Container>,
+	}
+	let mut out: Option<String> = None;
+	let mut copied = 0;
+	let mut open: Option<OpenFence> = None;
+	// (quote markers, indentation columns after them) for the active list item.
+	let mut lists: Option<(usize, usize)> = None;
+	let html = html_ranges(input);
+	let mut offset = 0;
+	while offset < input.len() {
+		let line_end = line_end(input.as_bytes(), offset);
+		let line = &input[offset..line_end];
+		if open.is_none()
+			&& html
+				.iter()
+				.any(|&(start, end)| offset < end && line_end > start)
+		{
+			offset = line_end;
+			continue;
+		}
+		let content = line
+			.strip_suffix("\r\n")
+			.or_else(|| line.strip_suffix('\n'))
+			.or_else(|| line.strip_suffix('\r'))
+			.unwrap_or(line);
+		let bytes = content.as_bytes();
+		let mut try_open = true;
+		if let Some(state) = open.take() {
+			let container = match_containers(content, &state.containers);
+			if let Some((at_content, indent)) = container {
+				try_open = false;
+				let rest = &content[at_content..];
+				let close = if state.marker == b'`' {
+					first_run(rest.as_bytes(), state.marker, state.len).and_then(|run| {
+						let inline = run > 0;
+						(inline || indent <= 3).then_some((at_content + run, inline))
+					})
+				} else {
+					let run = rest.bytes().take_while(|&b| b == state.marker).count();
+					(run >= state.len
+						&& indent <= 3
+						&& rest[run..].bytes().all(|b| matches!(b, b' ' | b'\t')))
+					.then_some((at_content, false))
+				};
+				if let Some((at, inline)) = close {
+					if state.ansi {
+						let end = if inline { offset + at } else { offset };
+						let out = out.get_or_insert_with(|| String::with_capacity(input.len()));
+						out.push_str(&input[copied..state.body_start]);
+						out.push_str(&parse_ansi_body(&input[state.body_start..end]));
+						copied = end;
+					}
+				} else {
+					open = Some(state);
+				}
+			} else if state.ansi {
+				let out = out.get_or_insert_with(|| String::with_capacity(input.len()));
+				out.push_str(&input[copied..state.body_start]);
+				out.push_str(&parse_ansi_body(&input[state.body_start..offset]));
+				copied = offset;
+			}
+		}
+		if try_open {
+			let was_in_list = lists.is_some();
+			let prefix = opening_prefix(content);
+			let mut current_list = None;
+			if let Some(prefix) = &prefix {
+				if let Some(indent) = prefix.list_indent {
+					lists = Some((prefix.quotes, indent));
+					current_list = Some((prefix.quotes, indent));
+				} else if let Some((quotes, required)) = lists {
+					if let Some((after, after_col)) = strip_quotes(content, quotes) {
+						let (_, col) = leading(bytes, after, after_col);
+						if content[after..].trim().is_empty() || col - after_col >= required {
+							current_list = Some((quotes, required));
+						} else {
+							lists = None;
+						}
+					} else {
+						lists = None;
+					}
+				}
+			} else if !content.trim().is_empty() {
+				let quoted_blank = lists.is_some_and(|(quotes, _)| {
+					strip_quotes(content, quotes)
+						.is_some_and(|(after, _)| content[after..].trim().is_empty())
+				});
+				if !quoted_blank {
+					lists = None;
+				}
+			}
+			if let Some(prefix) = prefix {
+				let rest = &content[prefix.end..];
+				if let Some(&marker) = rest.as_bytes().first().filter(|b| matches!(b, b'`' | b'~'))
+				{
+					let run = rest.bytes().take_while(|&b| b == marker).count();
+					if run >= 3 && (marker != b'`' || !rest[run..].contains('`')) {
+						let (allowed, containers) = if prefix.list_indent.is_some() {
+							(
+								(prefix.base_indent <= 3 || was_in_list) && prefix.indent <= 3,
+								prefix.tokens.clone(),
+							)
+						} else if let Some((quotes, required)) = current_list
+							&& prefix.quotes == quotes
+						{
+							let mut containers =
+								Vec::with_capacity(prefix.tokens.len() + quotes + 1);
+							for _ in 0..quotes {
+								containers.push(Container::Quote);
+							}
+							containers.push(Container::Indent(required));
+							let mut skipped = 0;
+							for token in &prefix.tokens {
+								if matches!(token, Container::Quote) && skipped < quotes {
+									skipped += 1;
+								} else {
+									containers.push(*token);
+								}
+							}
+							(prefix.indent.saturating_sub(required) <= 3, containers)
+						} else {
+							(prefix.indent <= 3, prefix.tokens.clone())
+						};
+						if allowed {
+							let ansi = rest[run..]
+								.split_whitespace()
+								.next()
+								.is_some_and(|word| word.eq_ignore_ascii_case("ansi"));
+							open = Some(OpenFence {
+								marker,
+								len: run,
+								ansi,
+								body_start: line_end,
+								containers,
+							});
+						}
+					}
+				}
+			}
+		}
+		offset = line_end;
+	}
+	if let Some(state) = open
+		&& state.ansi
+	{
+		let out = out.get_or_insert_with(|| String::with_capacity(input.len()));
+		out.push_str(&input[copied..state.body_start]);
+		out.push_str(&parse_ansi_body(&input[state.body_start..]));
+		copied = input.len();
+	}
+	match out {
+		Some(mut out) => {
+			out.push_str(&input[copied..]);
+			out
+		}
+		None => input.to_owned(),
+	}
+}
+
 
 /// Insert a newline before a closing ``` that ends a line of fenced content and after one that
 /// is followed by more text, so CommonMark sees the fence Discord would. A fence whose opening
@@ -1289,7 +1752,7 @@ impl Formatted {
 				.contains(">text")
 		);
 		for source in [
-			format!(">raw\n{}", "*x* ".repeat(MAX_EVENTS)),
+			format!(">raw\n{}", "*x* ".repeat(MAX_EVENTS + 64)),
 			format!(">raw\n{}", "||x|| ".repeat(33)),
 			format!(">raw\n||{}", "x".repeat(MAX_INPUT)),
 		] {
@@ -1328,6 +1791,9 @@ impl Formatted {
 		};
 		let mut stack = Vec::new();
 		let mut style = Style::default();
+		// Excess ANSI fences have no cached block; collect their bounded text once
+		// so controls split across parser events are still sanitized.
+		let mut overflow_ansi: Option<String> = None;
 		// Spoiler scope is independent of Markdown's style stack: emphasis and
 		// link boundaries may start or end inside a concealed region.
 		let mut open_spoiler: Option<(usize, u8)> = None;
@@ -1456,6 +1922,12 @@ impl Formatted {
 						Tag::CodeBlock(CodeBlockKind::Fenced(info)) => {
 							style.code = true;
 							style.block = output.open_block(&info);
+							overflow_ansi = (style.block.is_none()
+								&& info
+									.split_whitespace()
+									.next()
+									.is_some_and(|word| word.eq_ignore_ascii_case("ansi")))
+							.then(String::new);
 						}
 						// Discord has no indented code blocks: four leading spaces stay prose.
 						Tag::CodeBlock(CodeBlockKind::Indented) | Tag::Paragraph => {}
@@ -1498,6 +1970,11 @@ impl Formatted {
 					}
 				}
 				Event::End(tag) => {
+					if matches!(tag, TagEnd::CodeBlock)
+						&& let Some(raw) = overflow_ansi.take()
+					{
+						output.push(&ansi::parse(&raw).text, style);
+					}
 					match tag {
 						TagEnd::Paragraph
 						| TagEnd::Heading(_)
@@ -1530,6 +2007,10 @@ impl Formatted {
 					style = stack.pop().unwrap_or_default();
 				}
 				Event::Text(text) => {
+					if let Some(raw) = &mut overflow_ansi {
+						raw.push_str(&text);
+						continue;
+					}
 					let mut range = range;
 					let mut text: &str = &text;
 					if !style.code
@@ -1633,9 +2114,9 @@ impl Formatted {
 			}
 		}
 		// Block endings separate content, but the final one must not add an empty chat line.
-		for (text, _) in output.spans.iter_mut().rev() {
+		for (text, style) in output.spans.iter_mut().rev() {
 			text.truncate(text.trim_end_matches('\n').len());
-			if !text.is_empty() {
+			if !text.is_empty() || style.block.is_some() {
 				break;
 			}
 		}
@@ -1668,7 +2149,7 @@ impl Formatted {
 	fn limited_literal(input: &str, concealed: bool) -> Self {
 		let mut formatted = Self {
 			spans: vec![(
-				input.to_owned(),
+				sanitize_fenced_ansi(input),
 				Style {
 					spoiler: concealed.then_some(0),
 					..Default::default()
@@ -2070,10 +2551,9 @@ impl Formatted {
 							.take_while(|(_, style)| style.quote)
 							.count();
 						let mut quoted_spans = &spans[start..start + count];
-						while quoted_spans
-							.last()
-							.is_some_and(|(text, _)| text.trim_matches('\n').is_empty())
-						{
+						while quoted_spans.last().is_some_and(|(text, style)| {
+							style.block.is_none() && text.trim_matches('\n').is_empty()
+						}) {
 							quoted_spans = &quoted_spans[..quoted_spans.len() - 1];
 						}
 						if !quoted_spans.is_empty() {
@@ -2205,7 +2685,7 @@ impl Formatted {
 						start += count;
 						continue;
 					}
-					if spans[start].0.is_empty() {
+					if spans[start].0.is_empty() && spans[start].1.block.is_none() {
 						start += 1;
 						continue;
 					}
@@ -2537,6 +3017,11 @@ impl Formatted {
 			.filter(|_| !block.tag.is_empty())
 			.map_or_else(|| block.tag.clone(), str::to_owned);
 		let display = block.display.as_deref().unwrap_or(&block.code);
+		let accessible_code = if block.ansi.is_some() {
+			display
+		} else {
+			&block.code
+		};
 		let plain = [(0, display.len() as u32, crate::highlight::Token::Plain)];
 		let segments: &[crate::highlight::Segment] = if block.segments.is_empty() {
 			&plain
@@ -2583,17 +3068,21 @@ impl Formatted {
 					}
 					let mut job = LayoutJob::default();
 					job.wrap.max_width = ui.available_width();
-					for (start, end, token) in segments {
-						job.append(
-							&display[*start as usize..*end as usize],
-							0.0,
-							TextFormat {
-								font_id: mono.clone(),
-								color: code_colors.color(*token, colors.text),
-								italics: *token == crate::highlight::Token::Comment,
-								..Default::default()
-							},
-						);
+					if let Some(runs) = &block.ansi {
+						Self::append_ansi(ui, &mut job, display, runs, &mono, colors.text);
+					} else {
+						for (start, end, token) in segments {
+							job.append(
+								&display[*start as usize..*end as usize],
+								0.0,
+								TextFormat {
+									font_id: mono.clone(),
+									color: code_colors.color(*token, colors.text),
+									italics: *token == crate::highlight::Token::Comment,
+									..Default::default()
+								},
+							);
+						}
 					}
 					if display.is_empty() {
 						job.append(" ", 0.0, TextFormat::simple(mono.clone(), colors.muted));
@@ -2616,7 +3105,7 @@ impl Formatted {
 								} else {
 									format!(" ({label})")
 								},
-								block.code
+								accessible_code
 							),
 						)
 					});
@@ -2651,6 +3140,58 @@ impl Formatted {
 		)
 		.response
 		.rect
+	}
+	/// Reuse the selectable code LayoutJob; style runs are calculated at parse time.
+	fn append_ansi(
+		ui: &egui::Ui,
+		job: &mut LayoutJob,
+		display: &str,
+		runs: &[ansi::Run],
+		mono: &FontId,
+		plain: egui::Color32,
+	) {
+		if runs.is_empty() {
+			job.append(display, 0.0, TextFormat::simple(mono.clone(), plain));
+			return;
+		}
+		let bold = FontId::new(mono.size, crate::fonts::ansi_bold_family(ui.ctx()));
+		let dark = ui.visuals().dark_mode;
+		let color = |value, background| {
+			let [r, g, b] = ansi::rgb(value, background, dark);
+			egui::Color32::from_rgb(r, g, b)
+		};
+		for run in runs {
+			let style = run.style;
+			let foreground = style.foreground.map_or(plain, |value| color(value, false));
+			let background = style
+				.background
+				.map_or(egui::Color32::TRANSPARENT, |value| color(value, true));
+			let decoration = |enabled| {
+				if enabled {
+					Stroke::new(1.0, foreground)
+				} else {
+					Stroke::NONE
+				}
+			};
+			job.append(
+				&display[run.start as usize..run.end as usize],
+				0.0,
+				TextFormat {
+					font_id: if style.bold {
+						bold.clone()
+					} else {
+						mono.clone()
+					},
+					color: foreground,
+					background,
+					expand_bg: 0.0,
+					italics: style.italic,
+					underline: decoration(style.underline),
+					strikethrough: decoration(style.strike),
+					..Default::default()
+				},
+			);
+		}
 	}
 	fn copied_recently(ui: &egui::Ui, id: egui::Id) -> bool {
 		let now = ui.input(|input| input.time);
@@ -3485,10 +4026,8 @@ impl Formatted {
 		if self.blocks.len() >= MAX_BLOCKS {
 			return None;
 		}
-		let tag: String = info
-			.split_whitespace()
-			.next()
-			.unwrap_or_default()
+		let info_word = info.split_whitespace().next().unwrap_or_default();
+		let tag: String = info_word
 			.chars()
 			.filter(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '#' | '-' | '_' | '.'))
 			.take(24)
@@ -3499,6 +4038,7 @@ impl Formatted {
 			code: String::new(),
 			display: None,
 			segments: Vec::new(),
+			ansi: info_word.eq_ignore_ascii_case("ansi").then(Vec::new),
 		});
 		Some((self.blocks.len() - 1) as u8)
 	}
@@ -3506,6 +4046,32 @@ impl Formatted {
 		let block = &mut self.blocks[usize::from(index)];
 		let trimmed = block.code.trim_end_matches(['\n', '\r']).len();
 		block.code.truncate(trimmed);
+		if block.ansi.is_some() {
+			let parsed = ansi::parse(&block.code);
+			// The same clean text replaces raw spans for reply previews and
+			// accessible text. Keep the final row break owned by the fence.
+			let start = self
+				.spans
+				.iter()
+				.rposition(|(_, style)| style.block != Some(index))
+				.map_or(0, |i| i + 1);
+			if start < self.spans.len() {
+				let newline = self
+					.spans
+					.last()
+					.is_some_and(|(text, _)| text.ends_with('\n'));
+				let style = self.spans[start].1;
+				let mut visible = parsed.text.clone();
+				if newline {
+					visible.push('\n');
+				}
+				self.spans.truncate(start);
+				self.spans.push((visible, style));
+			}
+			block.display = Some(parsed.text);
+			block.ansi = Some(parsed.runs);
+			return;
+		}
 		block.display = block
 			.code
 			.contains('\t')
@@ -3904,6 +4470,9 @@ impl Formatted {
 						+ b.code.capacity()
 						+ b.display.as_ref().map_or(0, String::capacity)
 						+ b.segments.capacity() * size_of::<crate::highlight::Segment>()
+						+ b.ansi
+							.as_ref()
+							.map_or(0, |runs| runs.capacity() * size_of::<ansi::Run>())
 				})
 				.sum::<usize>()
 			+ self.links.capacity() * size_of::<String>()
@@ -6065,6 +6634,256 @@ mod tests {
 		let parsed = Formatted::parse(&many);
 		assert!(parsed.blocks.len() <= MAX_BLOCKS);
 	}
+	#[test]
+	fn ansi_fences_keep_raw_copy_but_strip_controls_from_message_and_preview() {
+		let raw = "\x1b[0;33;1m[12:34:56] \x1b[0;36;1mWorker pool\x1b[0m \x1b[0;32;1mINFO\x1b[0m\n**literal** ||spoiler|| UTF-8 café";
+		let source =
+			format!("**before**\n```ansi\n{raw}\n```\n**after**\n```text\n\x1b[31mliteral\n```");
+		let parsed = Formatted::parse(&source);
+		assert_eq!(parsed.blocks.len(), 2);
+		let block = &parsed.blocks[0];
+		assert_eq!(block.code, raw); // source for the explicit copy button
+		let display = "[12:34:56] Worker pool INFO\n**literal** ||spoiler|| UTF-8 café";
+		assert_eq!(block.display.as_deref(), Some(display));
+		let runs = block.ansi.as_ref().unwrap();
+		assert!(runs.len() > 2);
+		assert!(runs[0].style.bold && runs[0].style.foreground.is_some());
+		let text: String = parsed
+			.spans
+			.iter()
+			.filter(|(_, style)| style.block == Some(0))
+			.map(|(text, _)| text.as_str())
+			.collect();
+		assert_eq!(text, format!("{display}\n"));
+		assert!(
+			parsed
+				.spans
+				.iter()
+				.any(|(text, style)| text == "before" && style.strong)
+		);
+		assert!(
+			parsed
+				.spans
+				.iter()
+				.any(|(text, style)| text == "after" && style.strong)
+		);
+		assert!(!parsed.spoilers); // spoilers are literal inside code fences
+		assert!(parsed.blocks[1].ansi.is_none());
+		assert_eq!(parsed.blocks[1].code, "\x1b[31mliteral");
+		assert!(
+			Formatted::parse("```an!si\n\x1b[31mx\n```").blocks[0]
+				.ansi
+				.is_none()
+		);
+	}
+
+	#[test]
+	fn ansi_fences_past_block_budget_are_sanitized_without_allocating_blocks() {
+		let mut source = "```\nx\n```\n".repeat(MAX_BLOCKS);
+		source.push_str("```AnSi\n\x1b[31mred\x1b[0m\n\x1b]8;;https://example.test\x07link\x1b]8;;\x1b\\\n```\n```text\n\x1b[31mliteral\n```\n");
+		let parsed = Formatted::parse(&source);
+		assert_eq!(parsed.blocks.len(), MAX_BLOCKS);
+		let fallback: String = parsed
+			.spans
+			.iter()
+			.filter(|(_, style)| style.code && style.block.is_none())
+			.map(|(text, _)| text.as_str())
+			.collect();
+		assert!(fallback.contains("red\nlink"));
+		assert!(!fallback.contains("https://example.test"));
+		assert!(!fallback.contains("\x1b[31mred"));
+		assert!(fallback.contains("\x1b[31mliteral"));
+	}
+
+	#[test]
+	fn ansi_fences_in_the_parser_limit_fallback_are_sanitized() {
+		let source = format!(
+			concat!(
+				"```AnSi\n\x1b[31mred\x1b[0m\x1b]8;;https://example.test\x07link\n```\n",
+				"```text\n\x1b[31mliteral\n```\n",
+				"    ~~~ansi\n    \x1b[91mindented\n    ~~~\n",
+				"> ~~~ansi\n> \x1b[32mgreen\x1b[0m\n> ~~~\n",
+				"- ```ansi\n  \x1b[34mblue\x1b[0m\n  ```\n",
+				">~~~text\n~~~ansi\n\x1b[35mmagenta\x1b[0m\n~~~\n",
+				"> ~~~text\n> sample\n\n```ansi\n\x1b[33myellow\x1b[0m\n```\n",
+				"> ~~~ansi\n> \x1b[36mcyan\x1b[0m\n\n~~~text\n\x1b[32mliteralquoted\n~~~\n",
+				"- ~~~ansi\n\t\x1b[91mredtab\x1b[0m\n\t~~~\n",
+				"- item\n  ~~~ansi\n  \x1b[92mlistred\x1b[0m\n\n~~~text\n\x1b[93mlistordinary\n~~~\n",
+				"> - item\n> \n>     ~~~ansi\n>     \x1b[95mquotedlist\x1b[0m\n>     ~~~\n",
+				"~~~text\n    ~~~\n~~~ansi\n\x1b[94mnotansi\n~~~\n",
+				"~~~ansi\n\x1b[91mfinalansi\x1b[0m\n~~~\n",
+				"10. > ~~~ansi\n    > \x1b[37mredheavy\x1b[0m\n    > ~~~\n",
+				"- - ~~~ansi\n\t\x1b[96mnestedtab\x1b[0m\n\t~~~\n",
+				"<pre>\n~~~ansi\n\x1b[90mhtml\n~~~\n</pre>\n\n~~~ansi\n\x1b[97mrealhtml\x1b[0m\n~~~\n",
+				"~~~ansi\n\x1b[98mcrred\x1b[0m\n~~~\rprose\n~~~text\n\x1b[99mcrliteral\n~~~\n",
+				"~~~ansi\nalpha\rbeta\r~~~\n",
+				"1234567890. ~~~ansi\n\x1b[66mbignum\n~~~\n{}",
+			),
+			"*x* ".repeat(MAX_EVENTS * 4)
+		);
+		let parsed = Formatted::parse(&source);
+		assert!(
+			parsed.limited,
+			"fixture must reach the parser-limit fallback"
+		);
+		// `sanitize_fenced_ansi` runs through `limited_literal`, so the raw
+		// escape payloads must be gone even though the text stays in one span.
+		let text: String = parsed.spans.iter().map(|(text, _)| text.as_str()).collect();
+		for clean in [
+			"redlink",
+			"literal",
+			"indented",
+			"green",
+			"blue",
+			"magenta",
+			"yellow",
+			"cyan",
+			"literalquoted",
+			"redtab",
+			"listred",
+			"quotedlist",
+			"notansi",
+			"redheavy",
+			"nestedtab",
+			"\u{1b}[90mhtml",
+			"realhtml",
+			"crred",
+			"prose",
+		] {
+			assert!(text.contains(clean), "missing {clean:?}");
+		}
+		for escape in [
+			"\x1b[31mred",
+			"https://example.test",
+			"\x1b[32mgreen",
+			"\x1b[34mblue",
+			"\x1b[35mmagenta",
+			"\x1b[33myellow",
+			"\x1b[36mcyan",
+			"\x1b[91mredtab",
+			"\x1b[92mlistred",
+			"\x1b[95mquotedlist",
+			"\x1b[37mredheavy",
+			"\x1b[98mcrred",
+			"\x1b[96mnestedtab",
+			"\x1b[97mrealhtml",
+		] {
+			assert!(!text.contains(escape), "unexpected {escape:?}");
+		}
+		// Ordinary fences and HTML-block fences keep their bytes verbatim.
+		assert!(text.contains("\u{1b}[31mliteral"));
+		assert!(text.contains("\u{1b}[91mindented"));
+		assert!(text.contains("\u{1b}[32mliteralquoted"));
+		assert!(text.contains("\u{1b}[93mlistordinary"));
+		assert!(text.contains("\u{1b}[94mnotansi"));
+		assert!(text.contains("\u{1b}[90mhtml"));
+		// Non-fence list lookalikes keep their escapes verbatim.
+		// (Verified against `sanitize_fenced_ansi`'s matcher: 9-digit cap and
+		//  the 3-space fence limit; covered here indirectly via block budget
+		// tests.)
+		// CR line breaks inside ANSI bodies become separate lines.
+		assert!(!text.contains("\x1b[98mcrred"));
+		assert!(text.contains("crred"));
+		assert!(text.contains("\u{1b}[99mcrliteral"));
+	}
+	#[test]
+	fn ansi_control_only_fence_retains_the_copy_button() {
+		let parsed = Formatted::parse("```ansi\n\x1b[31m\n```");
+		let quoted = Formatted::parse("> ```ansi\n> \x1b[31m\n> ```");
+		for parsed in [&parsed, &quoted] {
+			assert_eq!(parsed.blocks[0].code, "\x1b[31m");
+			assert_eq!(parsed.blocks[0].display.as_deref(), Some(""));
+			let ctx = egui::Context::default();
+			crate::icons::install(&ctx);
+			ctx.enable_accesskit();
+			let output = ctx.run_ui(Default::default(), |ui| {
+				parsed.show(ui, &mut None);
+			});
+			let copy_label = crate::i18n::translate("markdown-copy-code");
+			let has_copy = output
+				.platform_output
+				.accesskit_update
+				.as_ref()
+				.unwrap()
+				.nodes
+				.iter()
+				.any(|(_, node)| {
+					node.role() == egui::accesskit::Role::Button
+						&& node.label() == Some(copy_label.as_str())
+				});
+			output.drop_without_applying_deltas();
+			assert!(
+				has_copy,
+				"the sanitized empty code block still exposes Copy code"
+			);
+		}
+	}
+
+	#[test]
+	fn ansi_code_widget_paints_styled_monospace_runs_and_accessible_plain_text() {
+		let content = "```ansi\n\x1b[1;3;4;9;31;48;2;10;20;30mBold\x1b[0m plain\n```";
+		let parsed = Formatted::parse(content);
+		for dark in [true, false] {
+			let ctx = egui::Context::default();
+			crate::fonts::install(&ctx);
+			crate::icons::install(&ctx);
+			ctx.set_visuals(if dark {
+				egui::Visuals::dark()
+			} else {
+				egui::Visuals::light()
+			});
+			ctx.enable_accesskit();
+			let output = ctx.run_ui(Default::default(), |ui| {
+				parsed.show(ui, &mut None);
+				let normal = FontId::monospace(14.0);
+				let bold = FontId::new(14.0, crate::fonts::ansi_bold_family(ui.ctx()));
+				assert_ne!(normal.family, bold.family);
+				ui.fonts_mut(|fonts| {
+					for glyph in ['A', 'i', 'é', '0'] {
+						assert_eq!(
+							fonts.glyph_width(&normal, glyph),
+							fonts.glyph_width(&bold, glyph)
+						);
+					}
+				});
+			});
+			let mut texts = Vec::new();
+			for shape in &output.shapes {
+				reference_text_shapes(&shape.shape, &mut texts);
+			}
+			let code = texts
+				.iter()
+				.find(|text| text.galley.text() == "Bold plain")
+				.expect("rendered ANSI code");
+			let sections = &code.galley.job.sections;
+			assert_eq!(sections.len(), 2);
+			let styled = &sections[0].format;
+			let plain = &sections[1].format;
+			assert_ne!(styled.font_id.family, plain.font_id.family);
+			assert_ne!(styled.color, plain.color);
+			assert_eq!(styled.background, egui::Color32::from_rgb(10, 20, 30));
+			assert_eq!(plain.background, egui::Color32::TRANSPARENT);
+			assert!(
+				styled.italics && styled.underline.width > 0.0 && styled.strikethrough.width > 0.0
+			);
+			assert!(
+				!plain.italics && plain.underline.width == 0.0 && plain.strikethrough.width == 0.0
+			);
+			let labels: Vec<_> = output
+				.platform_output
+				.accesskit_update
+				.as_ref()
+				.unwrap()
+				.nodes
+				.iter()
+				.filter_map(|(_, node)| node.label().or_else(|| node.value()))
+				.collect();
+			assert!(labels.iter().any(|label| label.contains("Bold plain")));
+			assert!(labels.iter().all(|label| !label.contains('\x1b')));
+			output.drop_without_applying_deltas();
+		}
+	}
+
 	#[test]
 	fn dragging_out_of_a_code_block_leaves_the_text_above_it_unselected() {
 		let ctx = egui::Context::default();

@@ -65,6 +65,8 @@ fn form() -> Form {
 				},
 			],
 			responses: Vec::new(),
+			responses_known: true,
+			default_channels: vec![],
 		}),
 	}
 }

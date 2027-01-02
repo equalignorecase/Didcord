@@ -1334,7 +1334,8 @@ fn access_candidates(state: &State, event: &Event) -> Vec<model::Id> {
 			| Permission::RoleRemoved { guild, .. }
 			| Permission::Member { guild, .. }
 			| Permission::Owner { guild, .. }
-			| Permission::UnavailableGuild(guild) => (Some(vec![*guild]), None),
+			| Permission::UnavailableGuild(guild)
+			| Permission::TemporarilyUnavailableGuild(guild) => (Some(vec![*guild]), None),
 			Permission::Members(members) => {
 				let mut guilds: Vec<_> = members.iter().map(|member| member.0).collect();
 				guilds.sort_unstable();

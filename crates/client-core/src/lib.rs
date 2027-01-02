@@ -3114,6 +3114,7 @@ impl State {
 					| permissions::Event::Member { guild, .. }
 					| permissions::Event::Owner { guild, .. }
 					| permissions::Event::UnavailableGuild(guild)
+					| permissions::Event::TemporarilyUnavailableGuild(guild)
 						if !known(*guild) =>
 					{
 						return;
@@ -3130,6 +3131,15 @@ impl State {
 					}
 					if guild.is_none() {
 						*guild = actual;
+					}
+				}
+				if let permissions::Event::UnavailableGuild(guild)
+				| permissions::Event::TemporarilyUnavailableGuild(guild) = &event
+				{
+					if matches!(&event, permissions::Event::TemporarilyUnavailableGuild(_)) {
+						self.suspend_server_onboarding(*guild);
+					} else {
+						self.forget_server_onboarding(*guild);
 					}
 				}
 				self.server_admin.permissions_changed(&event);
@@ -3784,6 +3794,7 @@ impl State {
 				{
 					self.cancel_history();
 					self.auth = auth::AuthState::Failed;
+					self.reset_onboarding();
 					self.status = "Different account rejected; log out before switching accounts";
 					return;
 				}
@@ -3862,7 +3873,17 @@ impl State {
 				self.channel_list.reset();
 				self.channel_actions.reset();
 				self.server_settings.reset();
-				self.reset_onboarding();
+				if self.freshness != Freshness::Stale
+					&& self.auth == auth::AuthState::Authenticated
+					&& self
+						.user
+						.as_ref()
+						.is_some_and(|previous| previous.id == user.id)
+				{
+					self.reconnect_onboarding(&guilds);
+				} else {
+					self.reset_onboarding();
+				}
 				self.server_admin.reset();
 				self.server_admin.preserve_cancelled_nickname();
 				self.server_members_shortcuts.clear();
