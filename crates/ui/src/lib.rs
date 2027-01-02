@@ -637,6 +637,7 @@ pub struct MessagingUi {
 	pub voice_processing: model::voice_settings::VoiceProcessing,
 	pub soundboard: soundboard::SoundboardUi,
 	pub voice_preview_requested: bool,
+	pub voice_call_preview_available: bool,
 	pub voice_preview_level: Option<f32>,
 	pub voice_preview_status: &'static str,
 	/// Device-local application shortcuts; the desktop host mirrors the global binding.
